@@ -1012,6 +1012,7 @@ pub fn h265(cfg: &Config, g: &h265_syntax::Geometry) -> Level {
     for high in [false, true] {
         if let Some(row) = H265_LEVELS
             .iter()
+            .filter(|row| row.idc >= cfg.h265_level_at_least)
             .find(|row| s.exceeds(row, high).is_empty())
         {
             return Level {
@@ -1038,6 +1039,21 @@ mod tests {
             fps,
             ..Config::default()
         }
+    }
+
+    /// A floor raises the level a stream claims, and never lowers it.
+    #[test]
+    fn h265_claims_at_least_the_level_asked_for() {
+        let claims = |w, h, floor| {
+            let c = Config {
+                h265_level_at_least: floor,
+                ..cfg(w, h, 30)
+            };
+            h265(&c, &h265_syntax::Geometry::new(&c)).idc
+        };
+        assert_eq!(claims(1280, 720, 0), 93);
+        assert_eq!(claims(1280, 720, 120), 120);
+        assert_eq!(claims(1920, 1080, 90), 120);
     }
 
     fn h264_of(c: &Config) -> Result<Level> {
