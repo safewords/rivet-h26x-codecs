@@ -231,7 +231,7 @@ fn gather_col(x: u16, s: u32) -> u32 {
 /// nonzero mask ORed with itself shifted to the neighbour in the edge's
 /// direction, `part` the partition edges for that direction.
 #[inline]
-fn internal_edge<S: Sample>(
+pub(crate) fn internal_edge<S: Sample>(
     frame: &Frame<S>,
     addr: usize,
     coef: u16,
@@ -559,6 +559,171 @@ fn filter_chroma_style<S: Sample>(
     }
 }
 
+/// The boundary strengths of a macroblock outside MBAFF frames.
+pub(crate) struct Strengths {
+    /// The vertical edges, left to right: a byte per four lines.
+    pub(crate) v: [u32; 4],
+    /// The horizontal edges, downwards.
+    pub(crate) h: [u32; 4],
+    /// Luma has the odd internal edges (no 8x8 transform).
+    pub(crate) internal_odd: bool,
+    /// The left neighbour's address (the macroblock's own without one).
+    pub(crate) left: usize,
+    /// The upper neighbour's.
+    pub(crate) above: usize,
+}
+
+/// The boundary strengths (8.7.2.1) of the macroblock at `addr`, which is
+/// decoded and whose slice filters; `None` when nothing of an inter
+/// macroblock is.
+#[inline(always)]
+pub(crate) fn mb_strengths<S: Sample>(
+    frame: &Frame<S>,
+    info: &PicInfo,
+    params: &[DeblockParams],
+    addr: usize,
+    c422: bool,
+) -> Option<Strengths> {
+    let mbw = info.mb_width;
+    let (mbx, mby) = (addr % mbw, addr / mbw);
+    let m = &info.mbs[addr];
+    let par = params[m.slice as usize];
+    // A field picture: every macroblock is a field macroblock — intra
+    // horizontal edges get bS 3 (only vertical ones 4), and vertical vector
+    // differences count in field units.
+    let field_pic = frame.field_coded;
+    let mvy_limit: i16 = if field_pic { 2 } else { 4 };
+    // An intra macroblock's edges, packed one byte per segment: 4 on its
+    // macroblock edges (3 on a horizontal one in a field picture), 3 on
+    // its internal ones.
+    let intra_top: u32 = if field_pic { 0x0303_0303 } else { 0x0404_0404 };
+    // Unavailable neighbours address the macroblock itself: their
+    // QPs are then never read, `filter_left` / `filter_top` being
+    // what decides whether the edge exists at all.
+    let left = if mbx > 0 { addr - 1 } else { addr };
+    let above = if mby > 0 { addr - mbw } else { addr };
+    let across_slices = par.disable_idc != 2;
+    let filter_left =
+        mbx > 0 && info.mbs[left].decoded && (across_slices || info.mbs[left].slice == m.slice);
+    let filter_top =
+        mby > 0 && info.mbs[above].decoded && (across_slices || info.mbs[above].slice == m.slice);
+
+    // Boundary strengths of the four vertical and the four
+    // horizontal edges, each edge's four segments packed one per
+    // byte: an edge is entirely bS 0 — the common case — exactly
+    // when its word is zero.
+    let mut bs_v = [0u32; 4];
+    let mut bs_h = [0u32; 4];
+    // The odd internal edges are no luma transform edges under the
+    // 8x8 transform (luma skips them below), but 4:2:2 chroma still
+    // filters its edges there with the strength they would have.
+    let internal_odd = !m.transform_8x8;
+    let intra_q = m.kind.is_intra() || par.sp_si;
+    if intra_q {
+        if filter_left {
+            bs_v[0] = 0x0404_0404;
+        }
+        if filter_top {
+            bs_h[0] = intra_top;
+        }
+        bs_v[1] = 0x0303_0303;
+        bs_v[2] = 0x0303_0303;
+        bs_v[3] = 0x0303_0303;
+        bs_h[1] = 0x0303_0303;
+        bs_h[2] = 0x0303_0303;
+        bs_h[3] = 0x0303_0303;
+    } else {
+        let nz = m.nz_mask;
+        let [pe_v, pe_h] = m.part_edges;
+        // The odd edges are not luma transform edges under the 8x8
+        // transform; only 4:2:2 chroma still needs their strengths.
+        let step = if internal_odd || c422 { 1usize } else { 2 };
+        // Internal edges: coefficients, else motion — which only
+        // differs across a partition boundary. Nothing to do at all
+        // for the common inter macroblock with one motion and no
+        // coefficients (a skip): every internal edge is bS 0.
+        if nz != 0 || pe_v != 0 {
+            // A block or its right neighbour has coefficients.
+            let coef_v = nz | (nz >> 1);
+            let mut e = step;
+            while e < 4 {
+                bs_v[e] = internal_edge(frame, addr, coef_v, pe_v, e, true, mvy_limit);
+                e += step;
+            }
+        }
+        if nz != 0 || pe_h != 0 {
+            // A block or its lower neighbour has coefficients.
+            let coef_h = nz | (nz >> 4);
+            let mut e = step;
+            while e < 4 {
+                bs_h[e] = internal_edge(frame, addr, coef_h, pe_h, e, false, mvy_limit);
+                e += step;
+            }
+        }
+        // A macroblock edge between two inter macroblocks is where
+        // this filter still reads the picture-wide motion arrays, and
+        // that read is what `motion_bs` costs — two Vecs 128 bytes
+        // apart per macroblock, 0.42% of a whole decode on the line
+        // that first touches them.
+        //
+        // Caching a single-partition macroblock's motion in `PicInfo`
+        // and comparing one word instead was built and measured, and
+        // is not here on purpose. It settles 52% of these edges and is
+        // worth 0.958x / 0.977x of this function on cabac3 / cavlc3 —
+        // real, and reproducibly separated from noise. But the filter
+        // is ~9% of a decode, so that is 0.3% end to end, under the
+        // floor of the machine measuring it, in exchange for an
+        // invariant spanning derivation and this file. It lives on
+        // `perf/deblock-motion-key`, green, one commit, with the
+        // numbers and the invariant analysis in its message — worth
+        // reviving only if deblocking's share of a decode grows.
+        if filter_left {
+            let ml = &info.mbs[left];
+            if ml.kind.is_intra() || params[ml.slice as usize].sp_si {
+                bs_v[0] = 0x0404_0404;
+            } else {
+                let c = gather_col(ml.nz_mask, 3) | gather_col(nz, 0);
+                let rest = !c & 0xF;
+                // Segment k faces the same two partitions as segment
+                // k - 1 unless a partition boundary crosses one side
+                // there, so one comparison of 8.7.2.1 answers for a
+                // whole run of segments.
+                let chg = gather_col(ml.part_edges[1], 3) | gather_col(pe_h, 0);
+                bs_v[0] = BS2_SPREAD[c as usize]
+                    | edge_motion(rest, chg, |k| {
+                        motion_bs(frame, left, k * 4 + 3, addr, k * 4, mvy_limit)
+                    });
+            }
+        }
+        if filter_top {
+            let ma = &info.mbs[above];
+            if ma.kind.is_intra() || params[ma.slice as usize].sp_si {
+                bs_h[0] = intra_top;
+            } else {
+                let c = ((ma.nz_mask >> 12) | nz) as u32 & 0xF;
+                let rest = !c & 0xF;
+                let chg = gather_col(ma.part_edges[0], 3) | gather_col(pe_v, 0);
+                bs_h[0] = BS2_SPREAD[c as usize]
+                    | edge_motion(rest, chg, |k| {
+                        motion_bs(frame, above, 12 + k, addr, k, mvy_limit)
+                    });
+            }
+        }
+        // An inter macroblock whose every edge came out bS 0 has
+        // nothing filtered in any plane.
+        if bs_v[0] | bs_v[1] | bs_v[2] | bs_v[3] | bs_h[0] | bs_h[1] | bs_h[2] | bs_h[3] == 0 {
+            return None;
+        }
+    }
+    Some(Strengths {
+        v: bs_v,
+        h: bs_h,
+        internal_odd,
+        left,
+        above,
+    })
+}
+
 /// Deblock macroblock rows `r0..r1` in raster order (each row's top edges
 /// reach three lines into the row above). Rows must be filtered in order,
 /// and a row only after the row below it is decoded (intra prediction
@@ -588,11 +753,6 @@ pub fn deblock_mb_rows<S: Sample>(
     let bd_shift_c = frame.chroma_bit_depth() - 8;
     let max_c = (1i32 << frame.chroma_bit_depth()) - 1;
     let split = bd_shift_c != bd_shift;
-    // A field picture: every macroblock is a field macroblock — intra
-    // horizontal edges get bS 3 (only vertical ones 4), and vertical vector
-    // differences count in field units.
-    let field_pic = frame.field_coded;
-    let mvy_limit: i16 = if field_pic { 2 } else { 4 };
     // Chroma geometry, fixed for the picture.
     let c422 = frame.chroma == crate::picture::ChromaFormat::Yuv422;
     let c420 = frame.chroma == crate::picture::ChromaFormat::Yuv420;
@@ -600,10 +760,6 @@ pub fn deblock_mb_rows<S: Sample>(
     // (chromaStyleFilteringFlag is 0 there), at the chroma QP.
     let c444 = frame.chroma == crate::picture::ChromaFormat::Yuv444;
     let mbh_c = if c422 { 16 } else { 8 };
-    // An intra macroblock's edges, packed one byte per segment: 4 on its
-    // macroblock edges (3 on a horizontal one in a field picture), 3 on
-    // its internal ones.
-    let intra_top: u32 = if field_pic { 0x0303_0303 } else { 0x0404_0404 };
     // The filter thresholds of the slice being filtered, rebuilt when
     // the macroblocks cross into another one.
     let mut thr_slice = usize::MAX;
@@ -632,128 +788,16 @@ pub fn deblock_mb_rows<S: Sample>(
                 }
                 thr_slice = m.slice as usize;
             }
-            // Unavailable neighbours address the macroblock itself: their
-            // QPs are then never read, `filter_left` / `filter_top` being
-            // what decides whether the edge exists at all.
-            let left = if mbx > 0 { addr - 1 } else { addr };
-            let above = if mby > 0 { addr - mbw } else { addr };
-            let across_slices = par.disable_idc != 2;
-            let filter_left = mbx > 0
-                && info.mbs[left].decoded
-                && (across_slices || info.mbs[left].slice == m.slice);
-            let filter_top = mby > 0
-                && info.mbs[above].decoded
-                && (across_slices || info.mbs[above].slice == m.slice);
-
-            // Boundary strengths of the four vertical and the four
-            // horizontal edges, each edge's four segments packed one per
-            // byte: an edge is entirely bS 0 — the common case — exactly
-            // when its word is zero.
-            let mut bs_v = [0u32; 4];
-            let mut bs_h = [0u32; 4];
-            // The odd internal edges are no luma transform edges under the
-            // 8x8 transform (luma skips them below), but 4:2:2 chroma still
-            // filters its edges there with the strength they would have.
-            let internal_odd = !m.transform_8x8;
-            let intra_q = m.kind.is_intra() || par.sp_si;
-            if intra_q {
-                if filter_left {
-                    bs_v[0] = 0x0404_0404;
-                }
-                if filter_top {
-                    bs_h[0] = intra_top;
-                }
-                bs_v[1] = 0x0303_0303;
-                bs_v[2] = 0x0303_0303;
-                bs_v[3] = 0x0303_0303;
-                bs_h[1] = 0x0303_0303;
-                bs_h[2] = 0x0303_0303;
-                bs_h[3] = 0x0303_0303;
-            } else {
-                let nz = m.nz_mask;
-                let [pe_v, pe_h] = m.part_edges;
-                // The odd edges are not luma transform edges under the 8x8
-                // transform; only 4:2:2 chroma still needs their strengths.
-                let step = if internal_odd || c422 { 1usize } else { 2 };
-                // Internal edges: coefficients, else motion — which only
-                // differs across a partition boundary. Nothing to do at all
-                // for the common inter macroblock with one motion and no
-                // coefficients (a skip): every internal edge is bS 0.
-                if nz != 0 || pe_v != 0 {
-                    // A block or its right neighbour has coefficients.
-                    let coef_v = nz | (nz >> 1);
-                    let mut e = step;
-                    while e < 4 {
-                        bs_v[e] = internal_edge(frame, addr, coef_v, pe_v, e, true, mvy_limit);
-                        e += step;
-                    }
-                }
-                if nz != 0 || pe_h != 0 {
-                    // A block or its lower neighbour has coefficients.
-                    let coef_h = nz | (nz >> 4);
-                    let mut e = step;
-                    while e < 4 {
-                        bs_h[e] = internal_edge(frame, addr, coef_h, pe_h, e, false, mvy_limit);
-                        e += step;
-                    }
-                }
-                // A macroblock edge between two inter macroblocks is where
-                // this filter still reads the picture-wide motion arrays, and
-                // that read is what `motion_bs` costs — two Vecs 128 bytes
-                // apart per macroblock, 0.42% of a whole decode on the line
-                // that first touches them.
-                //
-                // Caching a single-partition macroblock's motion in `PicInfo`
-                // and comparing one word instead was built and measured, and
-                // is not here on purpose. It settles 52% of these edges and is
-                // worth 0.958x / 0.977x of this function on cabac3 / cavlc3 —
-                // real, and reproducibly separated from noise. But the filter
-                // is ~9% of a decode, so that is 0.3% end to end, under the
-                // floor of the machine measuring it, in exchange for an
-                // invariant spanning derivation and this file. It lives on
-                // `perf/deblock-motion-key`, green, one commit, with the
-                // numbers and the invariant analysis in its message — worth
-                // reviving only if deblocking's share of a decode grows.
-                if filter_left {
-                    let ml = &info.mbs[left];
-                    if ml.kind.is_intra() || params[ml.slice as usize].sp_si {
-                        bs_v[0] = 0x0404_0404;
-                    } else {
-                        let c = gather_col(ml.nz_mask, 3) | gather_col(nz, 0);
-                        let rest = !c & 0xF;
-                        // Segment k faces the same two partitions as segment
-                        // k - 1 unless a partition boundary crosses one side
-                        // there, so one comparison of 8.7.2.1 answers for a
-                        // whole run of segments.
-                        let chg = gather_col(ml.part_edges[1], 3) | gather_col(pe_h, 0);
-                        bs_v[0] = BS2_SPREAD[c as usize]
-                            | edge_motion(rest, chg, |k| {
-                                motion_bs(frame, left, k * 4 + 3, addr, k * 4, mvy_limit)
-                            });
-                    }
-                }
-                if filter_top {
-                    let ma = &info.mbs[above];
-                    if ma.kind.is_intra() || params[ma.slice as usize].sp_si {
-                        bs_h[0] = intra_top;
-                    } else {
-                        let c = ((ma.nz_mask >> 12) | nz) as u32 & 0xF;
-                        let rest = !c & 0xF;
-                        let chg = gather_col(ma.part_edges[0], 3) | gather_col(pe_v, 0);
-                        bs_h[0] = BS2_SPREAD[c as usize]
-                            | edge_motion(rest, chg, |k| {
-                                motion_bs(frame, above, 12 + k, addr, k, mvy_limit)
-                            });
-                    }
-                }
-                // An inter macroblock whose every edge came out bS 0 has
-                // nothing filtered in any plane.
-                if bs_v[0] | bs_v[1] | bs_v[2] | bs_v[3] | bs_h[0] | bs_h[1] | bs_h[2] | bs_h[3]
-                    == 0
-                {
-                    continue;
-                }
-            }
+            let Some(Strengths {
+                v: bs_v,
+                h: bs_h,
+                internal_odd,
+                left,
+                above,
+            }) = mb_strengths(frame, info, params, addr, c422)
+            else {
+                continue;
+            };
 
             let (x0, y0) = (mbx * 16, mby * 16);
             let (ml, ma) = (&info.mbs[left], &info.mbs[above]);
@@ -821,16 +865,16 @@ pub fn deblock_mb_rows<S: Sample>(
 /// One side of an edge: the macroblock and the 4x4 block (raster) whose
 /// samples sit on that side of a given line.
 #[derive(Clone, Copy)]
-struct Side {
-    addr: usize,
-    blk: usize,
+pub(crate) struct Side {
+    pub(crate) addr: usize,
+    pub(crate) blk: usize,
 }
 
 /// bS for one set of samples across an edge (8.7.2.1) in an MBAFF frame:
 /// `mixed` is mixedModeEdgeFlag, `vertical` verticalEdgeFlag, and both
 /// sides carry the macroblock and 4x4 block holding p0 / q0.
 #[allow(clippy::too_many_arguments)]
-fn bs_mbaff<S: Sample>(
+pub(crate) fn bs_mbaff<S: Sample>(
     frame: &Frame<S>,
     info: &PicInfo,
     params: &[DeblockParams],
