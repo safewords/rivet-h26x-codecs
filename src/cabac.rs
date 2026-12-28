@@ -213,6 +213,18 @@ impl<'a> Cabac<'a> {
         // as the offset and the rest as prefetch.
         self.refill();
         self.bits -= 9;
+        self.limit_offset();
+    }
+
+    /// Makes the offset less than the range, as it is in every conforming
+    /// stream. Everything after relies on it: a quotient of
+    /// [`Self::bypass_bits`] is a value of `n` bits only then.
+    #[inline]
+    fn limit_offset(&mut self) {
+        let limit = (self.range as u64) << self.bits;
+        if self.low >= limit {
+            self.low = limit - 1;
+        }
     }
 
     /// Append 32 bits (zeros past the end) to `low`.
@@ -382,6 +394,7 @@ impl<'a> Cabac<'a> {
     #[inline]
     pub fn align_bypass(&mut self) {
         self.range = 256;
+        self.limit_offset();
     }
 
     /// Decode `n` bypass bins for any `n <= 32`, MSB first ([`Self::bypass_bits`]
@@ -418,6 +431,25 @@ impl<'a> Cabac<'a> {
 
 #[cfg(test)]
 mod tests {
+    /// 9.3.2.5 (H.265) and 9.3.1.2 (H.264) forbid an initial offset of 510
+    /// or 511, and aligned bypass bins need one below 256: damaged data has
+    /// them all the same, and the bins must stay in range.
+    #[test]
+    fn a_forbidden_offset_keeps_bins_in_range() {
+        for first in [[0xFF, 0x00], [0xFF, 0x80], [0xFF, 0xFF]] {
+            let data = [first[0], first[1], 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF];
+            let mut c = Cabac::new(&data);
+            for _ in 0..6 {
+                assert!(c.bypass_bits(5) < 32, "{first:?}");
+            }
+            let mut c = Cabac::new(&data);
+            c.align_bypass();
+            for _ in 0..6 {
+                assert!(c.bypass_bits(5) < 32, "aligned, {first:?}");
+            }
+        }
+    }
+
     use super::*;
 
     #[test]
