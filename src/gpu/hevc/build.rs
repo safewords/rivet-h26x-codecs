@@ -154,6 +154,11 @@ impl Levels {
         }
     }
 
+    /// Begins another picture.
+    pub fn clear(&mut self) {
+        self.map.iter_mut().for_each(|m| m.fill(0));
+    }
+
     /// The level of `c`: one more than the deepest neighbour it reads.
     pub fn place(&mut self, c: &HevcIntra, shift: [u32; 2]) -> u32 {
         self.place_after(c, shift, 0)

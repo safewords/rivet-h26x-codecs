@@ -20,6 +20,28 @@ use h26x::encode::{
     InterParts, MasteringDisplay, Preset, RateControl,
 };
 
+/// The H.265 encoder; with `H26XENC_HOST_DEVICE=n` (feature `gpu`) its sample
+/// work as kernels on the CPU posing as a device with `n` threads.
+fn h265_encoder(
+    cfg: Config,
+    #[cfg_attr(not(feature = "gpu"), allow(unused_variables))] recon: bool,
+) -> h26x::Result<h26x::encode::h265::H265Encoder> {
+    use h26x::encode::h265::H265Encoder;
+    let device = std::env::var("H26XENC_HOST_DEVICE").ok();
+    #[cfg(feature = "gpu")]
+    if let Some(n) = device {
+        let device = h26x::gpu::device::HostDevice::new(n.parse().unwrap_or(4));
+        let mut e = H265Encoder::with_device(cfg, Box::new(device))?;
+        e.keep_reconstructions(recon);
+        return Ok(e);
+    }
+    #[cfg(not(feature = "gpu"))]
+    if device.is_some() {
+        die("H26XENC_HOST_DEVICE needs a build with --features gpu");
+    }
+    H265Encoder::new(cfg)
+}
+
 /// `G(x,y)B(x,y)R(x,y)WP(x,y)L(max,min)` — x265's `master-display`
 /// syntax, in the SEI's units — or `None` for anything else.
 fn parse_mastering_display(s: &str) -> Option<MasteringDisplay> {
@@ -376,7 +398,7 @@ fn main() {
     // (the CABAC coding tree), so drive it for real rather than refusing at
     // the argument parser — the gate then reports the precise hole.
     if codec == "h265" {
-        let mut enc = match h26x::encode::h265::H265Encoder::new(cfg) {
+        let mut enc = match h265_encoder(cfg, recon.is_some()) {
             Ok(e) => e,
             Err(e) => {
                 eprintln!("h26xenc: {e}");
@@ -421,6 +443,10 @@ fn main() {
             write_recon_display_order(&path, enc.reconstructions(), &pocs);
         }
         eprintln!("{} pictures, {} bytes", pocs.len(), stream.len());
+        #[cfg(feature = "gpu")]
+        if let Some(s) = enc.device_stats() {
+            eprintln!("{s:?}");
+        }
         if let Some((achieved, target)) = enc.rate_report() {
             // The gate parses this line. Ratio included so a human reading
             // a log sees the shape of the error without dividing.

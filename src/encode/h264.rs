@@ -65,6 +65,9 @@ use std::sync::Arc;
 /// [`H264Encoder::frame_bytes`] says how many.
 pub struct H264Encoder {
     inner: Inner,
+    /// Where the samples go instead of through `inner`'s own coding paths.
+    #[cfg(feature = "gpu")]
+    device: Option<Box<device::DeviceSide>>,
 }
 
 /// The two sample widths an encoder can be built at.
@@ -84,6 +87,9 @@ macro_rules! with_core {
         }
     };
 }
+
+#[cfg(feature = "gpu")]
+mod device;
 
 /// The encoder proper, at one sample width.
 struct Core<S: Sample> {
@@ -683,7 +689,11 @@ impl H264Encoder {
         } else {
             Inner::Eight(Core::new(cfg)?)
         };
-        Ok(H264Encoder { inner })
+        Ok(H264Encoder {
+            inner,
+            #[cfg(feature = "gpu")]
+            device: None,
+        })
     }
 
     /// How many extra codings the declared buffer cost. Zero when no
@@ -721,11 +731,19 @@ impl H264Encoder {
     /// codable — nothing when the picture is a B held for its anchor, several
     /// when an anchor releases the Bs behind it.
     pub fn push(&mut self, picture: &[u8]) -> Result<Vec<Access>> {
+        #[cfg(feature = "gpu")]
+        if let Some(d) = self.device.as_mut() {
+            return with_core!(&mut self.inner, e => d.push(e, picture));
+        }
         with_core!(&mut self.inner, e => e.push(picture))
     }
 
     /// Code everything still held back.
     pub fn flush(&mut self) -> Result<Vec<Access>> {
+        #[cfg(feature = "gpu")]
+        if let Some(d) = self.device.as_mut() {
+            return with_core!(&mut self.inner, e => d.flush(e));
+        }
         with_core!(&mut self.inner, e => e.flush())
     }
 
@@ -5444,5 +5462,22 @@ mod tests {
         .err()
         .expect("a lookahead at a constant quantiser must refuse");
         assert!(format!("{err}").contains("lookahead"), "{err}");
+    }
+    /// An odd size keeps its last row and column inside the cropping window,
+    /// whose units are two samples: debug builds used to stop at it.
+    #[test]
+    fn an_odd_size_is_cropped_to_the_next_even_one() {
+        let c = cfg(35, 33, ChromaFormat::Yuv420, 8);
+        let mut enc = H264Encoder::new(c).unwrap();
+        let mut dec = crate::h264::H264Decoder::new();
+        let picture = vec![90; 35 * 33 + 2 * 18 * 17];
+        let mut units = enc.push(&picture).unwrap();
+        units.extend(enc.flush().unwrap());
+        for u in units {
+            dec.push_annexb(&u.data).unwrap();
+        }
+        dec.flush().unwrap();
+        let shown = dec.next_picture().unwrap();
+        assert_eq!((shown.width, shown.height), (36, 34));
     }
 }

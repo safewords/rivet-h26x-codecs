@@ -20,6 +20,7 @@ use crate::hevc::sps::Sps;
 use crate::picture::{ChromaFormat, OutputPool, Picture, Plane};
 
 mod build;
+pub mod enc;
 pub mod kernels;
 mod record;
 #[cfg(test)]
