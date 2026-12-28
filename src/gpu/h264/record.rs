@@ -299,7 +299,7 @@ impl Recorder {
             // The pair's other macroblock covers these rows too if it is of
             // the other kind.
             let other = k * mbs
-                + if addr / mbw % 2 == 0 {
+                + if (addr / mbw).is_multiple_of(2) {
                     addr + mbw
                 } else {
                     addr - mbw

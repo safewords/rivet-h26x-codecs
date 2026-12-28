@@ -43,7 +43,9 @@ pub struct HevcPicture {
     pub weights: *const HevcWeight,
     /// Residual blocks.
     pub blocks: *const HevcBlock,
-    /// Which block an item of [`hevc_blocks`] / [`hevc_cross`] does.
+    /// What an item of the kernels of residuals and intra prediction does: a
+    /// block (an index into `blocks` or `intra`) `<< PART_BITS`, and which
+    /// part of it, with [`ADD`] or not.
     pub order: *const u32,
     /// The blocks' coefficients.
     pub coeffs: *const i16,
@@ -56,6 +58,8 @@ pub struct HevcPicture {
     /// Per 4x4 luma block, raster order: nonzero = SAO leaves it alone.
     /// Null when no block is.
     pub exempt: *const u8,
+    /// The residuals, each where its samples are in the component.
+    pub residual: [*mut i16; 3],
     /// Per component.
     pub width: [u32; 3],
     /// Per component.
@@ -288,7 +292,7 @@ pub const PACK_SAMPLES: u32 = 64;
 // ----------------------------------------------------------------------
 
 /// Luma filter taps by quarter-sample phase (Table 8-11).
-static LUMA_TAPS: [[i8; 8]; 4] = [
+pub(crate) static LUMA_TAPS: [[i8; 8]; 4] = [
     [0, 0, 0, 64, 0, 0, 0, 0],
     [-1, 4, -10, 58, 17, -5, 1, 0],
     [-1, 4, -11, 40, 40, -11, 4, -1],
@@ -296,7 +300,7 @@ static LUMA_TAPS: [[i8; 8]; 4] = [
 ];
 
 /// Chroma filter taps by eighth-sample phase (Table 8-12).
-static CHROMA_TAPS: [[i8; 4]; 8] = [
+pub(crate) static CHROMA_TAPS: [[i8; 4]; 8] = [
     [0, 64, 0, 0],
     [-2, 58, 10, -2],
     [-4, 54, 16, -2],
@@ -308,7 +312,7 @@ static CHROMA_TAPS: [[i8; 4]; 8] = [
 ];
 
 /// The DST matrix (8.6.4.2).
-static DST4: [[i8; 4]; 4] = [
+pub(crate) static DST4: [[i8; 4]; 4] = [
     [29, 55, 74, 84],
     [74, 74, 0, -74],
     [84, -29, -74, 55],
@@ -316,19 +320,19 @@ static DST4: [[i8; 4]; 4] = [
 ];
 
 /// `intraPredAngle` of modes 2 to 34 (Table 8-5).
-static ANGLE: [i8; 33] = [
+pub(crate) static ANGLE: [i8; 33] = [
     32, 26, 21, 17, 13, 9, 5, 2, 0, -2, -5, -9, -13, -17, -21, -26, -32, -26, -21, -17, -13, -9,
     -5, -2, 0, 2, 5, 9, 13, 17, 21, 26, 32,
 ];
 
 /// `invAngle` of modes 11 to 25 (Table 8-6).
-static INVERSE_ANGLE: [i16; 15] = [
+pub(crate) static INVERSE_ANGLE: [i16; 15] = [
     -4096, -1638, -910, -630, -482, -390, -315, -256, -315, -390, -482, -630, -910, -1638, -4096,
 ];
 
 /// The DCT matrix (8.6.4.2).
 #[rustfmt::skip]
-static DCT32: [[i8; 32]; 32] = [
+pub(crate) static DCT32: [[i8; 32]; 32] = [
     [64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64],
     [90, 90, 88, 85, 82, 78, 73, 67, 61, 54, 46, 38, 31, 22, 13, 4, -4, -13, -22, -31, -38, -46, -54, -61, -67, -73, -78, -82, -85, -88, -90, -90],
     [90, 87, 80, 70, 57, 43, 25, 9, -9, -25, -43, -57, -70, -80, -87, -90, -90, -87, -80, -70, -57, -43, -25, -9, 9, 25, 43, 57, 70, 80, 87, 90],
@@ -370,7 +374,7 @@ static DCT32: [[i8; 32]; 32] = [
 /// `Clip3(lo, hi, v)`, without `Ord::clamp`'s check of `lo <= hi` (whose
 /// panic would come along to the device).
 #[inline(always)]
-fn clip3(lo: i32, hi: i32, v: i32) -> i32 {
+pub(crate) fn clip3(lo: i32, hi: i32, v: i32) -> i32 {
     if v < lo {
         lo
     } else if v > hi {
@@ -381,17 +385,17 @@ fn clip3(lo: i32, hi: i32, v: i32) -> i32 {
 }
 
 #[inline(always)]
-fn clip16(v: i32) -> i16 {
+pub(crate) fn clip16(v: i32) -> i16 {
     clip3(-32768, 32767, v) as i16
 }
 
 #[inline(always)]
-fn abs(v: i32) -> i32 {
+pub(crate) fn abs(v: i32) -> i32 {
     if v < 0 { -v } else { v }
 }
 
 #[inline(always)]
-fn sign(v: i32) -> i32 {
+pub(crate) fn sign(v: i32) -> i32 {
     (v > 0) as i32 - (v < 0) as i32
 }
 
@@ -424,7 +428,7 @@ unsafe fn depth_of(p: &HevcPicture, comp: usize) -> i32 {
 // ----------------------------------------------------------------------
 
 /// The widest block of [`HevcInter`].
-const CELL: usize = 16;
+pub(crate) const CELL: usize = 16;
 
 /// The `w` x `h` prediction samples (14 bits) of one component from one
 /// reference: the block at (`x`, `y`) whole samples, `TAPS`-tap filters
@@ -432,7 +436,7 @@ const CELL: usize = 16;
 /// picture read its nearest sample.
 #[allow(clippy::too_many_arguments)]
 #[inline(always)]
-unsafe fn interpolate<const TAPS: usize>(
+pub(crate) unsafe fn interpolate<const TAPS: usize>(
     plane: *const u16,
     plane_w: i32,
     plane_h: i32,
@@ -521,7 +525,11 @@ unsafe fn interpolate<const TAPS: usize>(
 
 /// Predicts one component of a block.
 #[inline(always)]
-unsafe fn inter_component<const TAPS: usize>(p: &HevcPicture, c: &HevcInter, comp: usize) {
+pub(crate) unsafe fn inter_component<const TAPS: usize>(
+    p: &HevcPicture,
+    c: &HevcInter,
+    comp: usize,
+) {
     unsafe {
         let (sx, sy) = shifts(p, comp);
         let (x, y) = (c.x as usize >> sx, c.y as usize >> sy);
@@ -642,44 +650,114 @@ pub unsafe fn hevc_inter_chroma(p: &HevcPicture, item: u32) {
 // Residuals (8.6)
 // ----------------------------------------------------------------------
 
-/// The inverse transform of an `n` x `n` block (8.6.4.2): columns, then
-/// rows. `m(k, i)` is basis function `k` at sample `i`.
+/// [`HevcPicture::order`]: the bits that say which part of its block an item
+/// does.
+pub const PART_BITS: u32 = 6;
+/// [`HevcPicture::order`]: the residual goes on top of a prediction that is
+/// there already (else [`hevc_intra`] or [`hevc_cross`] adds it).
+pub const ADD: u32 = 1 << 31;
+
+/// log2 of the lines of a transform of size `1 << log2` that are one item:
+/// a line of 32 is work enough, and four of 4 are no more.
+pub const fn log2_lines(log2: u32) -> u32 {
+    if log2 < 4 { 2 } else { 5 - log2 }
+}
+
+/// log2 of the rows of a block that one item of [`hevc_cross`] does.
+pub const LOG2_ROWS: u32 = 2;
+
+/// The block, the part and whether to add of item `item`.
 #[inline(always)]
-unsafe fn inverse_transform(
-    b: &HevcBlock,
-    c: *const i16,
-    n: usize,
-    depth: i32,
-    m: impl Fn(usize, usize) -> i32,
-    out: *mut i16,
-) {
-    let (cols, rows) = (b.cols as usize, b.rows as usize);
+unsafe fn part_of(p: &HevcPicture, item: u32) -> (usize, usize, bool) {
+    let o = unsafe { *p.order.add(item as usize) };
+    (
+        ((o & !ADD) >> PART_BITS) as usize,
+        (o & ((1 << PART_BITS) - 1)) as usize,
+        o & ADD != 0,
+    )
+}
+
+/// The residual of `b` from row `y` on, and the distance between rows.
+#[inline(always)]
+unsafe fn residual_at(p: &HevcPicture, comp: usize, x: usize, y: usize) -> *mut i16 {
     unsafe {
-        let mut x = 0;
-        while x < cols {
+        let stride = *p.width.get_unchecked(comp) as usize;
+        (*p.residual.get_unchecked(comp)).add(y * stride + x)
+    }
+}
+
+/// Coefficient `k` of basis function `i` of `b`'s transform.
+#[inline(always)]
+unsafe fn basis(b: &HevcBlock, k: usize, i: usize) -> i32 {
+    unsafe {
+        if b.kind == DST {
+            *DST4.as_ptr().cast::<i8>().add(k * 4 + i) as i32
+        } else {
+            let step = 5 - b.log2 as u32;
+            *DCT32.as_ptr().cast::<i8>().add(((k << step) << 5) + i) as i32
+        }
+    }
+}
+
+/// The first half of an inverse transform (8.6.4.2): some of the columns
+/// that hold coefficients, left where the residual will be.
+///
+/// # Safety
+/// As [`hevc_inter_luma`].
+pub unsafe fn hevc_columns(p: &HevcPicture, item: u32) {
+    unsafe {
+        let (block, part, _) = part_of(p, item);
+        let b = &*p.blocks.add(block);
+        let lines = log2_lines(b.log2 as u32);
+        let n = 1usize << b.log2;
+        let (cols, rows) = (b.cols as usize, b.rows as usize);
+        let c = p.coeffs.add(b.coeffs as usize);
+        let stride = *p.width.get_unchecked(b.comp as usize) as usize;
+        let out = residual_at(p, b.comp as usize, b.x as usize, b.y as usize);
+        let mut x = part << lines;
+        let end = (part + 1) << lines;
+        while x < end && x < cols {
             let mut y = 0;
             while y < n {
                 let mut s = 0;
                 let mut k = 0;
                 while k < rows {
-                    s += m(k, y) * *c.add(k * cols + x) as i32;
+                    s += basis(b, k, y) * *c.add(k * cols + x) as i32;
                     k += 1;
                 }
-                *out.add(y * n + x) = clip16((s + 64) >> 7);
+                *out.add(y * stride + x) = clip16((s + 64) >> 7);
                 y += 1;
             }
             x += 1;
         }
+    }
+}
+
+/// The second half: some of the rows, from what [`hevc_columns`] left; and
+/// their sum with the prediction, if that is there.
+///
+/// # Safety
+/// As [`hevc_inter_luma`]; the columns are done.
+pub unsafe fn hevc_rows(p: &HevcPicture, item: u32) {
+    unsafe {
+        let (block, part, add) = part_of(p, item);
+        let b = &*p.blocks.add(block);
+        let lines = log2_lines(b.log2 as u32);
+        let (n, cols, comp) = (1usize << b.log2, b.cols as usize, b.comp as usize);
+        let depth = depth_of(p, comp);
+        let max = (1 << depth) - 1;
         let shift = 20 - depth;
         let round = 1 << (shift - 1);
-        let mut line = MaybeUninit::<[i16; 32]>::uninit();
-        let line = line.as_mut_ptr().cast::<i16>();
-        let mut y = 0;
-        while y < n {
-            let row = out.add(y * n);
+        let mut line = MaybeUninit::<[i32; 32]>::uninit();
+        let line = line.as_mut_ptr().cast::<i32>();
+        let mut y = part << lines;
+        let end = (part + 1) << lines;
+        while y < end {
+            let row = residual_at(p, comp, b.x as usize, b.y as usize + y);
+            let to = recon_at(p, comp, b.x as usize, b.y as usize + y);
             let mut k = 0;
             while k < cols {
-                *line.add(k) = *row.add(k);
+                *line.add(k) = *row.add(k) as i32;
                 k += 1;
             }
             let mut x = 0;
@@ -687,80 +765,13 @@ unsafe fn inverse_transform(
                 let mut s = 0;
                 let mut k = 0;
                 while k < cols {
-                    s += m(k, x) * *line.add(k) as i32;
+                    s += basis(b, k, x) * *line.add(k);
                     k += 1;
                 }
-                *row.add(x) = clip16((s + round) >> shift);
-                x += 1;
-            }
-            y += 1;
-        }
-    }
-}
-
-/// The residual of block `b` into `out`, `n` x `n`.
-#[inline(always)]
-unsafe fn residual(p: &HevcPicture, b: &HevcBlock, out: *mut i16) {
-    let log2 = b.log2 as u32;
-    let n = 1usize << log2;
-    unsafe {
-        let depth = depth_of(p, b.comp as usize);
-        let c = p.coeffs.add(b.coeffs as usize);
-        if b.kind == DCT {
-            let step = 5 - log2;
-            let m = |k: usize, i: usize| {
-                *DCT32.as_ptr().cast::<i8>().add(((k << step) << 5) + i) as i32
-            };
-            inverse_transform(b, c, n, depth, m, out);
-            return;
-        }
-        if b.kind == DST {
-            let m = |k: usize, i: usize| *DST4.as_ptr().cast::<i8>().add(k * 4 + i) as i32;
-            inverse_transform(b, c, n, depth, m, out);
-            return;
-        }
-        let mut i = 0;
-        while i < n * n {
-            *out.add(i) = 0;
-            i += 1;
-        }
-        if b.kind == NOTHING {
-            return;
-        }
-        let (cols, rows) = (b.cols as usize, b.rows as usize);
-        let mut y = 0;
-        while y < rows {
-            let mut x = 0;
-            while x < cols {
-                let mut v = *c.add(y * cols + x) as i32;
-                if b.kind == SKIP {
-                    // 8.6.4.2: tsShift = 5 + Log2(nTbS), bdShift = 20 - bitDepth.
-                    v = clip16(((v << (5 + log2)) + (1 << (19 - depth))) >> (20 - depth)) as i32;
-                }
-                let i = y * n + x;
-                *out.add(if b.flags & ROTATE != 0 {
-                    n * n - 1 - i
-                } else {
-                    i
-                }) = v as i16;
-                x += 1;
-            }
-            y += 1;
-        }
-        let back = if b.flags & RDPCM_V != 0 {
-            n
-        } else if b.flags & RDPCM_H != 0 {
-            1
-        } else {
-            return;
-        };
-        let mut y = 0;
-        while y < n {
-            let mut x = 0;
-            while x < n {
-                if if back == 1 { x > 0 } else { y > 0 } {
-                    let at = out.add(y * n + x);
-                    *at = (*at).wrapping_add(*at.sub(back));
+                let v = clip16((s + round) >> shift);
+                *row.add(x) = v;
+                if add {
+                    *to.add(x) = clip3(0, max, *to.add(x) as i32 + v as i32) as u16;
                 }
                 x += 1;
             }
@@ -769,89 +780,105 @@ unsafe fn residual(p: &HevcPicture, b: &HevcBlock, out: *mut i16) {
     }
 }
 
-/// Adds the residual `r` to the samples of block `b`.
-#[inline(always)]
-unsafe fn add_residual(p: &HevcPicture, b: &HevcBlock, r: *const i16) {
-    let n = 1usize << b.log2;
-    unsafe {
-        let max = (1 << depth_of(p, b.comp as usize)) - 1;
-        let mut y = 0;
-        while y < n {
-            let dst = recon_at(p, b.comp as usize, b.x as usize, b.y as usize + y);
-            let mut x = 0;
-            while x < n {
-                let at = dst.add(x);
-                *at = clip3(0, max, *at as i32 + *r.add(y * n + x) as i32) as u16;
-                x += 1;
-            }
-            y += 1;
-        }
-    }
-}
-
-/// The largest transform block.
-type Residual = MaybeUninit<[i16; 32 * 32]>;
-
-/// Reconstructs block `b` over its prediction.
-#[inline(always)]
-unsafe fn add_block(p: &HevcPicture, b: &HevcBlock) {
-    let n = 1usize << b.log2;
-    unsafe {
-        if b.kind == PCM {
-            let c = p.coeffs.add(b.coeffs as usize);
-            let mut y = 0;
-            while y < n {
-                let dst = recon_at(p, b.comp as usize, b.x as usize, b.y as usize + y);
-                let mut x = 0;
-                while x < n {
-                    *dst.add(x) = *c.add(y * n + x) as u16;
-                    x += 1;
-                }
-                y += 1;
-            }
-            return;
-        }
-        let mut r = Residual::uninit();
-        let r = r.as_mut_ptr().cast::<i16>();
-        residual(p, b, r);
-        add_residual(p, b, r);
-    }
-}
-
-/// Adds the residual of block `order[item]`, or stores its PCM samples.
+/// The residual of a block that has no transform; a [`PCM`] block's samples
+/// go to the picture.
 ///
 /// # Safety
 /// As [`hevc_inter_luma`].
 pub unsafe fn hevc_blocks(p: &HevcPicture, item: u32) {
     unsafe {
-        let b = *p.order.add(item as usize);
-        add_block(p, &*p.blocks.add(b as usize));
+        let (block, _, add) = part_of(p, item);
+        let b = &*p.blocks.add(block);
+        let (n, comp) = (1usize << b.log2, b.comp as usize);
+        let (bx, by) = (b.x as usize, b.y as usize);
+        let c = p.coeffs.add(b.coeffs as usize);
+        let stride = *p.width.get_unchecked(comp) as usize;
+        let depth = depth_of(p, comp);
+        if b.kind == PCM {
+            let to = recon_at(p, comp, bx, by);
+            let mut i = 0;
+            while i < n * n {
+                *to.add((i / n) * stride + i % n) = *c.add(i) as u16;
+                i += 1;
+            }
+            return;
+        }
+        let out = residual_at(p, comp, bx, by);
+        let (cols, rows) = if b.kind == NOTHING {
+            (0, 0)
+        } else {
+            (b.cols as usize, b.rows as usize)
+        };
+        let (down, across) = (b.flags & RDPCM_V != 0, b.flags & RDPCM_H != 0);
+        let max = (1 << depth) - 1;
+        let mut y = 0;
+        while y < n {
+            let row = out.add(y * stride);
+            let to = recon_at(p, comp, bx, by + y);
+            let mut x = 0;
+            while x < n {
+                // Where in the coefficients this one is.
+                let (cx, cy) = if b.flags & ROTATE != 0 {
+                    (n - 1 - x, n - 1 - y)
+                } else {
+                    (x, y)
+                };
+                let mut v = 0;
+                if cx < cols && cy < rows {
+                    v = *c.add(cy * cols + cx) as i32;
+                    if b.kind == SKIP {
+                        // 8.6.4.2: tsShift = 5 + Log2(nTbS), bdShift = 20 - bitDepth.
+                        let up = 5 + b.log2 as u32;
+                        v = clip16(((v << up) + (1 << (19 - depth))) >> (20 - depth)) as i32;
+                    }
+                }
+                let mut v = v as i16;
+                if down {
+                    if y > 0 {
+                        v = v.wrapping_add(*row.sub(stride).add(x));
+                    }
+                } else if across && x > 0 {
+                    v = v.wrapping_add(*row.add(x - 1));
+                }
+                *row.add(x) = v;
+                if add {
+                    *to.add(x) = clip3(0, max, *to.add(x) as i32 + v as i32) as u16;
+                }
+                x += 1;
+            }
+            y += 1;
+        }
     }
 }
 
-/// Adds the residual of chroma block `order[item]` with its share of the
+/// Adds the residual of some rows of a chroma block with its share of the
 /// luma residual (cross-component prediction, 7.3.8.12).
 ///
 /// # Safety
-/// As [`hevc_inter_luma`].
+/// As [`hevc_inter_luma`]; the residuals of both are there.
 pub unsafe fn hevc_cross(p: &HevcPicture, item: u32) {
     unsafe {
-        let b = &*p.blocks.add(*p.order.add(item as usize) as usize);
-        let mut r = Residual::uninit();
-        let r = r.as_mut_ptr().cast::<i16>();
-        residual(p, b, r);
-        let mut l = Residual::uninit();
-        let l = l.as_mut_ptr().cast::<i16>();
-        residual(p, &*p.blocks.add(b.luma as usize), l);
+        let (block, part, _) = part_of(p, item);
+        let b = &*p.blocks.add(block);
+        let (n, comp) = (1usize << b.log2, b.comp as usize);
         let (dy, dc) = (p.bit_depth[0], p.bit_depth[1]);
-        let n = 1usize << b.log2;
-        let mut i = 0;
-        while i < n * n {
-            let luma = ((*l.add(i) as i32) << dc) >> dy;
-            *r.add(i) = clip16(*r.add(i) as i32 + ((b.res_scale as i32 * luma) >> 3));
-            i += 1;
+        let max = (1 << dc) - 1;
+        let mut y = part << LOG2_ROWS;
+        let end = y + (1 << LOG2_ROWS);
+        while y < end {
+            // 4:4:4 only: luma's block is at the same place.
+            let own = residual_at(p, comp, b.x as usize, b.y as usize + y);
+            let luma = residual_at(p, 0, b.x as usize, b.y as usize + y);
+            let to = recon_at(p, comp, b.x as usize, b.y as usize + y);
+            let mut x = 0;
+            while x < n {
+                let l = ((*luma.add(x) as i32) << dc) >> dy;
+                let v = clip16(*own.add(x) as i32 + ((b.res_scale as i32 * l) >> 3));
+                *to.add(x) = clip3(0, max, *to.add(x) as i32 + v as i32) as u16;
+                x += 1;
+            }
+            y += 1;
         }
-        add_residual(p, b, r);
     }
 }
 
@@ -859,78 +886,231 @@ pub unsafe fn hevc_cross(p: &HevcPicture, item: u32) {
 // Intra prediction (8.4.4.2)
 // ----------------------------------------------------------------------
 
-/// Predicts intra block `item` from the samples around it and adds its
-/// residual, unless that is [`hevc_cross`]'s to do.
+/// Predicts a 4x4 tile of an intra block from the samples around it and
+/// adds its residual, unless that is [`hevc_cross`]'s to do. The parts of a
+/// block are its tiles, row by row.
 ///
 /// # Safety
 /// As [`hevc_inter_luma`]; the neighbours the command says are available
-/// were finished by earlier launches.
+/// were finished by earlier launches, and so was the residual.
 pub unsafe fn hevc_intra(p: &HevcPicture, item: u32) {
     unsafe {
-        let c = &*p.intra.add(item as usize);
-        intra_predict(p, c);
-        if c.block != NO_BLOCK && c.flags & CROSS == 0 {
-            add_block(p, &*p.blocks.add(c.block as usize));
+        let (block, part, _) = part_of(p, item);
+        let c = &*p.intra.add(block);
+        let (comp, x, y) = (c.comp as usize, c.x as usize, c.y as usize);
+        let depth = depth_of(p, comp);
+        let max = (1 << depth) - 1;
+        let stride = *p.width.get_unchecked(comp) as usize;
+        let at = recon_at(p, comp, x, y);
+        let r = residual_at(p, comp, x, y);
+        let add = c.block != NO_BLOCK && c.flags & CROSS == 0;
+        let wide = c.log2 as u32 - 2;
+        let tile = (4 * (part & ((1 << wide) - 1)), 4 * (part >> wide));
+        intra_tile(c, depth, shifts(p, comp), at, stride, tile, |i, j, v| {
+            let i = j * stride + i;
+            *at.add(i) = if add {
+                clip3(0, max, v + *r.add(i) as i32) as u16
+            } else {
+                v as u16
+            };
+        });
+    }
+}
+
+/// The whole prediction of a block, over what is there.
+#[inline(always)]
+#[allow(dead_code)] // The encoder's.
+pub(crate) unsafe fn intra_predict(p: &HevcPicture, c: &HevcIntra) {
+    let comp = c.comp as usize;
+    unsafe {
+        let stride = *p.width.get_unchecked(comp) as usize;
+        let dst = recon_at(p, comp, c.x as usize, c.y as usize);
+        intra_block(
+            c,
+            depth_of(p, comp),
+            shifts(p, comp),
+            dst,
+            stride,
+            dst,
+            stride,
+        );
+    }
+}
+
+/// The prediction of block `c` into `dst`, from the samples around `at` (the
+/// two may be the same place: no sample of the block itself is read).
+#[inline(always)]
+#[allow(dead_code)] // The encoder's.
+pub(crate) unsafe fn intra_block(
+    c: &HevcIntra,
+    depth: i32,
+    shift: (u32, u32),
+    at: *const u16,
+    at_stride: usize,
+    dst: *mut u16,
+    stride: usize,
+) {
+    let n = 1usize << c.log2;
+    let mut tile = (0, 0);
+    while tile.1 < n {
+        unsafe {
+            intra_tile(c, depth, shift, at, at_stride, tile, |x, y, v| {
+                *dst.add(y * stride + x) = v as u16;
+            });
+        }
+        tile.0 += 4;
+        if tile.0 == n {
+            tile = (0, tile.1 + 4);
         }
     }
 }
 
-#[inline(always)]
-unsafe fn intra_predict(p: &HevcPicture, c: &HevcIntra) {
-    let comp = c.comp as usize;
-    let log2 = c.log2 as u32;
-    let n = 1usize << log2;
-    let ni = n as i32;
-    let mode = c.mode as i32;
-    unsafe {
-        let depth = depth_of(p, comp);
-        let max = (1 << depth) - 1;
-        let stride = *p.width.get_unchecked(comp) as usize;
-        let dst = recon_at(p, comp, c.x as usize, c.y as usize);
-        let (sx, sy) = shifts(p, comp);
+/// The samples an intra block is predicted from, as one line: from the
+/// bottom of the left column up to the corner (at `corner`), then along the
+/// row above. Each is found where it is when it is asked for, so that work
+/// items that need a few read a few.
+struct Around<'a> {
+    c: &'a HevcIntra,
+    /// The block's first sample.
+    at: *const u16,
+    stride: usize,
+    corner: i32,
+    /// log2 of the samples a bit of `left` and of `top` stands for.
+    unit: (u32, u32),
+    /// What there is without any neighbour.
+    grey: i32,
+    smooth: Smooth,
+}
 
-        // The reference samples in one line: from the bottom of the left
-        // column up to the corner (at 2n), then along the row above.
-        let mut line = MaybeUninit::<[u16; 4 * 32 + 1]>::uninit();
-        let line = line.as_mut_ptr().cast::<u16>();
-        let corner = 2 * n;
-        // Unavailable ones take the value before them, the first ones that of
-        // the first available (8.4.4.2.2).
-        let mut have = false;
-        let mut last = 1u16 << (depth - 1);
-        let mut i = 0;
-        while i <= 4 * n {
-            let available = if i < corner {
-                (c.left >> ((corner - 1 - i) as u32 >> (2 - sy))) & 1 != 0
-            } else if i == corner {
-                c.flags & CORNER != 0
-            } else {
-                (c.top >> ((i - corner - 1) as u32 >> (2 - sx))) & 1 != 0
-            };
-            if available {
-                last = if i < corner {
-                    *dst.add((corner - 1 - i) * stride).sub(1)
-                } else {
-                    *dst.sub(stride + 1).add(i - corner)
-                };
-                if !have {
-                    have = true;
-                    let mut k = 0;
-                    while k < i {
-                        *line.add(k) = last;
-                        k += 1;
-                    }
+/// 8.4.4.2.3.
+#[derive(Clone, Copy, PartialEq)]
+enum Smooth {
+    No,
+    Yes,
+    /// From these alone: bottom left, corner, top right.
+    Strong(i32, i32, i32),
+}
+
+impl Around<'_> {
+    /// Sample `i` of the line as it is before smoothing. Unavailable ones
+    /// take the value before them, the first ones that of the first
+    /// available (8.4.4.2.2).
+    #[inline(always)]
+    unsafe fn raw(&self, i: i32) -> i32 {
+        let (left, top) = (self.c.left, self.c.top);
+        let at_corner = self.c.flags & CORNER != 0;
+        // The nearest available one at or before `i`: `k` counts from the
+        // corner, leftwards and upwards negative.
+        let mut k = i - self.corner;
+        let mut found = false;
+        if k > 0 {
+            let unit = (k - 1) as u32 >> self.unit.1;
+            let m = top & (2u32 << unit).wrapping_sub(1);
+            if m != 0 {
+                let u = 31 - m.leading_zeros();
+                if u != unit {
+                    k = ((u + 1) << self.unit.1) as i32;
                 }
+                found = true;
+            } else {
+                k = 0;
             }
-            *line.add(i) = last;
-            i += 1;
         }
-        // left(k) and top(k), k = -1 being the corner.
-        let left = |k: i32| *line.offset((corner as i32 - 1 - k) as isize) as i32;
-        let top = |k: i32| *line.offset((corner as i32 + 1 + k) as isize) as i32;
+        if !found && k == 0 {
+            found = at_corner;
+        }
+        if !found {
+            // Behind the corner, or never before it.
+            let unit = if k < 0 {
+                (-k - 1) as u32 >> self.unit.0
+            } else {
+                0
+            };
+            let m = left & (u32::MAX << unit);
+            if m != 0 {
+                let u = m.trailing_zeros();
+                if u != unit || k == 0 {
+                    k = -((u << self.unit.0) as i32) - 1;
+                }
+            } else if left != 0 {
+                // The first available one, wherever it is.
+                k = -(((32 - left.leading_zeros()) << self.unit.0) as i32);
+            } else if at_corner {
+                k = 0;
+            } else if top != 0 {
+                k = (top.trailing_zeros() << self.unit.1) as i32 + 1;
+            } else {
+                return self.grey;
+            }
+        }
+        unsafe {
+            if k < 0 {
+                *self.at.add((-k - 1) as usize * self.stride).sub(1) as i32
+            } else {
+                *self.at.sub(self.stride + 1).add(k as usize) as i32
+            }
+        }
+    }
 
-        // Smoothing (8.4.4.2.3).
-        if c.flags & SMOOTH != 0 && mode != 1 && n != 4 {
+    /// Sample `i` of the line.
+    #[inline(always)]
+    unsafe fn get(&self, i: i32) -> i32 {
+        unsafe {
+            match self.smooth {
+                Smooth::Strong(bl, tl, tr) => {
+                    let k = abs(i - self.corner);
+                    let end = if i < self.corner { bl } else { tr };
+                    ((64 - k) * tl + k * end + 32) >> 6
+                }
+                Smooth::Yes if i > 0 && i < 2 * self.corner => {
+                    (self.raw(i - 1) + 2 * self.raw(i) + self.raw(i + 1) + 2) >> 2
+                }
+                _ => self.raw(i),
+            }
+        }
+    }
+
+    /// Sample `k` down the left column, -1 being the corner.
+    #[inline(always)]
+    unsafe fn left(&self, k: i32) -> i32 {
+        unsafe { self.get(self.corner - 1 - k) }
+    }
+
+    /// Sample `k` of the row above, -1 being the corner.
+    #[inline(always)]
+    unsafe fn top(&self, k: i32) -> i32 {
+        unsafe { self.get(self.corner + 1 + k) }
+    }
+}
+
+/// The 4x4 samples from `(tx, ty)` on of the prediction of block `c`, from
+/// the samples around `at`: `put(x, y, v)` once for each.
+#[inline(always)]
+pub(crate) unsafe fn intra_tile(
+    c: &HevcIntra,
+    depth: i32,
+    (sx, sy): (u32, u32),
+    at: *const u16,
+    stride: usize,
+    (tx, ty): (usize, usize),
+    put: impl Fn(usize, usize, i32),
+) {
+    let log2 = c.log2 as u32;
+    let ni = 1i32 << log2;
+    let mode = c.mode as i32;
+    let (tx, ty) = (tx as i32, ty as i32);
+    unsafe {
+        let max = (1 << depth) - 1;
+        let mut around = Around {
+            c,
+            at,
+            stride,
+            corner: 2 * ni,
+            unit: (2 - sy, 2 - sx),
+            grey: 1 << (depth - 1),
+            smooth: Smooth::No,
+        };
+        if c.flags & SMOOTH != 0 && mode != 1 && ni != 4 {
             let from_vertical = abs(mode - 26);
             let from_horizontal = abs(mode - 10);
             let distance = if from_vertical < from_horizontal {
@@ -938,58 +1118,48 @@ unsafe fn intra_predict(p: &HevcPicture, c: &HevcIntra) {
             } else {
                 from_horizontal
             };
-            let threshold = if n == 8 {
+            let threshold = if ni == 8 {
                 7
-            } else if n == 16 {
+            } else if ni == 16 {
                 1
             } else {
                 0
             };
             if distance > threshold {
-                let (bl, tl, tr) = (left(2 * ni - 1), left(-1), top(2 * ni - 1));
-                let flat = 1 << (depth - 5);
-                if c.flags & STRONG != 0
-                    && n == 32
-                    && abs(tl + tr - 2 * top(ni - 1)) < flat
-                    && abs(tl + bl - 2 * left(ni - 1)) < flat
-                {
-                    let mut i = 0;
-                    while i < 63 {
-                        let k = i as i32;
-                        *line.add(corner - 1 - i) =
-                            (((63 - k) * tl + (k + 1) * bl + 32) >> 6) as u16;
-                        *line.add(corner + 1 + i) =
-                            (((63 - k) * tl + (k + 1) * tr + 32) >> 6) as u16;
-                        i += 1;
-                    }
-                } else {
-                    let mut before = *line as i32;
-                    let mut i = 1;
-                    while i < 4 * n {
-                        let here = *line.add(i) as i32;
-                        let after = *line.add(i + 1) as i32;
-                        *line.add(i) = ((before + 2 * here + after + 2) >> 2) as u16;
-                        before = here;
-                        i += 1;
+                around.smooth = Smooth::Yes;
+                if c.flags & STRONG != 0 && ni == 32 {
+                    let bl = around.raw(0);
+                    let tl = around.raw(64);
+                    let tr = around.raw(128);
+                    let flat = 1 << (depth - 5);
+                    if abs(tl + tr - 2 * around.raw(96)) < flat
+                        && abs(tl + bl - 2 * around.raw(32)) < flat
+                    {
+                        around.smooth = Smooth::Strong(bl, tl, tr);
                     }
                 }
             }
         }
 
-        let edge = c.flags & BOUNDARY != 0 && n < 32;
-        let mut y = 0;
+        let edge = c.flags & BOUNDARY != 0 && ni < 32;
         if mode == 0 {
-            while y < ni {
-                let row = dst.add(y as usize * stride);
-                let mut x = 0;
-                while x < ni {
-                    let v = (ni - 1 - x) * left(y)
-                        + (x + 1) * top(ni)
-                        + (ni - 1 - y) * top(x)
-                        + (y + 1) * left(ni)
-                        + ni;
-                    *row.add(x as usize) = (v >> (log2 + 1)) as u16;
-                    x += 1;
+            let (tr, bl) = (around.top(ni), around.left(ni));
+            let above = [
+                around.top(tx),
+                around.top(tx + 1),
+                around.top(tx + 2),
+                around.top(tx + 3),
+            ];
+            let mut y = ty;
+            while y < ty + 4 {
+                let l = around.left(y);
+                let mut i = 0;
+                while i < 4 {
+                    let x = tx + i;
+                    let t = *above.get_unchecked(i as usize);
+                    let v = (ni - 1 - x) * l + (x + 1) * tr + (ni - 1 - y) * t + (y + 1) * bl + ni;
+                    put(x as usize, y as usize, v >> (log2 + 1));
+                    i += 1;
                 }
                 y += 1;
             }
@@ -999,27 +1169,31 @@ unsafe fn intra_predict(p: &HevcPicture, c: &HevcIntra) {
             let mut sum = ni;
             let mut k = 0;
             while k < ni {
-                sum += left(k) + top(k);
-                k += 1;
+                sum += around.left(k)
+                    + around.left(k + 1)
+                    + around.left(k + 2)
+                    + around.left(k + 3)
+                    + around.top(k)
+                    + around.top(k + 1)
+                    + around.top(k + 2)
+                    + around.top(k + 3);
+                k += 4;
             }
             let dc = sum >> (log2 + 1);
-            while y < ni {
-                let row = dst.add(y as usize * stride);
-                let mut x = 0;
-                while x < ni {
-                    let v = if !edge || (x > 0 && y > 0) {
-                        dc
-                    } else if x > 0 {
-                        (top(x) + 3 * dc + 2) >> 2
-                    } else if y > 0 {
-                        (left(y) + 3 * dc + 2) >> 2
-                    } else {
-                        (left(0) + 2 * dc + top(0) + 2) >> 2
-                    };
-                    *row.add(x as usize) = v as u16;
-                    x += 1;
-                }
-                y += 1;
+            let mut i = 0;
+            while i < 16 {
+                let (x, y) = (tx + (i & 3), ty + (i >> 2));
+                let v = if !edge || (x > 0 && y > 0) {
+                    dc
+                } else if x > 0 {
+                    (around.top(x) + 3 * dc + 2) >> 2
+                } else if y > 0 {
+                    (around.left(y) + 3 * dc + 2) >> 2
+                } else {
+                    (around.left(0) + 2 * dc + around.top(0) + 2) >> 2
+                };
+                put(x as usize, y as usize, v);
+                i += 1;
             }
             return;
         }
@@ -1032,38 +1206,47 @@ unsafe fn intra_predict(p: &HevcPicture, c: &HevcIntra) {
         } else {
             0
         };
-        let main = |k: i32| if vertical { top(k) } else { left(k) };
-        let side = |k: i32| if vertical { left(k) } else { top(k) };
+        // Which way the main reference goes along the line.
+        let way = if vertical { 1 } else { -1 };
+        let corner = around.corner;
         let reference = |k: i32| {
-            if k >= 0 {
-                main(k - 1)
+            around.get(if k >= 0 {
+                corner + way * k
             } else {
-                side(((k * inverse + 128) >> 8) - 1)
-            }
+                corner - way * ((k * inverse + 128) >> 8)
+            })
         };
-        while y < ni {
-            let row = dst.add(y as usize * stride);
-            let mut x = 0;
-            while x < ni {
-                let (u, v) = if vertical { (x, y) } else { (y, x) };
-                let along = (v + 1) * angle;
-                let (whole, part) = (along >> 5, along & 31);
-                let at = u + whole + 1;
-                let s = if angle == 0 {
+        let (u0, v0) = if vertical { (tx, ty) } else { (ty, tx) };
+        let mut v = v0;
+        while v < v0 + 4 {
+            let along = (v + 1) * angle;
+            let (whole, part) = (along >> 5, along & 31);
+            let k = u0 + whole + 1;
+            let mut here = reference(k);
+            let mut i = 0;
+            while i < 4 {
+                let u = u0 + i;
+                let mut s = here;
+                if angle == 0 {
                     if edge && u == 0 {
-                        clip3(0, max, main(0) + ((side(v) - main(-1)) >> 1))
-                    } else {
-                        main(u)
+                        // The side reference's sample against the corner.
+                        let side = around.get(corner - way * (v + 1));
+                        s = clip3(0, max, here + ((side - around.get(corner)) >> 1));
+                    }
+                    if i < 3 {
+                        here = reference(k + i + 1);
                     }
                 } else if part != 0 {
-                    ((32 - part) * reference(at) + part * reference(at + 1) + 16) >> 5
-                } else {
-                    reference(at)
-                };
-                *row.add(x as usize) = s as u16;
-                x += 1;
+                    here = reference(k + i + 1);
+                    s = ((32 - part) * s + part * here + 16) >> 5;
+                } else if i < 3 {
+                    here = reference(k + i + 1);
+                }
+                let (x, y) = if vertical { (u, v) } else { (v, u) };
+                put(x as usize, y as usize, s);
+                i += 1;
             }
-            y += 1;
+            v += 1;
         }
     }
 }
@@ -1098,7 +1281,13 @@ pub unsafe fn hevc_deblock(p: &HevcPicture, item: u32) {
 }
 
 #[inline(always)]
-unsafe fn deblock_luma(e: &HevcEdge, d: *mut u16, across: isize, along: isize, max: i32) {
+pub(crate) unsafe fn deblock_luma(
+    e: &HevcEdge,
+    d: *mut u16,
+    across: isize,
+    along: isize,
+    max: i32,
+) {
     let (beta, tc) = (e.beta as i32, e.tc as i32);
     unsafe {
         // Line `l`, `k` samples to the right of / below the edge.
@@ -1163,7 +1352,13 @@ unsafe fn deblock_luma(e: &HevcEdge, d: *mut u16, across: isize, along: isize, m
 }
 
 #[inline(always)]
-unsafe fn deblock_chroma(e: &HevcEdge, d: *mut u16, across: isize, along: isize, max: i32) {
+pub(crate) unsafe fn deblock_chroma(
+    e: &HevcEdge,
+    d: *mut u16,
+    across: isize,
+    along: isize,
+    max: i32,
+) {
     let tc = e.tc as i32;
     unsafe {
         let mut l = 0;
@@ -1340,6 +1535,31 @@ pub unsafe fn hevc_pack(p: &HevcPack, item: u32) {
                     .add(y as usize * *p.stride.get_unchecked(c) as usize + x0 as usize);
                 let first = dst + y as usize * w as usize + x0 as usize;
                 let mut i = 0;
+                let to = p.dst.add(first);
+                if p.bytes == 1
+                    && (src as usize).is_multiple_of(8)
+                    && (to as usize).is_multiple_of(4)
+                {
+                    while i + 4 <= n as usize {
+                        // Four samples at a time: their low bytes.
+                        let v = *src.add(i).cast::<u64>();
+                        let v = v & 0x00FF_00FF_00FF_00FF;
+                        let v = v | v >> 8;
+                        let v = (v as u32 & 0xFFFF) | ((v >> 32) as u32) << 16;
+                        *to.add(i).cast::<u32>() = v;
+                        i += 4;
+                    }
+                }
+                let wide = p.dst.cast::<u16>().wrapping_add(first);
+                if p.bytes == 2
+                    && (src as usize).is_multiple_of(8)
+                    && (wide as usize).is_multiple_of(8)
+                {
+                    while i + 4 <= n as usize {
+                        *wide.add(i).cast::<u64>() = *src.add(i).cast::<u64>();
+                        i += 4;
+                    }
+                }
                 while i < n as usize {
                     if p.bytes == 1 {
                         *p.dst.add(first + i) = *src.add(i) as u8;
@@ -1364,6 +1584,8 @@ macro_rules! hevc_kernels {
             hevc_inter_luma(HevcPicture),
             hevc_inter_chroma(HevcPicture),
             hevc_blocks(HevcPicture),
+            hevc_columns(HevcPicture),
+            hevc_rows(HevcPicture),
             hevc_cross(HevcPicture),
             hevc_intra(HevcPicture),
             hevc_deblock(HevcPicture),

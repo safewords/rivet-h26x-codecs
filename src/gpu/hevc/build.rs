@@ -65,6 +65,7 @@ impl Commands {
         base: u64,
         recon: u64,
         output: u64,
+        residual: u64,
         refs: &[u64],
         l: &Layout,
     ) -> &[u8] {
@@ -87,6 +88,7 @@ impl Commands {
             } else {
                 std::ptr::null()
             },
+            residual: [0, 1, 2].map(|c| plane(residual, c) as *mut i16),
             width: l.width,
             height: l.height,
             bit_depth: l.depth,
@@ -136,7 +138,7 @@ impl Commands {
 
 /// How deep in the picture's intra dependencies each block is: the launch
 /// that finishes it, 0 for what is finished before any intra prediction.
-struct Levels {
+pub(super) struct Levels {
     /// Per 4x4 samples of luma, and of chroma (both components alike: they
     /// have the same blocks).
     map: [Vec<u32>; 2],
@@ -144,7 +146,7 @@ struct Levels {
 }
 
 impl Levels {
-    fn new(l: &Layout) -> Levels {
+    pub fn new(l: &Layout) -> Levels {
         let wide = [0, 1].map(|c| l.width[c].div_ceil(4) as usize);
         Levels {
             map: [0, 1].map(|c| vec![0; wide[c] * l.height[c].div_ceil(4) as usize]),
@@ -153,12 +155,17 @@ impl Levels {
     }
 
     /// The level of `c`: one more than the deepest neighbour it reads.
-    fn place(&mut self, c: &HevcIntra, shift: [u32; 2]) -> u32 {
+    pub fn place(&mut self, c: &HevcIntra, shift: [u32; 2]) -> u32 {
+        self.place_after(c, shift, 0)
+    }
+
+    /// The same, for a block that has to come after level `least` as well.
+    pub fn place_after(&mut self, c: &HevcIntra, shift: [u32; 2], least: u32) -> u32 {
         let class = (c.comp != 0) as usize;
         let (map, wide) = (&mut self.map[class], self.wide[class]);
         let shift = if class == 0 { [0; 2] } else { shift };
         let (x, y) = (c.x as usize, c.y as usize);
-        let mut level = 0;
+        let mut level = least;
         let mut m = c.left;
         while m != 0 {
             let i = m.trailing_zeros() as usize;
@@ -185,7 +192,7 @@ impl Levels {
 }
 
 /// The numbers that turn counts per bucket into first positions.
-fn starts(counts: &[u32]) -> Vec<u32> {
+pub(super) fn starts(counts: &[u32]) -> Vec<u32> {
     let mut at = 0;
     counts
         .iter()
@@ -269,7 +276,6 @@ pub(super) fn build<S: Sample>(
     // The lists, CTB by CTB in decoding order.
     let mut inter: Vec<HevcInter> = Vec::with_capacity(total(|p| p.inter.len()));
     let mut plain: Vec<u32> = Vec::with_capacity(total(|p| p.plain.len()));
-    let mut order: Vec<u32> = Vec::with_capacity(total(|p| p.plain.len() + p.intra.len()));
     let mut cross: Vec<u32> = Vec::new();
     let mut intra: Vec<HevcIntra> = Vec::with_capacity(total(|p| p.intra.len()));
     let mut level: Vec<u32> = Vec::with_capacity(intra.capacity());
@@ -296,57 +302,85 @@ pub(super) fn build<S: Sample>(
         }
     }
 
-    // Residuals of a size together: their items take as long as each other.
-    let mut sizes = [0u32; 4];
-    for &b in &plain {
-        sizes[blocks[b as usize].log2 as usize - 2] += 1;
+    // Which block's which part each item does. Items next to each other do
+    // blocks of a size: they take as long as each other.
+    assert!(blocks.len().max(intra.len()) < 1 << (31 - PART_BITS));
+    let mut order: Vec<u32> = Vec::with_capacity(4 * blocks.len() + 2 * intra.len());
+    let added = plain.iter().map(|&b| (b, ADD));
+    let kept = intra.iter().filter(|x| x.block != NO_BLOCK);
+    let kept = kept.map(|x| x.block).chain(cross.iter().copied());
+    let mut whole: Vec<(u32, u32)> = Vec::new();
+    let mut sized: [Vec<(u32, u32)>; 4] = Default::default();
+    for (b, add) in added.chain(kept.map(|b| (b, 0))) {
+        match blocks[b as usize].kind {
+            DCT | DST => sized[blocks[b as usize].log2 as usize - 2].push((b, add)),
+            _ => whole.push((b, add)),
+        }
     }
-    let mut at = starts(&sizes);
-    order.resize(plain.len(), 0);
-    for &b in &plain {
-        let slot = &mut at[blocks[b as usize].log2 as usize - 2];
-        order[*slot as usize] = b;
-        *slot += 1;
+    let parts = |order: &mut Vec<u32>, b: u32, n: u32, add: u32| {
+        order.extend((0..n).map(|i| b << PART_BITS | i | add));
+    };
+    for &(b, add) in &whole {
+        parts(&mut order, b, 1, add);
     }
-    let n_plain = order.len();
-    order.extend_from_slice(&cross);
+    let n_whole = order.len();
+    for (log2, list) in (2..).zip(&sized) {
+        for &(b, add) in list {
+            let cols = blocks[b as usize].cols as u32;
+            parts(&mut order, b, cols.div_ceil(1 << log2_lines(log2)), add);
+        }
+    }
+    let n_columns = order.len();
+    for (log2, list) in (2..).zip(&sized) {
+        for &(b, add) in list {
+            parts(&mut order, b, 1 << (log2 - log2_lines(log2)), add);
+        }
+    }
+    let n_rows = order.len();
+    let rows = |log2: u8| 1u32 << (u32::from(log2) - LOG2_ROWS);
+    for &b in &cross {
+        parts(&mut order, b, rows(blocks[b as usize].log2), 0);
+    }
     let n_cross = order.len();
 
-    // Intra blocks by level.
+    // Intra blocks by level, and by size in a level.
     let depth = level.iter().max().map_or(0, |&l| l as usize + 1);
-    let mut counts = vec![0u32; depth];
-    let mut crossed = vec![0u32; depth];
+    let slot = |x: &HevcIntra, l: u32| 4 * l as usize + x.log2 as usize - 2;
+    let mut counts = vec![0u32; 4 * depth];
     for (x, &l) in intra.iter().zip(&level) {
-        counts[l as usize] += 1;
-        crossed[l as usize] += (x.flags & CROSS != 0) as u32;
+        counts[slot(x, l)] += 1;
     }
     let mut at = starts(&counts);
-    let mut at_cross = starts(&crossed);
     let mut by_level = intra.clone();
-    order.resize(n_cross + crossed.iter().sum::<u32>() as usize, 0);
     for (x, &l) in intra.iter().zip(&level) {
-        let slot = &mut at[l as usize];
-        by_level[*slot as usize] = *x;
-        *slot += 1;
-        if x.flags & CROSS != 0 {
-            let slot = &mut at_cross[l as usize];
-            order[n_cross + *slot as usize] = x.block;
-            *slot += 1;
-        }
+        let at = &mut at[slot(x, l)];
+        by_level[*at as usize] = *x;
+        *at += 1;
     }
 
     out.launch(KernelId::InterLuma, 0, inter.len());
     if layout.components() == 3 {
         out.launch(KernelId::InterChroma, 0, inter.len());
     }
-    out.launch(KernelId::Blocks, 0, n_plain);
-    out.launch(KernelId::Cross, n_plain, n_cross);
-    let (mut a, mut b) = (0, n_cross);
+    out.launch(KernelId::Blocks, 0, n_whole);
+    out.launch(KernelId::Columns, n_whole, n_columns);
+    out.launch(KernelId::Rows, n_columns, n_rows);
+    out.launch(KernelId::Cross, n_rows, n_cross);
+    let mut first = 0;
     for l in 0..depth {
-        let (a2, b2) = (a + counts[l] as usize, b + crossed[l] as usize);
-        out.launch(KernelId::Intra, a, a2);
-        out.launch(KernelId::Cross, b, b2);
-        (a, b) = (a2, b2);
+        let n: u32 = counts[4 * l..4 * l + 4].iter().sum();
+        let of = first..first + n as usize;
+        first = of.end;
+        let start = order.len();
+        for i in of.clone() {
+            parts(&mut order, i as u32, 1 << (2 * (by_level[i].log2 - 2)), 0);
+        }
+        let end = order.len();
+        for x in by_level[of].iter().filter(|x| x.flags & CROSS != 0) {
+            parts(&mut order, x.block, rows(x.log2), 0);
+        }
+        out.launch(KernelId::Intra, start, end);
+        out.launch(KernelId::Cross, end, order.len());
     }
 
     // The filters.

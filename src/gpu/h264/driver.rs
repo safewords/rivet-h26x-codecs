@@ -9,8 +9,8 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
-use super::super::device::{Buf, Device, DeviceError, DeviceResult, Kernel, bytes_of};
-use super::kernels::{Copy2, Pic, View};
+use super::super::device::{Buf, Device, DeviceError, DeviceResult, Kernel, Read, bytes_of};
+use super::kernels::{Copy2, DEBLOCK_LINES, Pic, View};
 use super::record::Part;
 use super::{Geometry, Recorder, table};
 use crate::picture::{ChromaFormat, OutputPool, Picture, Plane};
@@ -54,9 +54,9 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 enum Work {
     /// Nothing: the picture was abandoned.
     Skip,
-    Picture(Box<Recorder>),
+    Picture(Box<Recorder>, Option<Output>),
     /// Fill the rows of the field that `present` is not.
-    Double(u32, Geometry, u8),
+    Double(u32, Geometry, u8, Output),
 }
 
 /// Called once the work was handed to the device (or dropped).
@@ -70,14 +70,15 @@ pub(crate) struct Ticket {
 }
 
 impl Ticket {
-    /// Hands in the commands of a picture.
-    pub fn picture(self, r: Box<Recorder>) {
-        self.submit(Work::Picture(r));
+    /// Hands in the commands of a picture, and how it will be handed out
+    /// (`None` for a first field: there is more to come).
+    pub fn picture(self, r: Box<Recorder>, show: Option<Output>) {
+        self.submit(Work::Picture(r, show));
     }
 
     /// Doubles the rows of field `present` in `slot`.
-    pub fn double_field(self, slot: &Slot, geo: Geometry, present: u8) {
-        self.submit(Work::Double(slot.index, geo, present));
+    pub fn double_field(self, slot: &Slot, present: u8, show: Output) {
+        self.submit(Work::Double(slot.index, show.geo, present, show));
     }
 
     fn submit(mut self, work: Work) {
@@ -116,7 +117,19 @@ pub(crate) struct Driver {
     spare: Mutex<Vec<Box<Recorder>>>,
 }
 
+/// A finished picture on its way back, packed as it is handed out. It sets
+/// out right behind the launches that make it: whoever wants it then waits
+/// for that much and no more, and the device has the next ones to do.
+struct Shown {
+    read: Read,
+    as_: Output,
+    planes: Vec<Plane>,
+    /// Width and height.
+    size: (u32, u32),
+}
+
 /// What a finished picture looks like to the caller.
+#[derive(Clone, Copy, PartialEq)]
 pub(crate) struct Output {
     pub geo: Geometry,
     /// Luma samples cut off: left, right, top, bottom.
@@ -127,9 +140,10 @@ pub(crate) struct Output {
     pub bit_depth_chroma: u32,
     /// Bytes per sample.
     pub bytes: u32,
-    pub poc: i32,
-    pub decode_index: u64,
 }
+
+/// How often a picture on its way back is looked for.
+const WAIT: std::time::Duration = std::time::Duration::from_micros(50);
 
 impl Driver {
     pub fn new(dev: Box<dyn Device>) -> Arc<Self> {
@@ -143,6 +157,7 @@ impl Driver {
                     dev,
                     slots: slots.clone(),
                     pics: Vec::new(),
+                    shown: Vec::new(),
                     geo: None,
                     blank: None,
                     commands: Buf::default(),
@@ -215,11 +230,17 @@ impl Driver {
                 }
                 match &work {
                     Work::Skip => Ok(()),
-                    Work::Picture(r) => e.picture(r),
-                    Work::Double(slot, geo, present) => e.double_field(*slot, geo, *present),
+                    Work::Picture(r, show) => {
+                        e.picture(r)?;
+                        show.iter().try_for_each(|o| e.show(r.slot, o))
+                    }
+                    Work::Double(slot, geo, present, show) => {
+                        e.double_field(*slot, geo, *present)?;
+                        e.show(*slot, show)
+                    }
                 }
             });
-            if let Work::Picture(r) = work {
+            if let Work::Picture(r, _) = work {
                 let mut spare = lock(&self.spare);
                 if spare.len() < 16 {
                     spare.push(r);
@@ -272,9 +293,28 @@ impl Driver {
         self.with_engine(|e| e.dev.finish())
     }
 
+    /// Whether [`Driver::output`] has nothing to wait for (or will fail).
+    pub fn arrived(&self, slot: &Slot) -> bool {
+        self.with_engine(|e| e.arrived(slot.index)).unwrap_or(true)
+    }
+
     /// Copies a finished picture out. Its ticket's turn is over.
-    pub fn output(&self, slot: &Slot, o: &Output, pool: &OutputPool) -> DeviceResult<Picture> {
-        self.with_engine(|e| e.output(slot.index, o, pool))
+    pub fn output(
+        &self,
+        slot: &Slot,
+        o: &Output,
+        poc: i32,
+        decode_index: u64,
+        pool: &OutputPool,
+    ) -> DeviceResult<Picture> {
+        // Nobody holds the device while it is waited for: the pictures
+        // being parsed go to it as they are ready.
+        while !self.with_engine(|e| e.arrived(slot.index))? {
+            std::thread::sleep(WAIT);
+        }
+        let mut p = self.with_engine(|e| e.output(slot.index, o, pool))?;
+        (p.poc, p.decode_index) = (poc, decode_index);
+        Ok(p)
     }
 }
 
@@ -302,6 +342,8 @@ struct Engine {
     slots: Arc<Mutex<Slots>>,
     /// By slot.
     pics: Vec<Option<Held>>,
+    /// By slot: what is on its way back.
+    shown: Vec<Option<Shown>>,
     /// The last picture's planes.
     geo: Option<Geometry>,
     /// Grey, for a reference there is none of.
@@ -478,7 +520,9 @@ impl Engine {
             from = to;
         }
         for (first, count) in r.deblock.launches() {
-            run(&table::h264_deblock, first * n, count * n)?;
+            let n = n * DEBLOCK_LINES;
+            run(&table::h264_deblock_across, first * n, count * n)?;
+            run(&table::h264_deblock_down, first * n, count * n)?;
         }
         for (first, count) in r.ranges.launches() {
             run(&table::h264_deblock_mbaff, first, count)?;
@@ -542,7 +586,16 @@ impl Engine {
         )
     }
 
-    fn output(&mut self, slot: u32, o: &Output, pool: &OutputPool) -> DeviceResult<Picture> {
+    fn arrived(&mut self, slot: u32) -> DeviceResult<bool> {
+        match self.shown.get(slot as usize).and_then(Option::as_ref) {
+            Some(s) => self.dev.arrived(&s.read),
+            None => Ok(true),
+        }
+    }
+
+    /// Has the device pack a picture as it is handed out and begins to copy
+    /// it.
+    fn show(&mut self, slot: u32, o: &Output) -> DeviceResult<()> {
         let held = self.pics.get(slot as usize).copied().flatten();
         let Some(h) = held.filter(|h| h.geo == o.geo) else {
             return Err(DeviceError("the picture is not on the device".into()));
@@ -584,19 +637,45 @@ impl Engine {
         Self::grow(&mut *self.dev, &mut self.out, len as usize)?;
         c.out = self.out.ptr as *mut u8;
         self.copy(&table::h264_pack, c)?;
-        let mut data = pool.take(len as usize);
-        self.dev.download(self.out, 0, &mut data)?;
+        let read = self.dev.read(self.out, 0, len as usize)?;
+        let i = slot as usize;
+        if self.shown.len() <= i {
+            self.shown.resize_with(i + 1, || None);
+        }
+        let shown = Shown {
+            read,
+            as_: *o,
+            planes,
+            size: (w, hgt),
+        };
+        if let Some(old) = self.shown[i].replace(shown) {
+            // Nobody came for the last picture of this slot.
+            let mut data = vec![0; old.read.len];
+            self.dev.take(old.read, &mut data)?;
+        }
+        Ok(())
+    }
+
+    /// The picture [`Engine::show`] set on its way, once it has come.
+    fn output(&mut self, slot: u32, o: &Output, pool: &OutputPool) -> DeviceResult<Picture> {
+        let mine = |s: &Option<Shown>| s.as_ref().is_some_and(|s| s.as_ == *o);
+        if !self.shown.get(slot as usize).is_some_and(mine) {
+            self.show(slot, o)?;
+        }
+        let s = self.shown[slot as usize].take().expect("just shown");
+        let mut data = pool.take(s.read.len);
+        self.dev.take(s.read, &mut data)?;
         Ok(Picture {
             pool: Some(pool.clone()),
             data,
-            width: w,
-            height: hgt,
+            width: s.size.0,
+            height: s.size.1,
             bit_depth: o.bit_depth,
             bit_depth_chroma: o.bit_depth_chroma,
             chroma: o.chroma,
-            planes,
-            poc: o.poc,
-            decode_index: o.decode_index,
+            planes: s.planes,
+            poc: 0,
+            decode_index: 0,
         })
     }
 }

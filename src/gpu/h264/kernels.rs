@@ -19,7 +19,8 @@ macro_rules! h264_kernels {
             h264_inter(Pic),
             h264_residual(Pic),
             h264_intra(Pic),
-            h264_deblock(Pic),
+            h264_deblock_across(Pic),
+            h264_deblock_down(Pic),
             h264_deblock_mbaff(Pic),
             h264_double_field(Copy2),
             h264_pack(Copy2),
@@ -52,7 +53,7 @@ pub struct Pic {
     pub intra: *const Blk,
     /// Residual values of both.
     pub coefs: *const i16,
-    /// Deblocking records (`h264_deblock`), by level.
+    /// Deblocking records (`h264_deblock_across`), by level.
     pub deblock: *const DbMb,
     /// Edge ranges (`h264_deblock_mbaff`), by level.
     pub ranges: *const Range,
@@ -296,7 +297,7 @@ pub struct Copy2 {
 // ----------------------------------------------------------------------
 
 #[inline(always)]
-fn clip(v: i32, lo: i32, hi: i32) -> i32 {
+pub(crate) fn clip(v: i32, lo: i32, hi: i32) -> i32 {
     if v < lo {
         lo
     } else if v > hi {
@@ -307,7 +308,7 @@ fn clip(v: i32, lo: i32, hi: i32) -> i32 {
 }
 
 #[inline(always)]
-fn abs(v: i32) -> i32 {
+pub(crate) fn abs(v: i32) -> i32 {
     if v < 0 { v.wrapping_neg() } else { v }
 }
 
@@ -315,13 +316,13 @@ fn abs(v: i32) -> i32 {
 /// without `core`'s code, so nothing here may keep one.
 #[inline(always)]
 #[allow(clippy::manual_checked_ops)]
-fn split(a: u32, b: u32) -> (u32, u32) {
+pub(crate) fn split(a: u32, b: u32) -> (u32, u32) {
     if b == 0 { (0, 0) } else { (a / b, a % b) }
 }
 
 /// The sample at `p + i`.
 #[inline(always)]
-unsafe fn at(p: *const u16, i: isize) -> i32 {
+pub(crate) unsafe fn at(p: *const u16, i: isize) -> i32 {
     unsafe { *p.offset(i) as i32 }
 }
 
@@ -330,7 +331,7 @@ unsafe fn at(p: *const u16, i: isize) -> i32 {
 // ----------------------------------------------------------------------
 
 #[inline(always)]
-fn tap6(a: i32, b: i32, c: i32, d: i32, e: i32, f: i32) -> i32 {
+pub(crate) fn tap6(a: i32, b: i32, c: i32, d: i32, e: i32, f: i32) -> i32 {
     a - 5 * b + 20 * c + 20 * d - 5 * e + f
 }
 
@@ -649,13 +650,13 @@ unsafe fn coef(c: *const i16, wide: bool, i: usize) -> i32 {
 /// `v` as a register of the transform holds it: 16 bits for 8-bit samples,
 /// as the software kernels have it.
 #[inline(always)]
-fn reg(v: i32, narrow: bool) -> i32 {
+pub(crate) fn reg(v: i32, narrow: bool) -> i32 {
     if narrow { v as i16 as i32 } else { v }
 }
 
 /// One dimension of the 4x4 inverse transform.
 #[inline(always)]
-fn idct4(d: [i32; 4], n: bool) -> [i32; 4] {
+pub(crate) fn idct4(d: [i32; 4], n: bool) -> [i32; 4] {
     let e0 = d[0].wrapping_add(d[2]);
     let e1 = d[0].wrapping_sub(d[2]);
     let e2 = (d[1] >> 1).wrapping_sub(d[3]);
@@ -670,7 +671,7 @@ fn idct4(d: [i32; 4], n: bool) -> [i32; 4] {
 
 /// One dimension of the 8x8 inverse transform.
 #[inline(always)]
-fn idct8(d: [i32; 8], n: bool) -> [i32; 8] {
+pub(crate) fn idct8(d: [i32; 8], n: bool) -> [i32; 8] {
     let a0 = d[0].wrapping_add(d[4]);
     let a4 = d[0].wrapping_sub(d[4]);
     let a2 = (d[2] >> 1).wrapping_sub(d[6]);
@@ -738,7 +739,7 @@ static SP_A: [i32; 3] = [16, 20, 25];
 
 /// One dimension of the forward 4x4 transform.
 #[inline(always)]
-fn fdct4(p: [i32; 4]) -> [i32; 4] {
+pub(crate) fn fdct4(p: [i32; 4]) -> [i32; 4] {
     let (t0, t1, t2, t3) = (p[0] + p[3], p[1] + p[2], p[1] - p[2], p[0] - p[3]);
     [t0 + t1, (t3 << 1) + t2, t0 - t1, t3 - (t2 << 1)]
 }
@@ -817,7 +818,7 @@ fn sp_inverse(t: &mut [i32; 16], s: &mut [i32; 64], o: usize, max: i32) {
 
 /// Both dimensions of the 4x4 inverse transform, without the final shift.
 #[inline(always)]
-fn inverse4(t: &mut [i32; 16], n: bool) {
+pub(crate) fn inverse4(t: &mut [i32; 16], n: bool) {
     let mut i = 0;
     while i < 4 {
         let r = idct4([t[i * 4], t[i * 4 + 1], t[i * 4 + 2], t[i * 4 + 3]], n);
@@ -1039,7 +1040,14 @@ pub unsafe fn h264_residual(p: &Pic, item: u32) {
 /// its (for 8x8, filtered) neighbours: `e[16]` is the corner, `e[(17 + x) & 63]`
 /// the samples above, `e[(15 - y) & 63]` those to the left.
 #[inline(always)]
-fn predict_nxn(e: &[i32; 64], n: i32, mode: u32, avail: u32, mid: i32, s: &mut [i32; 64]) {
+pub(crate) fn predict_nxn(
+    e: &[i32; 64],
+    n: i32,
+    mode: u32,
+    avail: u32,
+    mid: i32,
+    s: &mut [i32; 64],
+) {
     let top = |x: i32| e[(17 + x) as usize & 63];
     let left = |y: i32| e[(15 - y) as usize & 63];
     // The three-tap filter around, and the average of, places along the
@@ -1130,7 +1138,7 @@ fn predict_nxn(e: &[i32; 64], n: i32, mode: u32, avail: u32, mid: i32, s: &mut [
 
 /// The reference sample filter of Intra_8x8 (8.3.2.2.1).
 #[inline(always)]
-fn filter_edge(e: &[i32; 64], avail: u32) -> [i32; 64] {
+pub(crate) fn filter_edge(e: &[i32; 64], avail: u32) -> [i32; 64] {
     let (top, left, tl) = (avail & A_TOP != 0, avail & A_LEFT != 0, avail & A_TL != 0);
     let mut f = *e;
     let mut i = 8;
@@ -1218,7 +1226,13 @@ unsafe fn intra_nxn(
 /// The 4x4 block `(bx, by)` of an Intra_16x16 (8.3.3) or chroma (8.3.4)
 /// prediction `w` wide and `h` high.
 #[inline(always)]
-unsafe fn intra_big(dst: *const u16, stride: isize, flags: u32, max: i32, s: &mut [i32; 64]) {
+pub(crate) unsafe fn intra_big(
+    dst: *const u16,
+    stride: isize,
+    flags: u32,
+    max: i32,
+    s: &mut [i32; 64],
+) {
     let class = flags >> S_PRED & 7;
     let mode = flags >> S_MODE & 15;
     let (bx, by) = ((flags >> S_BX & 3) as isize, (flags >> S_BY & 3) as isize);
@@ -1565,15 +1579,36 @@ impl Filter {
     }
 }
 
-/// Filters one plane of one macroblock outside MBAFF frames: its vertical
-/// edges left to right, then its horizontal ones downwards. Item
-/// `planes * record + plane`.
+/// The items a plane of a macroblock is for each of the two launches that
+/// deblock it: one for each line across its edges.
+pub const DEBLOCK_LINES: u32 = 16;
+
+/// Filters one line of samples of one plane of one macroblock outside MBAFF
+/// frames across the vertical edges, left to right. Item
+/// `(planes * record + plane) * DEBLOCK_LINES + line`.
 ///
 /// # Safety
-/// `p` describes live buffers, and `item` is a deblocking record of theirs
-/// whose left, upper and upper right neighbours are filtered.
-pub unsafe fn h264_deblock(p: &Pic, item: u32) {
-    let (index, sub) = split(item, p.planes);
+/// `p` describes live buffers, and `item` is one of a deblocking record of
+/// theirs whose left, upper and upper right neighbours are filtered.
+pub unsafe fn h264_deblock_across(p: &Pic, item: u32) {
+    // SAFETY: the caller's.
+    unsafe { deblock_line(p, item, false) }
+}
+
+/// The same for a column of samples and the horizontal edges, downwards.
+///
+/// # Safety
+/// As [`h264_deblock_across`], which has filtered this macroblock.
+pub unsafe fn h264_deblock_down(p: &Pic, item: u32) {
+    // SAFETY: the caller's.
+    unsafe { deblock_line(p, item, true) }
+}
+
+/// See [`h264_deblock_across`] and [`h264_deblock_down`].
+#[inline(always)]
+unsafe fn deblock_line(p: &Pic, item: u32, down: bool) {
+    let line = (item % DEBLOCK_LINES) as isize;
+    let (index, sub) = split(item / DEBLOCK_LINES, p.planes);
     // SAFETY: the caller's.
     let m = unsafe { *p.deblock.add(index as usize) };
     let plane = (sub + (m.flags as u32 >> 1 & 3)) as usize;
@@ -1583,66 +1618,45 @@ pub unsafe fn h264_deblock(p: &Pic, item: u32) {
     let chroma = plane != 0 && p.luma_style == 0;
     let field = (p.parity < 2) as u32;
     let stride = (p.stride[plane] << field) as isize;
-    let mb_w = if chroma { 8 } else { 16 };
+    let (mb_w, mb_h) = (if chroma { 8 } else { 16 }, p.mb_h[plane] as isize);
+    // Along the edges, and across them.
+    let (length, along, across) = if down {
+        (mb_w, 1, stride)
+    } else {
+        (mb_h, stride, 1)
+    };
+    if line >= length {
+        return;
+    }
     let off = p.plane_off[plane] as isize
         + if p.parity == 1 { stride / 2 } else { 0 }
-        + m.y as isize * p.mb_h[plane] as isize * stride
-        + m.x as isize * mb_w;
-    // SAFETY: a macroblock of the picture.
-    let base = unsafe { p.cur.offset(off) };
+        + m.y as isize * mb_h * stride
+        + m.x as isize * mb_w
+        + line * along;
     let qp = m.qp[plane] as i32;
-    let filter = |other: i8| {
-        Filter::new(
-            (other as i32 + qp + 1) >> 1,
-            m.offset_a,
-            m.offset_b,
-            p.max[plane],
-            chroma,
-        )
-    };
-    let inner = filter(m.qp[plane]);
+    let other = if down { m.qp_above } else { m.qp_left }[plane] as i32;
     let odd = m.flags & 1 == 0;
-    // Lines along a vertical edge per strength.
-    let lines = p.mb_h[plane] as isize / 4;
-    let c422 = chroma && p.sub_y == 0;
+    // The horizontal edges of 4:2:2's tall chroma: all four, as far apart as
+    // luma's.
+    let tall = chroma && down && p.sub_y == 0;
+    // A strength for each quarter of an edge.
+    let quarter = 4 * (4 * line / length);
     let mut e = 0;
     while e < 4 {
-        let bs = m.v[e] as u32;
+        let bs = if down { m.h[e] } else { m.v[e] } as u32 >> quarter & 15;
         // Chroma has the even edges, at half the distance.
-        let has = if chroma {
-            e & 1 == 0
-        } else {
-            odd || e & 1 == 0
-        };
+        let has = e & 1 == 0 || if chroma { tall } else { odd };
         if bs != 0 && has {
-            let f = if e == 0 {
-                filter(m.qp_left[plane])
-            } else {
-                inner
-            };
-            let x = e as isize * if chroma { 2 } else { 4 };
-            // SAFETY: inside the macroblock and its left neighbour.
-            unsafe { f.edge(base.offset(x), stride, 1, bs, lines) };
-        }
-        e += 1;
-    }
-    let mut e = 0;
-    while e < 4 {
-        let bs = m.h[e] as u32;
-        let has = if chroma {
-            c422 || e & 1 == 0
-        } else {
-            odd || e & 1 == 0
-        };
-        if bs != 0 && has {
-            let f = if e == 0 {
-                filter(m.qp_above[plane])
-            } else {
-                inner
-            };
-            let y = e as isize * if chroma && !c422 { 2 } else { 4 };
-            // SAFETY: inside the macroblock and the one above.
-            unsafe { f.edge(base.offset(y * stride), 1, stride, bs, mb_w / 4) };
+            let f = Filter::new(
+                if e == 0 { (other + qp + 1) >> 1 } else { qp },
+                m.offset_a,
+                m.offset_b,
+                p.max[plane],
+                chroma,
+            );
+            let at = e as isize * if chroma && !tall { 2 } else { 4 };
+            // SAFETY: inside the macroblock and its neighbour.
+            unsafe { f.line(p.cur.offset(off + at * across), across, bs) };
         }
         e += 1;
     }
@@ -1652,7 +1666,7 @@ pub unsafe fn h264_deblock(p: &Pic, item: u32) {
 /// an MBAFF frame.
 ///
 /// # Safety
-/// As [`h264_deblock`], the neighbours being macroblock pairs.
+/// As [`h264_deblock_down`], the neighbours being macroblock pairs.
 pub unsafe fn h264_deblock_mbaff(p: &Pic, item: u32) {
     // SAFETY: the caller's, here and below.
     unsafe {
@@ -1730,7 +1744,42 @@ pub unsafe fn h264_pack(p: &Copy2, item: u32) {
         return;
     };
     let mut x = x0;
-    while x < p.width[k] && x < x0 + p.chunk {
+    let end = if p.width[k] < x0 + p.chunk {
+        p.width[k]
+    } else {
+        x0 + p.chunk
+    };
+    // SAFETY: the caller's.
+    unsafe {
+        let src = p.src.add((p.src_off[k] + row * p.stride[k]) as usize);
+        let to = p.out.add((p.out_off[k] + row * p.width[k]) as usize);
+        if p.bytes == 1
+            && (src.add(x as usize) as usize).is_multiple_of(8)
+            && (to.add(x as usize) as usize).is_multiple_of(4)
+        {
+            while x + 4 <= end {
+                // Four samples at a time: their low bytes.
+                let v = *src.add(x as usize).cast::<u64>() & 0x00FF_00FF_00FF_00FF;
+                let v = v | v >> 8;
+                let v = (v as u32 & 0xFFFF) | ((v >> 32) as u32) << 16;
+                *to.add(x as usize).cast::<u32>() = v;
+                x += 4;
+            }
+        }
+        let wide = p.out.add(p.out_off[k] as usize).cast::<u16>();
+        let wide = wide.wrapping_add((row * p.width[k]) as usize);
+        if p.bytes == 2
+            && (src.add(x as usize) as usize).is_multiple_of(8)
+            && (wide.wrapping_add(x as usize) as usize).is_multiple_of(8)
+        {
+            while x + 4 <= end {
+                let v = *src.add(x as usize).cast::<u64>();
+                *wide.wrapping_add(x as usize).cast::<u64>() = v;
+                x += 4;
+            }
+        }
+    }
+    while x < end {
         // SAFETY: the caller's.
         unsafe {
             let v = *p.src.add((p.src_off[k] + row * p.stride[k] + x) as usize);

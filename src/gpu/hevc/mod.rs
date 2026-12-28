@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use super::device::{Buf, Device, DeviceError, DeviceResult, Kernel, bytes_of};
+use super::device::{Buf, Device, DeviceError, DeviceResult, Kernel, Read, bytes_of};
 use crate::hevc::frame::{Frame, Sample};
 use crate::hevc::hash::PictureHash;
 use crate::hevc::pic::PicInfo;
@@ -50,6 +50,8 @@ enum KernelId {
     InterLuma,
     InterChroma,
     Blocks,
+    Columns,
+    Rows,
     Cross,
     Intra,
     Deblock,
@@ -126,6 +128,9 @@ impl HevcDeviceStats {
     }
 }
 
+/// How often a picture on its way back is looked for.
+const WAIT: std::time::Duration = std::time::Duration::from_micros(50);
+
 /// A lock that a panic elsewhere has not made useless.
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
@@ -179,7 +184,30 @@ impl Drop for Surface {
 /// Where a frame's samples are, once its picture has been handed to the
 /// device.
 #[derive(Default)]
-struct Slot(Mutex<Option<Arc<Surface>>>);
+struct Slot {
+    surface: Mutex<Option<Arc<Surface>>>,
+    shown: Mutex<Option<Shown>>,
+}
+
+/// A finished picture on its way back, packed as it is handed out. It sets
+/// out right behind the launches that make it: whoever wants it then waits
+/// for that much and no more, and the device has the next ones to do.
+struct Shown {
+    /// `None` once it has been taken.
+    read: Option<Read>,
+    /// What it shows; no data yet.
+    picture: Picture,
+    crop: (u32, u32, u32, u32),
+    len: usize,
+    /// Where a copy goes that nobody came for.
+    left: Arc<Mutex<Vec<Read>>>,
+}
+
+impl Drop for Shown {
+    fn drop(&mut self) {
+        lock(&self.left).extend(self.read.take());
+    }
+}
 
 /// A frame's tie to the device: what [`SharedFrame`] holds instead of
 /// samples.
@@ -196,6 +224,11 @@ impl DeviceFrame {
             engine: engine.clone(),
             slot: Arc::default(),
         }
+    }
+
+    /// Whether [`DeviceFrame::read`] has nothing to wait for (or will fail).
+    pub fn arrived(&self) -> bool {
+        self.engine.arrived(&self.slot).unwrap_or(true)
     }
 
     /// The finished picture, cropped and packed; and, with a `hash`, the
@@ -225,6 +258,8 @@ pub(crate) struct DevicePicture {
     ticket: u64,
     submitted: AtomicBool,
     slot: Arc<Slot>,
+    /// Its cropping window, if it will be handed out.
+    show: Option<(u32, u32, u32, u32)>,
     layout: Layout,
     /// The reference table: frame ids and where their samples will be
     /// (`None`: a stand-in for a lost picture).
@@ -234,11 +269,13 @@ pub(crate) struct DevicePicture {
 }
 
 impl DevicePicture {
-    /// `refs`: the pictures in its reference picture set, by id.
+    /// `show`: its cropping window, if it is one to hand out. `refs`: the
+    /// pictures in its reference picture set, by id.
     pub fn new<'a>(
         engine: &Arc<Engine>,
         frame: &DeviceFrame,
         sps: &Sps,
+        show: Option<(u32, u32, u32, u32)>,
         refs: impl Iterator<Item = (u64, Option<&'a DeviceFrame>)>,
     ) -> DevicePicture {
         let mut table: Vec<(u64, Option<Arc<Slot>>)> = Vec::new();
@@ -252,6 +289,7 @@ impl DevicePicture {
             ticket: engine.tickets.fetch_add(1, Ordering::Relaxed),
             submitted: AtomicBool::new(false),
             slot: frame.slot.clone(),
+            show,
             layout: Layout::new(sps),
             refs: table,
             records: Mutex::new(Vec::new()),
@@ -313,6 +351,7 @@ impl DevicePicture {
             Job {
                 layout: self.layout,
                 slot: self.slot.clone(),
+                show: self.show,
                 refs: self.refs.iter().map(|(_, s)| s.clone()).collect(),
                 commands,
                 done,
@@ -336,6 +375,7 @@ impl Drop for DevicePicture {
 struct Job {
     layout: Layout,
     slot: Arc<Slot>,
+    show: Option<(u32, u32, u32, u32)>,
     refs: Vec<Option<Arc<Slot>>>,
     commands: Option<Commands>,
     done: Box<dyn FnOnce() + Send>,
@@ -370,8 +410,12 @@ struct Driver {
     /// The upload buffer. One is enough: the device runs in order, so an
     /// upload waits for the launches that read the one before.
     arena: Buf,
+    /// The residuals of the picture being reconstructed.
+    residual: Buf,
     /// The packed picture on its way out.
     packed: Buf,
+    /// See [`Shown::left`].
+    left: Arc<Mutex<Vec<Read>>>,
     /// The parameters of `hevc_fill` and `hevc_pack`.
     params: Buf,
     /// A mid-grey picture that stands in for lost references.
@@ -388,7 +432,9 @@ impl Engine {
                 device,
                 free: Arc::default(),
                 arena: Buf::default(),
+                residual: Buf::default(),
                 packed: Buf::default(),
+                left: Arc::default(),
                 params: Buf::default(),
                 grey: None,
                 stats: HevcDeviceStats::default(),
@@ -443,16 +489,23 @@ impl Engine {
             let Job {
                 layout,
                 slot,
+                show,
                 refs,
                 commands,
                 done,
             } = job;
             if self.error().is_none() {
                 let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    lock(&self.driver).reconstruct(&layout, &refs, commands)
+                    let mut d = lock(&self.driver);
+                    let s = d.reconstruct(&layout, &refs, commands)?;
+                    let shown = show.map(|crop| d.show(&s, crop)).transpose()?;
+                    Ok((s, shown))
                 }));
                 match r {
-                    Ok(Ok(s)) => *lock(&slot.0) = Some(s),
+                    Ok(Ok((s, shown))) => {
+                        *lock(&slot.shown) = shown;
+                        *lock(&slot.surface) = Some(s);
+                    }
                     Ok(Err(e)) => self.fail(e),
                     Err(_) => self.fail(DeviceError("a device call panicked".into())),
                 }
@@ -461,6 +514,14 @@ impl Engine {
             q = lock(&self.queue);
         }
         q.busy = false;
+    }
+
+    /// Whether the picture in `slot`, which has been handed over, is here.
+    fn arrived(&self, slot: &Slot) -> DeviceResult<bool> {
+        match lock(&slot.shown).as_ref().and_then(|s| s.read.as_ref()) {
+            Some(read) => lock(&self.driver).device.arrived(read),
+            None => Ok(true),
+        }
     }
 
     fn read(
@@ -475,14 +536,23 @@ impl Engine {
         if let Some(e) = self.error() {
             return Err(e);
         }
-        let surface = lock(&slot.0).clone();
+        let surface = lock(&slot.surface).clone();
         let surface = surface.ok_or_else(|| DeviceError("the picture never got there".into()))?;
+        // Nobody holds the device while it is waited for: the pictures being
+        // parsed go to it as they are ready.
+        while !self.arrived(slot)? {
+            std::thread::sleep(WAIT);
+        }
         let mut d = lock(&self.driver);
         let matches = match hash {
             Some(h) => d.verify(&surface, &h)?,
             None => Ok(()),
         };
-        Ok((d.output(&surface, crop, poc, decode_index, pool)?, matches))
+        let shown = match lock(&slot.shown).take() {
+            Some(s) if s.crop == crop => s,
+            _ => d.show(&surface, crop)?,
+        };
+        Ok((d.output(shown, poc, decode_index, pool)?, matches))
     }
 }
 
@@ -583,7 +653,7 @@ impl Driver {
         // between would be handed out as a new surface.
         let mut held = Vec::with_capacity(refs.len());
         for r in refs {
-            let s = r.as_ref().and_then(|s| lock(&s.0).clone());
+            let s = r.as_ref().and_then(|s| lock(&s.surface).clone());
             held.push(match s {
                 Some(s) if s.layout == *layout => s,
                 _ => self.grey(layout)?,
@@ -599,11 +669,13 @@ impl Driver {
             self.fill_grey(&recon)?;
         }
         Self::grow(&mut *self.device, &mut self.arena, commands.len())?;
+        Self::grow(&mut *self.device, &mut self.residual, layout.bytes())?;
         let addresses: Vec<u64> = held.iter().map(|s| s.buf.ptr).collect();
         let bytes = commands.finish(
             self.arena.ptr,
             recon.buf.ptr,
             output.buf.ptr,
+            self.residual.ptr,
             &addresses,
             layout,
         );
@@ -621,16 +693,15 @@ impl Driver {
         Ok(recon)
     }
 
-    /// The picture as the decoder hands it out: what
-    /// [`Frame::to_picture`] makes of the samples of a software one.
-    fn output(
-        &mut self,
-        s: &Surface,
-        crop: (u32, u32, u32, u32),
-        poc: i32,
-        decode_index: u64,
-        pool: &OutputPool,
-    ) -> DeviceResult<Picture> {
+    /// Has the device pack a picture as the decoder hands it out (what
+    /// [`Frame::to_picture`] makes of the samples of a software one) and
+    /// begins to copy it.
+    fn show(&mut self, s: &Surface, crop: (u32, u32, u32, u32)) -> DeviceResult<Shown> {
+        let unwanted = std::mem::take(&mut *lock(&self.left));
+        for r in unwanted {
+            let mut data = vec![0; r.len];
+            self.device.take(r, &mut data)?;
+        }
         let l = &s.layout;
         let (left, right, top, bottom) = crop;
         let width = l.width[0].saturating_sub(left + right).max(1);
@@ -669,10 +740,8 @@ impl Driver {
         p.dst = self.packed.ptr as *mut u8;
         let params = self.small_params(&p)?;
         self.run(KernelId::Pack, params, 0, pack_items(&p))?;
-        let mut data = pool.take(len);
-        self.device.download(self.packed, 0, &mut data)?;
-        self.stats.downloads += 1;
-        Ok(Picture {
+        let read = self.device.read(self.packed, 0, len)?;
+        let picture = Picture {
             width,
             height,
             bit_depth: l.depth[0],
@@ -683,12 +752,40 @@ impl Driver {
                 (_, [1, 0]) => ChromaFormat::Yuv422,
                 _ => ChromaFormat::Yuv444,
             },
-            data,
+            data: Vec::new(),
             planes,
-            poc,
-            decode_index,
-            pool: Some(pool.clone()),
+            poc: 0,
+            decode_index: 0,
+            pool: None,
+        };
+        Ok(Shown {
+            read: Some(read),
+            picture,
+            crop,
+            len,
+            left: self.left.clone(),
         })
+    }
+
+    /// The picture [`Driver::show`] set on its way, once it has come.
+    fn output(
+        &mut self,
+        mut shown: Shown,
+        poc: i32,
+        decode_index: u64,
+        pool: &OutputPool,
+    ) -> DeviceResult<Picture> {
+        let read = shown.read.take();
+        let read = read.ok_or_else(|| DeviceError("a picture was taken twice".into()))?;
+        let mut data = pool.take(shown.len);
+        self.device.take(read, &mut data)?;
+        self.stats.downloads += 1;
+        let mut picture = shown.picture.clone();
+        picture.data = data;
+        picture.poc = poc;
+        picture.decode_index = decode_index;
+        picture.pool = Some(pool.clone());
+        Ok(picture)
     }
 
     /// Checks a surface against the picture hash the stream carried.

@@ -8,9 +8,8 @@ software decoder's, sample for sample.
 The same kernels run in two places: compiled to PTX for an NVIDIA card, and as
 ordinary functions on `HostDevice`, a device made of CPU threads.
 
-**No kernel here has run on an NVIDIA card yet.** Everything below was checked
-on `HostDevice`; for the card, only that the kernels compile to PTX. There are
-no speed figures either: `HostDevice` is for checking, not for speed.
+`HostDevice` is for checking, not for speed. How fast cards are is in rivet's
+`docs/codec-decode.md`.
 
 ## Who does what
 
@@ -37,15 +36,19 @@ the range of items, one item being one block or segment.
 1. `hevc_inter_luma`, `hevc_inter_chroma`: every inter block, at most 16x16
    luma samples each. Reference samples outside the picture are read at the
    nearest position inside.
-2. `hevc_blocks`: the residuals of inter blocks, and `hevc_cross` for the
-   chroma ones that take a share of luma's residual (4:4:4).
-3. `hevc_intra` once per level: prediction, then the block's residual.
-   `hevc_cross` follows in levels that have such blocks.
+2. The residuals of every block, intra ones too, into planes of their own:
+   `hevc_blocks` for those without a transform, `hevc_columns` and `hevc_rows`
+   for the rest, one item being four lines of a block; `hevc_cross` for the
+   chroma ones that take a share of luma's residual (4:4:4). Inter blocks get
+   theirs added here.
+3. `hevc_intra` once per level: one item predicts a 4x4 part of a block, reading
+   only the neighbours that part needs, and adds the residual.
 4. `hevc_deblock` twice: every vertical edge, then every horizontal one.
 5. `hevc_sao` once, over the whole picture, into a second surface.
 
-A picture put out takes one `hevc_pack` launch and one download. A picture that
-is not put out is never downloaded.
+A picture put out takes one `hevc_pack` launch and one download, both begun as
+soon as the picture's own launches are. A picture that is not put out is never
+downloaded.
 
 ### Levels
 
@@ -57,8 +60,10 @@ neighbours a mode never looks at do not count.
 
 An intra picture takes as many launches as its longest chain of blocks. In two
 synthetic 1920x1080 clips of 12 pictures the I picture had 626 and 658 levels
-(629 and 661 launches); the other 11 averaged about 15 launches each. **The many short launches of I pictures are the likely
-bottleneck on a card.** Whether they matter has to be measured there.
+(629 and 661 launches); the other 11 averaged about 15 launches each. **The many
+short launches of I pictures are the largest part of a card's time**, which is
+why an item is only a 4x4 part of a block: a launch lasts as long as its slowest
+item.
 
 ## Memory
 
@@ -68,8 +73,7 @@ bottleneck on a card.** Whether they matter has to be measured there.
 - One upload buffer, one buffer for packed output, one small parameter buffer.
   Each grows when needed and is used again for the next picture. This relies on
   the device doing its calls in order.
-- The largest stack frames in the PTX: `hevc_cross` 4160 bytes, `hevc_blocks`
-  and `hevc_intra` 2112, the inter kernels 1760.
+- The largest stack frames in the PTX are the inter kernels' 1760 bytes.
 
 ## Threads
 
@@ -78,8 +82,9 @@ finishes the next one. A later picture can be parsed as soon as the motion
 vectors it needs from an earlier one are there: samples are never waited for.
 A picture counts as complete once its launches have been queued, so with an
 asynchronous device parsing runs ahead of the reconstruction. Asking for a
-picture (`next_picture`, or `try_next_picture` when it is ready) waits for its
-download.
+picture with `next_picture` waits for its download. `try_next_picture` returns
+one whose download has arrived, and waits only when 16 are ready: the device's
+memory is not a place to queue a film.
 
 ## What is refused
 
@@ -106,6 +111,13 @@ Layers above the base layer are ignored, as in the software decoder.
 `HevcDecoder::device_stats` says what the device was asked to do.
 
 ## How it was checked
+
+On NVIDIA cards (GTX 1080, RTX 2060 SUPER, RTX 5060), through rivet's
+`cuda_decode`, `cuda_many` and `cuda_quality` tests: every picture of random
+streams of this crate's encoder, of film, and of the streams of noise below
+(kept with `H26X_KEEP=dir`) equals the software decoder's.
+
+On `HostDevice`:
 
 `cargo test --release --features gpu gpu::hevc`:
 

@@ -56,7 +56,10 @@ fn the_commands_have_no_padding() {
     assert_eq!(size_of::<HevcRef>(), 24);
     assert_eq!(size_of::<HevcFill>(), 8 + 8);
     assert_eq!(size_of::<HevcPack>(), 32 + 9 * 4 + 4);
-    assert_eq!(size_of::<HevcPicture>(), 6 * 8 + 10 * 8 + 9 * 4 + 5 * 4);
+    assert_eq!(
+        size_of::<HevcPicture>(),
+        6 * 8 + 10 * 8 + 3 * 8 + 9 * 4 + 5 * 4
+    );
 }
 
 #[test]
@@ -65,6 +68,8 @@ fn kernel_ids_name_their_kernels() {
         (KernelId::InterLuma, "hevc_inter_luma"),
         (KernelId::InterChroma, "hevc_inter_chroma"),
         (KernelId::Blocks, "hevc_blocks"),
+        (KernelId::Columns, "hevc_columns"),
+        (KernelId::Rows, "hevc_rows"),
         (KernelId::Cross, "hevc_cross"),
         (KernelId::Intra, "hevc_intra"),
         (KernelId::Deblock, "hevc_deblock"),
@@ -132,6 +137,7 @@ impl Canvas {
             edges: std::ptr::null(),
             sao: std::ptr::null(),
             exempt: std::ptr::null(),
+            residual: [std::ptr::null_mut(); 3],
             width: l.width,
             height: l.height,
             bit_depth: l.depth,
@@ -276,7 +282,10 @@ fn intra_prediction_is_the_software_decoders() {
                     canvas.samples.copy_from_slice(&before);
                     let mut p = canvas.params();
                     p.intra = &c;
-                    unsafe { hevc_intra(&p, 0) };
+                    for part in (0..1u32 << (2 * (log2 - 2))).rev() {
+                        p.order = &part;
+                        unsafe { hevc_intra(&p, 0) };
+                    }
                     canvas.assert_same(&f, &|| format!("{format:?} {depth:?} {c:?} of {whole:?}"));
                 }
             }
@@ -396,13 +405,32 @@ fn residuals_are_the_software_decoders() {
         let mut p = canvas.params();
         p.blocks = rec.blocks.as_ptr();
         p.coeffs = rec.coeffs.as_ptr();
-        p.order = rec.plain.as_ptr();
-        for i in 0..rec.plain.len() {
-            unsafe { hevc_blocks(&p, i as u32) };
+        let mut left = vec![0x5555i16; canvas.samples.len()];
+        let base = left.as_mut_ptr();
+        p.residual = [0, 1, 2].map(|c| base.wrapping_add(layout.start(c)));
+        // Every part of `block` by `kernel`, the last one first.
+        let mut run = |kernel: unsafe fn(&HevcPicture, u32), block: u32, parts: u32, add: u32| {
+            for i in (0..parts).rev() {
+                let order = block << PART_BITS | i | add;
+                p.order = &order;
+                unsafe { kernel(&p, 0) };
+            }
+        };
+        let plain = rec.plain.iter().map(|&b| (b, ADD));
+        for (i, add) in plain.chain(rec.cross.iter().map(|&b| (b, 0))) {
+            let b = &rec.blocks[i as usize];
+            let log2 = b.log2 as u32;
+            if matches!(b.kind, DCT | DST) {
+                let columns = (b.cols as u32).div_ceil(1 << log2_lines(log2));
+                run(hevc_columns, i, columns, 0);
+                run(hevc_rows, i, 1 << (log2 - log2_lines(log2)), add);
+            } else {
+                run(hevc_blocks, i, 1, add);
+            }
         }
-        p.order = rec.cross.as_ptr();
-        for i in 0..rec.cross.len() {
-            unsafe { hevc_cross(&p, i as u32) };
+        for &i in &rec.cross {
+            let log2 = rec.blocks[i as usize].log2 as u32;
+            run(hevc_cross, i, 1 << (log2 - LOG2_ROWS), 0);
         }
         assert_eq!(rec.plain.len() + rec.cross.len(), 2);
         canvas.assert_same(&frame, &|| format!("{depth:?} {:?}", rec.blocks));
@@ -750,7 +778,7 @@ struct Bits {
 impl Bits {
     fn u(&mut self, n: u32, v: u32) {
         for i in (0..n).rev() {
-            if self.n % 8 == 0 {
+            if self.n.is_multiple_of(8) {
                 self.bytes.push(0);
             }
             let bit = ((v >> i) & 1) as u8;
@@ -776,7 +804,7 @@ impl Bits {
     /// `byte_alignment()` alike.
     fn end(&mut self) {
         self.u(1, 1);
-        while self.n % 8 != 0 {
+        while !self.n.is_multiple_of(8) {
             self.u(1, 0);
         }
     }
@@ -1225,6 +1253,7 @@ fn streams_of_noise_decode_alike() {
             n.tiles,
             s.len()
         );
+        crate::gpu::keep(&format!("noise-{seed}.hevc"), &s);
         let stats = compare(&s, &what);
         // `noise` saw to it that every CTB of theirs was decoded whole. (The
         // device calls them damaged: the noise behind a picture's last CTB
@@ -1321,10 +1350,10 @@ fn lost_data_is_flagged_and_does_not_hang() {
 }
 
 /// A device whose `fail`-th call and all after it fail.
-struct Failing {
-    device: HostDevice,
-    calls: u64,
-    fail: u64,
+pub(super) struct Failing {
+    pub device: HostDevice,
+    pub calls: u64,
+    pub fail: u64,
 }
 
 impl Failing {
@@ -1337,6 +1366,7 @@ impl Failing {
     }
 }
 
+use crate::gpu::device::Read;
 impl Device for Failing {
     fn alloc(&mut self, len: usize) -> DeviceResult<Buf> {
         self.next()?;
@@ -1356,6 +1386,14 @@ impl Device for Failing {
     fn download(&mut self, src: Buf, offset: usize, out: &mut [u8]) -> DeviceResult<()> {
         self.next()?;
         self.device.download(src, offset, out)
+    }
+    fn read(&mut self, src: Buf, offset: usize, len: usize) -> DeviceResult<Read> {
+        self.next()?;
+        self.device.read(src, offset, len)
+    }
+    fn take(&mut self, read: Read, out: &mut [u8]) -> DeviceResult<()> {
+        self.next()?;
+        self.device.take(read, out)
     }
     fn run(&mut self, k: &Kernel, params: Buf, first: u32, count: u32) -> DeviceResult<()> {
         self.next()?;

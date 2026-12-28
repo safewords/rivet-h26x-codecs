@@ -1447,6 +1447,14 @@ impl<S: Sample> HevcDecoderImpl<S> {
         if !wait && !front.frame.progress.is_complete() {
             return None;
         }
+        #[cfg(feature = "gpu")]
+        if !wait
+            && let Some(d) = &front.frame.device
+            && self.dpb.output.len() <= crate::gpu::BACKLOG
+            && !d.arrived()
+        {
+            return None;
+        }
         let out = self.dpb.output.pop_front()?;
         #[cfg(feature = "gpu")]
         if out.frame.device.is_some() {
@@ -1820,7 +1828,7 @@ impl<S: Sample> HevcDecoderImpl<S> {
             let refs = [&sets.st_curr_before, &sets.st_curr_after, &sets.lt_curr];
             let refs = refs.into_iter().flatten();
             let refs = refs.map(|e| (e.frame.id, e.frame.device.as_ref()));
-            DevicePicture::new(engine, own, &sps, refs)
+            DevicePicture::new(engine, own, &sps, pic_output.then_some(crop), refs)
         });
         let shared_frame = Arc::new(shared_frame);
         self.in_flight.push_back(shared_frame.clone());

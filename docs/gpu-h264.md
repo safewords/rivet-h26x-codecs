@@ -42,10 +42,17 @@ then these launches:
 2. `h264_residual`: the residuals of inter blocks, and I_PCM samples.
 3. `h264_intra`, once per level: intra blocks, each predicted and given its
    residual in one item.
-4. `h264_deblock`, once per level, or `h264_deblock_mbaff` in an MBAFF frame.
+4. `h264_deblock_across`, then `h264_deblock_down`, once per level: the
+   vertical and the horizontal edges, one item being one line across a
+   macroblock's edges. An MBAFF frame has `h264_deblock_mbaff` instead, one item
+   a macroblock.
 
 A picture going out takes one more launch (`h264_pack`, which crops and packs)
-and one download. Pictures that are not output are never downloaded. A field
+and one download, both begun as soon as the picture's own launches are. Pictures
+that are not output are never downloaded. `try_next_picture` hands a picture out
+once its copy has arrived and otherwise lets the caller send more of the stream;
+with 16 waiting it does wait, so that a fast parser cannot fill the device's
+memory. A field
 without its pair takes one launch of `h264_double_field`.
 
 **Intra levels.** A block's level is one more than the highest level among the
@@ -65,11 +72,11 @@ Launches for each picture, from this crate's encoder (4:2:0, 10-bit):
 
 | Stream | I pictures | P and B pictures |
 |---|---|---|
-| 1920x1080 | 1088 to 1133 | 260 to 787 |
-| 1280x720, field pictures (each field) | 577 | 124 to 135 |
+| 1920x1080 | 1342 to 1387 | 512 to 1041 |
+| 1280x720, field pictures (each field) | 701 | 246 to 259 |
 | 720x576, MBAFF | 480 | 160 to 178 |
 
-Deblocking a whole 1080p picture takes 254 of these.
+Deblocking a whole 1080p picture takes 508 of these.
 `cargo test --release --features gpu --lib launches_per_picture -- --ignored --nocapture`
 prints them.
 
@@ -114,8 +121,11 @@ planes, an explicit weight table is read as if it had chroma weights.
 
 ## How it was checked
 
-No kernel has run on a card yet. They compile to PTX for `sm_50` without
-unresolved symbols, and everything else below ran on `HostDevice`.
+On NVIDIA cards (GTX 1080, RTX 2060 SUPER, RTX 5060), through rivet's
+`cuda_decode`, `cuda_many` and `cuda_quality` tests: every picture of random
+streams of this crate's encoder, of film, and of the noise below (kept with
+`H26X_KEEP=dir`) equals the software decoder's. Everything else here ran on
+`HostDevice`.
 
 `cargo test --release --features gpu --lib gpu::h264` compares every picture
 with the software decoder's, sample for sample, with 1 and 4 parsing threads:

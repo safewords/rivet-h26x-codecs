@@ -108,6 +108,34 @@ struct PictureDecoder<S: Sample> {
 struct OnDevice {
     commands: Box<gpu::Recorder>,
     ticket: gpu::Ticket,
+    /// How the frame is handed out, if this finishes it.
+    show: Option<gpu::Output>,
+}
+
+/// How `frame` is handed out from a device, `None` for a size no device
+/// takes.
+#[cfg(feature = "gpu")]
+fn shown_as<S: Sample>(frame: &SharedFrame<S>, crop: (u32, u32, u32, u32)) -> Option<gpu::Output> {
+    // SAFETY: only the shape is read, which was set before the frame was
+    // shared.
+    let f = unsafe { frame.get() };
+    let separate = f.colour_planes.is_some();
+    Some(gpu::Output {
+        geo: gpu::Geometry::new(f.mb_width, f.mb_height, f.chroma, separate)?,
+        crop,
+        chroma: if separate {
+            ChromaFormat::Yuv444
+        } else {
+            f.chroma
+        },
+        bit_depth: f.bit_depth,
+        bit_depth_chroma: if separate {
+            f.bit_depth
+        } else {
+            f.chroma_bit_depth()
+        },
+        bytes: S::BYTES as u32,
+    })
 }
 
 impl<S: Sample> PictureDecoder<S> {
@@ -694,7 +722,7 @@ impl<S: Sample> PictureDecoder<S> {
             }
             g.commands.finish();
             shared.set_derived(parity, crate::threading::Progress::COMPLETE);
-            g.ticket.picture(g.commands);
+            g.ticket.picture(g.commands, g.show);
         }
         if !on_device {
             shared.finish(parity);
@@ -996,29 +1024,11 @@ impl<S: Sample> H264DecoderImpl<S> {
     fn emit(&self, p: PendingOutput<S>) -> Option<Picture> {
         #[cfg(feature = "gpu")]
         if let Some(g) = &self.gpu {
-            let f = p.frame.wait_and_get();
-            let separate = f.colour_planes.is_some();
-            let out = gpu::Output {
-                geo: gpu::Geometry::new(f.mb_width, f.mb_height, f.chroma, separate)?,
-                crop: p.crop,
-                chroma: if separate {
-                    ChromaFormat::Yuv444
-                } else {
-                    f.chroma
-                },
-                bit_depth: f.bit_depth,
-                bit_depth_chroma: if separate {
-                    f.bit_depth
-                } else {
-                    f.chroma_bit_depth()
-                },
-                bytes: S::BYTES as u32,
-                poc: p.poc,
-                decode_index: p.decode_index,
-            };
+            p.frame.wait_and_get();
+            let (slot, out) = (p.frame.slot.as_ref()?, shown_as(&p.frame, p.crop)?);
             // A failure stays with the driver, for the next push or flush.
             return g
-                .output(p.frame.slot.as_ref()?, &out, &self.output_pool)
+                .output(slot, &out, p.poc, p.decode_index, &self.output_pool)
                 .ok();
         }
         Some(p.into_picture(&self.output_pool))
@@ -1273,14 +1283,11 @@ impl<S: Sample> H264DecoderImpl<S> {
         let present = of.parity as usize;
         #[cfg(feature = "gpu")]
         if let Some(g) = &self.gpu {
-            // SAFETY: the shape was set before the picture was shared.
-            let f = unsafe { frame.get() };
-            let separate = f.colour_planes.is_some();
-            let geo = gpu::Geometry::new(f.mb_width, f.mb_height, f.chroma, separate);
             let done = frame.clone();
             let ticket = g.ticket(move || done.finish(1 - present as u8));
-            if let (Some(slot), Some(geo)) = (&frame.slot, geo) {
-                ticket.double_field(slot, geo, present as u8);
+            let show = shown_as(&frame, frame.crop.unwrap_or(self.dpb.crop));
+            if let (Some(slot), Some(show)) = (&frame.slot, show) {
+                ticket.double_field(slot, present as u8, show);
             }
             self.dpb.close_unpaired(&of.frame);
             return;
@@ -1314,12 +1321,15 @@ impl<S: Sample> H264DecoderImpl<S> {
         if let Some(p) = self.output.pop_front() {
             return Some(p);
         }
-        if self
-            .dpb
-            .output
-            .front()
-            .is_some_and(|p| p.frame.is_complete())
-        {
+        let ready = |p: &PendingOutput<S>| {
+            #[cfg(feature = "gpu")]
+            if let (Some(g), Some(slot)) = (&self.gpu, &p.frame.slot) {
+                let many = self.dpb.output.len() > crate::gpu::BACKLOG;
+                return p.frame.is_complete() && (many || g.arrived(slot));
+            }
+            p.frame.is_complete()
+        };
+        if self.dpb.output.front().is_some_and(ready) {
             let p = self.dpb.output.pop_front()?;
             return self.emit(p);
         }
@@ -1782,7 +1792,13 @@ impl<S: Sample> H264DecoderImpl<S> {
                 let mut commands = g.recorder();
                 // SAFETY: only the shape is read, which is set.
                 commands.start(geo, slot.index(), parity, unsafe { shared.get() });
-                Some(OnDevice { commands, ticket })
+                let last = !field_pic || second.is_some();
+                let crop = shared.crop.unwrap_or(self.dpb.crop);
+                Some(OnDevice {
+                    commands,
+                    ticket,
+                    show: last.then(|| shown_as(&shared, crop)).flatten(),
+                })
             }
             _ => None,
         };

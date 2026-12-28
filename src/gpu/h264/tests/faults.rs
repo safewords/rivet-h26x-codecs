@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use super::Rng;
 use crate::Error;
-use crate::gpu::device::{Buf, Device, DeviceError, DeviceResult, HostDevice, Kernel};
+use crate::gpu::device::{Buf, Device, DeviceError, DeviceResult, HostDevice, Kernel, Read};
 use crate::h264::H264Decoder;
 
 static STREAM: &[u8] = include_bytes!("../../../../tests/data/tiny_cabac.264");
@@ -48,6 +48,14 @@ impl Device for Failing {
     fn download(&mut self, src: Buf, offset: usize, out: &mut [u8]) -> DeviceResult<()> {
         self.call()?;
         self.host.download(src, offset, out)
+    }
+    fn read(&mut self, src: Buf, offset: usize, len: usize) -> DeviceResult<Read> {
+        self.call()?;
+        self.host.read(src, offset, len)
+    }
+    fn take(&mut self, read: Read, out: &mut [u8]) -> DeviceResult<()> {
+        self.call()?;
+        self.host.take(read, out)
     }
     fn run(&mut self, k: &Kernel, params: Buf, first: u32, count: u32) -> DeviceResult<()> {
         self.call()?;

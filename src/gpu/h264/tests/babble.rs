@@ -483,6 +483,12 @@ fn run(name: &str, s: Shape, seeds: u32, frames: u32) {
         // The software decoder has only the first plane of these right (see
         // `streams::separate_planes`).
         let planes = if s.separate && s.interlaced { 1 } else { 3 };
+        if planes == 3 {
+            let id = format!("{name}{seed}")
+                .bytes()
+                .fold(0u32, |h, b| (h ^ u32::from(b)).wrapping_mul(0x0100_0193));
+            crate::gpu::keep(&format!("babble-{id:08x}.h264"), &nals);
+        }
         let n = check_planes(&format!("{name}, seed {seed}"), &nals, planes);
         assert!(n + 1 >= frames as usize, "{name}: {n} pictures");
     }
