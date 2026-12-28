@@ -64,6 +64,8 @@ pub(crate) mod cabac;
 pub(crate) mod cabac_enc;
 pub mod dsp;
 pub mod encode;
+#[cfg(feature = "gpu")]
+pub mod gpu;
 pub mod h264;
 pub mod hevc;
 pub mod nal;
@@ -86,6 +88,11 @@ pub enum Error {
     /// should hand the stream to it.
     #[error("unsupported: {0}")]
     Unsupported(String),
+    /// The GPU the reconstruction runs on failed (`gpu` feature): not the
+    /// stream's fault. The decoder is unusable afterwards.
+    #[cfg(feature = "gpu")]
+    #[error("device error: {0}")]
+    Device(#[from] gpu::device::DeviceError),
 }
 
 /// `Result` with this crate's [`Error`].
