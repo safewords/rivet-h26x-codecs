@@ -55,10 +55,9 @@ level 0. Blocks of a level do not depend on each other and run together. Two
 things keep the levels few: luma and chroma have maps of their own, and
 neighbours a mode never looks at do not count.
 
-An inter picture takes about 5 to 20 launches. An intra picture takes as many
-as its longest chain of blocks. In two 1920x1080 test clips the I picture had
-626 and 658 levels, against 135 CTBs on the longest wavefront of 64x64 ones
-(30 columns, 17 rows). **The many short launches of I pictures are the likely
+An intra picture takes as many launches as its longest chain of blocks. In two
+synthetic 1920x1080 clips of 12 pictures the I picture had 626 and 658 levels
+(629 and 661 launches); the other 11 averaged about 15 launches each. **The many short launches of I pictures are the likely
 bottleneck on a card.** Whether they matter has to be measured there.
 
 ## Memory
