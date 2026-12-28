@@ -1,9 +1,9 @@
 //! H.265 reconstruction on a [`Device`].
 //!
 //! The CPU parses (CABAC, motion vector prediction, coefficient scaling);
-//! [`Recorder`]s take down, per substream, what is to be done to the
+//! `Recorder`s take down, per substream, what is to be done to the
 //! samples. When a picture's last substream has ended its records become
-//! one upload and a list of launches (`build`), and the [`Engine`] hands
+//! one upload and a list of launches (`build`), and the `Engine` hands
 //! the pictures to the device in decoding order. `docs/gpu-hevc.md` has the
 //! whole story.
 
@@ -33,7 +33,7 @@ pub(crate) use record::{Coefficients, Layout, Recorder};
 /// Wraps the kernels as functions of a parameter block's address.
 macro_rules! host_kernels {
     ($count:ident; $($name:ident($params:ident)),* $(,)?) => {
-        /// Every kernel, in the order of [`KernelId`].
+        /// Every kernel, in the order of `KernelId`.
         pub static KERNELS: [Kernel; [$(stringify!($name)),*].len()] = [$({
             unsafe fn host(p: *const u8, item: u32) {
                 unsafe { kernels::$name(&*p.cast::<$params>(), item) }

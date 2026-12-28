@@ -2,10 +2,10 @@
 //!
 //! The decoder parses and derives as it always does, on the CPU, picture by
 //! picture and several pictures at once. Where it would touch samples it
-//! hands the macroblock to a [`record::Recorder`] instead, which writes down
+//! hands the macroblock to a `record::Recorder` instead, which writes down
 //! what to do: blocks to predict from which reference, residuals to add,
 //! intra blocks and the level each can run at, edges to filter and theirs.
-//! A finished picture goes to the [`driver::Driver`], which runs pictures
+//! A finished picture goes to the `driver::Driver`, which runs pictures
 //! in decoding order: one upload, then a launch for the inter blocks, one
 //! for the residuals of blocks nothing depends on, one per intra level and
 //! one per deblocking level. `docs/gpu-h264.md` has the whole of it.
