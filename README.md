@@ -2156,6 +2156,12 @@ while let Some(pic) = dec.next_picture() { /* h26x::Picture, output order */ }
 dec.flush()?;                                    // drain the reorder buffer
 ```
 
+With the feature `gpu`, `HevcDecoder::with_device` keeps the parsing on the CPU
+and reconstructs H.265 pictures (8 to 12 bits) as kernels on a GPU's general
+cores, or on CPU threads that pose as one. It has not run on a real card yet;
+[docs/gpu-hevc.md](docs/gpu-hevc.md) says how it works, what it refuses and
+what was checked.
+
 `examples/h26xdec.rs` decodes a raw `.264` / `.265` file and prints one line per
 output frame with the MD5 of the packed planar picture — the same layout
 the reference decoders' YUV output holds — or writes raw YUV. Debug environment variables:

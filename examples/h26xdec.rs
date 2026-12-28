@@ -62,6 +62,26 @@ impl Dec {
     }
 }
 
+/// `H26XDEC_HOST_DEVICE=n` (feature `gpu`): the reconstruction as kernels on
+/// the CPU posing as a device with `n` threads.
+fn hevc_decoder() -> h26x::hevc::HevcDecoder {
+    if let Ok(n) = std::env::var("H26XDEC_HOST_DEVICE") {
+        #[cfg(feature = "gpu")]
+        {
+            let threads = std::env::var("H26X_THREADS").ok();
+            let threads = threads.and_then(|v| v.parse().ok()).unwrap_or(4);
+            let device = h26x::gpu::device::HostDevice::new(n.parse().unwrap_or(4));
+            return h26x::hevc::HevcDecoder::with_device(threads, Box::new(device));
+        }
+        #[cfg(not(feature = "gpu"))]
+        {
+            eprintln!("H26XDEC_HOST_DEVICE={n} needs a build with --features gpu");
+            std::process::exit(2);
+        }
+    }
+    h26x::hevc::HevcDecoder::new()
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     if args.len() == 2 && args[1] == "--rung" {
@@ -83,7 +103,7 @@ fn main() {
     let lower = path.to_ascii_lowercase();
     let hevc = lower.ends_with(".265") || lower.ends_with(".hevc") || lower.ends_with(".h265");
     let mut dec = if hevc {
-        Dec::Hevc(h26x::hevc::HevcDecoder::new())
+        Dec::Hevc(hevc_decoder())
     } else {
         Dec::H264(h26x::h264::H264Decoder::new())
     };
@@ -156,6 +176,12 @@ fn main() {
     }
     while let Some(pic) = dec.next_picture() {
         emit(pic, &mut out);
+    }
+    #[cfg(feature = "gpu")]
+    if let Dec::Hevc(d) = &dec
+        && let Some(s) = d.device_stats()
+    {
+        eprintln!("{s:?}");
     }
     eprintln!("{n} frames, {} warnings", dec.warnings());
 }
