@@ -62,6 +62,23 @@ impl Dec {
     }
 }
 
+/// The software decoder, or with H26XDEC_GPU=1 (and the feature `gpu`) the
+/// device one on the CPU standing in for a card.
+fn h264_decoder() -> h26x::h264::H264Decoder {
+    if std::env::var("H26XDEC_GPU").is_ok_and(|v| v == "1") {
+        #[cfg(feature = "gpu")]
+        {
+            let threads = std::env::var("H26X_THREADS").ok();
+            let threads = threads.and_then(|t| t.parse().ok()).unwrap_or(4);
+            let device = h26x::gpu::device::HostDevice::new(threads);
+            return h26x::h264::H264Decoder::with_device(threads, Box::new(device));
+        }
+        #[cfg(not(feature = "gpu"))]
+        panic!("H26XDEC_GPU=1 needs a build with --features gpu");
+    }
+    h26x::h264::H264Decoder::new()
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     if args.len() == 2 && args[1] == "--rung" {
@@ -85,7 +102,7 @@ fn main() {
     let mut dec = if hevc {
         Dec::Hevc(h26x::hevc::HevcDecoder::new())
     } else {
-        Dec::H264(h26x::h264::H264Decoder::new())
+        Dec::H264(h264_decoder())
     };
     let mut n = 0usize;
     // H26XDEC_NOMD5=1 skips hashing (and packing) to time the decoder alone.
