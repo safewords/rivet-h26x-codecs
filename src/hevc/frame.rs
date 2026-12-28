@@ -306,6 +306,28 @@ impl<S: Sample> Frame<S> {
         }
     }
 
+    /// A frame whose samples are on a device: motion, but no planes.
+    #[cfg(feature = "gpu")]
+    pub(crate) fn motion_only(
+        width: usize,
+        height: usize,
+        chroma: ChromaFormat,
+        bit_depth: u32,
+        bit_depth_chroma: u32,
+    ) -> Self {
+        let w4 = width.div_ceil(4);
+        Frame {
+            chroma,
+            bit_depth,
+            bit_depth_chroma,
+            width,
+            height,
+            w4,
+            motion: vec![MotionInfo::default(); w4 * height.div_ceil(4)],
+            ..Self::empty()
+        }
+    }
+
     /// Motion of the 4x4 block containing luma sample (x, y).
     #[inline]
     pub fn motion_at(&self, x: usize, y: usize) -> &MotionInfo {
@@ -457,6 +479,10 @@ pub struct SharedFrame<S: Sample = u16> {
     /// The decoded picture hash SEI that followed the picture, if any (and
     /// verification is on).
     pub hash: std::sync::Mutex<Option<super::hash::PictureHash>>,
+    /// Where the samples are when they are on a device (the frame then has
+    /// no planes).
+    #[cfg(feature = "gpu")]
+    pub(crate) device: Option<crate::gpu::hevc::DeviceFrame>,
 }
 
 /// Recycled frame buffers: allocation and zeroing of a picture's planes cost
@@ -492,6 +518,45 @@ impl<S: Sample> FramePool<S> {
         bit_depth: u32,
         bit_depth_chroma: u32,
     ) -> Frame<S> {
+        self.take_or(
+            width,
+            height,
+            chroma,
+            bit_depth,
+            bit_depth_chroma,
+            Frame::with_depths,
+        )
+    }
+
+    /// [`Self::take`] for a frame without planes. A pool holds one kind only.
+    #[cfg(feature = "gpu")]
+    pub(crate) fn take_motion_only(
+        &self,
+        width: usize,
+        height: usize,
+        chroma: ChromaFormat,
+        bit_depth: u32,
+        bit_depth_chroma: u32,
+    ) -> Frame<S> {
+        self.take_or(
+            width,
+            height,
+            chroma,
+            bit_depth,
+            bit_depth_chroma,
+            Frame::motion_only,
+        )
+    }
+
+    fn take_or(
+        &self,
+        width: usize,
+        height: usize,
+        chroma: ChromaFormat,
+        bit_depth: u32,
+        bit_depth_chroma: u32,
+        new: fn(usize, usize, ChromaFormat, u32, u32) -> Frame<S>,
+    ) -> Frame<S> {
         let mut g = self.0.lock().unwrap();
         if let Some(i) = g.iter().position(|f| {
             f.width == width
@@ -507,7 +572,7 @@ impl<S: Sample> FramePool<S> {
             return f;
         }
         drop(g);
-        Frame::with_depths(width, height, chroma, bit_depth, bit_depth_chroma)
+        new(width, height, chroma, bit_depth, bit_depth_chroma)
     }
 
     /// Return a frame.
@@ -550,6 +615,8 @@ impl<S: Sample> SharedFrame<S> {
             id,
             pool: None,
             hash: std::sync::Mutex::new(None),
+            #[cfg(feature = "gpu")]
+            device: None,
         }
     }
 
@@ -562,6 +629,8 @@ impl<S: Sample> SharedFrame<S> {
             id,
             pool: Some(pool),
             hash: std::sync::Mutex::new(None),
+            #[cfg(feature = "gpu")]
+            device: None,
         }
     }
 

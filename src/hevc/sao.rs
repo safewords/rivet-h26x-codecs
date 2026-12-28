@@ -194,7 +194,7 @@ pub fn sao_ctb_row<S: Sample>(
 /// Whether each neighbouring CTB (l, r, t, b, tl, tr, bl, br) may be read by
 /// this CTB's SAO (8.7.3.2: inside the picture, same slice or the flags of
 /// the later slice allow it, same tile or loop_filter_across_tiles).
-struct Neighbours {
+pub(crate) struct Neighbours {
     l: bool,
     r: bool,
     t: bool,
@@ -206,7 +206,19 @@ struct Neighbours {
 }
 
 impl Neighbours {
-    fn of(info: &PicInfo, pps: &Pps, rx: usize, ry: usize) -> Self {
+    /// Bit `3 * (dy + 1) + dx + 1`: the CTB `(dx, dy)` CTBs away.
+    #[cfg(feature = "gpu")]
+    pub(crate) fn mask(&self) -> u16 {
+        [
+            self.tl, self.t, self.tr, self.l, true, self.r, self.bl, self.b, self.br,
+        ]
+        .iter()
+        .enumerate()
+        .map(|(i, &on)| (on as u16) << i)
+        .sum()
+    }
+
+    pub(crate) fn of(info: &PicInfo, pps: &Pps, rx: usize, ry: usize) -> Self {
         let addr = ry * info.wc + rx;
         let cur_slice_addr = info.ctb_slice_addr[addr];
         let cur_slice = &info.slices[info.ctb_slice[addr] as usize];

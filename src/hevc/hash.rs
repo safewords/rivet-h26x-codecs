@@ -108,8 +108,7 @@ pub fn verify<S: Sample>(frame: &Frame<S>, hash: &PictureHash) -> Result<(), Str
     } else {
         3
     };
-    let mut bad = Vec::new();
-    for c in 0..comps {
+    verify_planes(hash, comps, |c| {
         let plane = match c {
             0 => &frame.y,
             1 => &frame.cb,
@@ -137,10 +136,26 @@ pub fn verify<S: Sample>(frame: &Frame<S>, hash: &PictureHash) -> Result<(), Str
                 }
             }
         }
+        (bytes, plane.width, wide)
+    })
+}
+
+/// [`verify`] for a picture of `comps` components wherever its samples are:
+/// `plane` gives a component's bytes in raster order (two per sample, low
+/// one first, when its depth needs them), its width, and whether it has two
+/// bytes per sample.
+pub(crate) fn verify_planes(
+    hash: &PictureHash,
+    comps: usize,
+    plane: impl Fn(usize) -> (Vec<u8>, usize, bool),
+) -> Result<(), String> {
+    let mut bad = Vec::new();
+    for c in 0..comps {
+        let (bytes, width, wide) = plane(c);
         let ok = match hash {
             PictureHash::Md5(m) => md5(&bytes) == m[c],
             PictureHash::Crc(v) => crc16(&bytes) == v[c],
-            PictureHash::Checksum(v) => checksum(&bytes, plane.width, wide) == v[c],
+            PictureHash::Checksum(v) => checksum(&bytes, width, wide) == v[c],
         };
         if !ok {
             bad.push(c);

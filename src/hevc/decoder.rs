@@ -70,6 +70,9 @@ struct Segment {
     /// Contexts + qPY at the end of the segment (for a dependent successor).
     end_state: Mutex<Option<(Contexts, i32)>>,
     finished: AtomicBool,
+    /// How many segments of the picture arrived before it.
+    #[cfg(feature = "gpu")]
+    arrival: usize,
 }
 
 /// What a blocked task waits for.
@@ -153,6 +156,11 @@ struct PicShared<S: Sample> {
     sao: bool,
     trace: TraceCfg,
     warnings: Arc<AtomicU64>,
+    /// Reconstruction on a device: the substreams' records. The frame then
+    /// has motion but no samples, and `progress.done` jumps from nothing to
+    /// complete when the picture has been handed to the device.
+    #[cfg(feature = "gpu")]
+    device: Option<crate::gpu::hevc::DevicePicture>,
     /// When the picture was created (profiling).
     created: prof::At,
     /// When its first CTB was decoded (profiling).
@@ -177,6 +185,15 @@ impl<S: Sample> Drop for PicShared<S> {
 }
 
 impl<S: Sample> PicShared<S> {
+    /// Whether the samples are a device's to make.
+    #[inline(always)]
+    fn on_device(&self) -> bool {
+        #[cfg(feature = "gpu")]
+        return self.device.is_some();
+        #[cfg(not(feature = "gpu"))]
+        false
+    }
+
     #[allow(clippy::mut_from_ref)]
     unsafe fn info(&self) -> &mut PicInfo {
         unsafe { &mut *self.info.get() }
@@ -682,6 +699,11 @@ fn run_substream<S: Sample>(
             two_versions: pps.two_versions_of_curr_dec_pic(sps),
             ..SccDec::default()
         },
+        #[cfg(feature = "gpu")]
+        recorder: pic.device.as_ref().map(|d| {
+            let ids = [0, 1].map(|l: usize| lists[l].iter().map(|e| e.frame.id).collect());
+            d.recorder((seg.arrival, sub), ids)
+        }),
     };
 
     let result = (|| -> Result<()> {
@@ -696,12 +718,16 @@ fn run_substream<S: Sample>(
                     *f = t_dec;
                 }
             }
+            #[cfg(feature = "gpu")]
+            if let Some(rec) = &mut dec.recorder {
+                rec.begin_ctb(ctb_addr_ts);
+            }
             dec.decode_ctu(ctb_addr_rs, ctb_addr_ts)?;
             let end_of_slice_segment = dec.cabac.terminate() != 0;
             if prof::enabled() {
                 prof::add(&prof::DECODE, t_dec);
             }
-            if pic.trace.ctb {
+            if pic.trace.ctb && !pic.on_device() {
                 // Checksum of the CTB's luma right after reconstruction.
                 let ctb = 1usize << sps.log2_ctb_size;
                 let (x0, y0) = (rx * ctb, ry * ctb);
@@ -753,6 +779,7 @@ fn run_substream<S: Sample>(
                 // row, advanced under the picture lock.
                 pic.publish_decoded_frontier(dec.frame.height);
                 match &pic_arc.filter_pool {
+                    _ if pic.on_device() => {}
                     Some(pool) => spawn_filter_task(pic_arc, pool),
                     None => {
                         let t_f = prof::at();
@@ -787,6 +814,10 @@ fn run_substream<S: Sample>(
         Ok(())
     })();
     pic.warnings.fetch_add(dec.warnings, Ordering::Relaxed);
+    #[cfg(feature = "gpu")]
+    if let (Some(d), Some(rec)) = (&pic.device, dec.recorder.take()) {
+        d.keep(rec);
+    }
     give_scratch(std::mem::take(&mut dec.mc));
     result
 }
@@ -1080,6 +1111,26 @@ impl<S: Sample> RowFilterState<S> {
 /// The tail of a picture: run once every task has finished — the last
 /// filter rows, then completion.
 fn finish_picture_tasks<S: Sample>(pic: &PicShared<S>) {
+    #[cfg(feature = "gpu")]
+    if let Some(d) = &pic.device {
+        // SAFETY: all tasks are done; this is now the only accessor.
+        let (frame, info) = unsafe { (pic.frame_mut(), &*pic.info()) };
+        frame.poc = pic.poc;
+        let shared = pic.frame.clone();
+        let filters = crate::gpu::hevc::Filters {
+            deblock: pic.deblock,
+            sao: pic.sao && pic.sps.sao_enabled,
+        };
+        d.submit(
+            frame,
+            info,
+            &pic.pps,
+            filters,
+            pic.frame.progress.error.load(Ordering::Relaxed),
+            Box::new(move || shared.progress.finish()),
+        );
+        return;
+    }
     let t = prof::at();
     // SAFETY: all tasks are done; this is now the only accessor.
     let frame: &mut Frame<S> = unsafe { pic.frame_mut() };
@@ -1193,6 +1244,9 @@ pub(crate) struct HevcDecoderImpl<S: Sample> {
     /// the first segment of the whole picture carries the flag, so this
     /// plane's first segment starts its picture without it.
     awaiting_plane: bool,
+    /// Where the samples are made, if not here.
+    #[cfg(feature = "gpu")]
+    device: Option<Arc<crate::gpu::hevc::Engine>>,
     /// Test-only: created on a thread with `hang_hook::ARMED` set.
     #[cfg(test)]
     hang_hooks: bool,
@@ -1258,6 +1312,8 @@ impl<S: Sample> HevcDecoderImpl<S> {
             other_plane: false,
             other_independent: None,
             awaiting_plane: false,
+            #[cfg(feature = "gpu")]
+            device: None,
             #[cfg(test)]
             hang_hooks: hang_hook::ARMED.with(|a| a.get()),
         }
@@ -1304,6 +1360,12 @@ impl<S: Sample> HevcDecoderImpl<S> {
                 if trace_ps() {
                     eprintln!("{s:#?}");
                 }
+                #[cfg(feature = "gpu")]
+                if self.device.is_some()
+                    && let Some(what) = crate::gpu::hevc::unsupported_sps(&s)
+                {
+                    return Err(Error::unsupported(what));
+                }
                 self.sps.insert(s.id, s);
             }
             nal_type::PPS => {
@@ -1311,6 +1373,12 @@ impl<S: Sample> HevcDecoderImpl<S> {
                 let p = Pps::parse(&rbsp[2..])?;
                 if trace_ps() {
                     eprintln!("{p:#?}");
+                }
+                #[cfg(feature = "gpu")]
+                if self.device.is_some()
+                    && let Some(what) = crate::gpu::hevc::unsupported_pps(&p)
+                {
+                    return Err(Error::unsupported(what));
                 }
                 self.pps.insert(p.id, p);
             }
@@ -1359,6 +1427,15 @@ impl<S: Sample> HevcDecoderImpl<S> {
     pub fn flush(&mut self) -> Result<()> {
         self.finish_picture();
         self.dpb.flush();
+        #[cfg(feature = "gpu")]
+        if let Some(d) = &self.device {
+            // A picture is complete once the device has it; then see
+            // whether the device got through them all.
+            for f in self.in_flight.drain(..) {
+                f.progress.wait_complete();
+            }
+            d.finish()?;
+        }
         Ok(())
     }
 
@@ -1371,6 +1448,17 @@ impl<S: Sample> HevcDecoderImpl<S> {
             return None;
         }
         let out = self.dpb.output.pop_front()?;
+        #[cfg(feature = "gpu")]
+        if out.frame.device.is_some() {
+            out.frame.progress.wait_complete();
+            // `None` after a device failure, which `push_nal` and `flush`
+            // report: there are no right pictures after it.
+            let (pic, ok) = out.into_device_picture(&self.output_pool)?;
+            if !ok {
+                self.warnings.fetch_add(1, Ordering::Relaxed);
+            }
+            return Some((pic, false));
+        }
         let plane = out.frame.wait_and_get().colour_plane;
         let (pic, ok) = out.into_picture(&self.output_pool);
         if !ok {
@@ -1455,7 +1543,16 @@ impl<S: Sample> HevcDecoderImpl<S> {
             // SAFETY: nothing else touches the frame before progress > 0.
             let frame: &mut Frame<S> = unsafe { pic.frame_mut() };
             if frame.width == 0 {
-                let mut f = self.frames.take(
+                #[cfg(feature = "gpu")]
+                let take = if pic.on_device() {
+                    FramePool::take_motion_only
+                } else {
+                    FramePool::take
+                };
+                #[cfg(not(feature = "gpu"))]
+                let take = FramePool::take;
+                let mut f = take(
+                    &self.frames,
                     pic.sps.width as usize,
                     pic.sps.height as usize,
                     pic.sps.chroma_format(),
@@ -1561,6 +1658,8 @@ impl<S: Sample> HevcDecoderImpl<S> {
             slice_idx,
             end_state: Mutex::new(None),
             finished: AtomicBool::new(false),
+            #[cfg(feature = "gpu")]
+            arrival: pic.segments.lock().unwrap().len(),
         });
         pic.segments.lock().unwrap().push(seg.clone());
         // FIFO gate: everything of the previous segment must be queued before
@@ -1712,12 +1811,18 @@ impl<S: Sample> HevcDecoderImpl<S> {
         }
         self.in_flight.retain(|f| !f.progress.is_complete());
         let id = self.dpb.alloc_id();
-        let shared_frame = Arc::new(SharedFrame::with_pool(
-            Frame::empty(),
-            poc,
-            id,
-            self.frames.clone(),
-        ));
+        #[cfg_attr(not(feature = "gpu"), allow(unused_mut))]
+        let mut shared_frame = SharedFrame::with_pool(Frame::empty(), poc, id, self.frames.clone());
+        #[cfg(feature = "gpu")]
+        let device = self.device.as_ref().map(|engine| {
+            use crate::gpu::hevc::{DeviceFrame, DevicePicture};
+            let own = shared_frame.device.insert(DeviceFrame::new(engine));
+            let refs = [&sets.st_curr_before, &sets.st_curr_after, &sets.lt_curr];
+            let refs = refs.into_iter().flatten();
+            let refs = refs.map(|e| (e.frame.id, e.frame.device.as_ref()));
+            DevicePicture::new(engine, own, &sps, refs)
+        });
+        let shared_frame = Arc::new(shared_frame);
         self.in_flight.push_back(shared_frame.clone());
         self.dpb.insert_current(DpbPic {
             frame: shared_frame.clone(),
@@ -1812,6 +1917,8 @@ impl<S: Sample> HevcDecoderImpl<S> {
             sao: self.sao,
             trace: TraceCfg::from_env(),
             warnings: self.warnings.clone(),
+            #[cfg(feature = "gpu")]
+            device,
             created: prof::at(),
             first_ctb: Mutex::new(None),
             #[cfg(test)]
@@ -1889,6 +1996,9 @@ impl<S: Sample> Drop for HevcDecoderImpl<S> {
 /// picture on output.
 pub struct HevcDecoder {
     threads: usize,
+    /// Where the samples are made, if not here.
+    #[cfg(feature = "gpu")]
+    device: Option<Arc<crate::gpu::hevc::Engine>>,
     inner: Option<Inner>,
     /// The decoders of colour planes 1 and 2, once an SPS with
     /// `separate_colour_plane_flag` has been seen (`inner` decodes plane 0).
@@ -1964,6 +2074,8 @@ impl HevcDecoder {
     pub fn with_threads(threads: usize) -> Self {
         HevcDecoder {
             threads,
+            #[cfg(feature = "gpu")]
+            device: None,
             inner: None,
             planes: None,
             held: None,
@@ -1972,6 +2084,62 @@ impl HevcDecoder {
             leftover: std::collections::VecDeque::new(),
             warnings_before: 0,
         }
+    }
+
+    /// A decoder that parses with `threads` workers (0 or 1: on the caller's
+    /// thread) and makes the samples on `device`: the same pictures as
+    /// [`Self::with_threads`], sample for sample.
+    ///
+    /// 8 to 12 bits, every chroma format. A stream that needs more bits,
+    /// extended precision, separate colour planes, palette mode, prediction
+    /// from the current picture or the adaptive colour transform is refused
+    /// with [`Error::Unsupported`] at the parameter set that says so, before
+    /// a picture that uses it comes out. When the device fails, `push_nal`
+    /// and `flush` return [`Error::Device`] from then on, and no more
+    /// pictures come out.
+    #[cfg(feature = "gpu")]
+    pub fn with_device(threads: usize, device: Box<dyn crate::gpu::device::Device>) -> Self {
+        let mut d = Self::with_threads(threads);
+        d.device = Some(crate::gpu::hevc::Engine::new(device));
+        d
+    }
+
+    /// What the device has been asked to do so far, when there is one.
+    #[cfg(feature = "gpu")]
+    pub fn device_stats(&self) -> Option<crate::gpu::hevc::HevcDeviceStats> {
+        self.device.as_ref().map(|d| d.stats())
+    }
+
+    /// Test-only: the first CTB, in decoding order, that the picture being
+    /// fed still lacks (raster address). For a decoder without threads.
+    #[cfg(all(test, feature = "gpu"))]
+    pub(crate) fn first_missing_ctb(&self) -> Option<usize> {
+        with_inner!(self.inner.as_ref()?, d => {
+            let pic = &d.cur.as_ref()?.shared;
+            // SAFETY: the scan tables never change.
+            let order = unsafe { &pic.info().geo.ctb_ts_to_rs };
+            order
+                .iter()
+                .map(|&rs| rs as usize)
+                .find(|&rs| !pic.ctb_done[rs].load(Ordering::Acquire))
+        })
+    }
+
+    /// The error of a device that has failed.
+    fn device_error(&self) -> Result<()> {
+        #[cfg(feature = "gpu")]
+        if let Some(e) = self.device.as_ref().and_then(|d| d.error()) {
+            return Err(e.into());
+        }
+        Ok(())
+    }
+
+    fn new_inner(&self, u8: bool, plane: u32) -> Inner {
+        #[cfg_attr(not(feature = "gpu"), allow(unused_mut))]
+        let mut inner = Inner::new(u8, self.threads, plane);
+        #[cfg(feature = "gpu")]
+        with_inner!(&mut inner, d => d.device = self.device.clone());
+        inner
     }
 
     /// Non-fatal problems seen so far.
@@ -2013,10 +2181,17 @@ impl HevcDecoder {
         if hdr.layer_id != 0 {
             return Ok(());
         }
+        self.device_error()?;
         let mut separate = false;
         if hdr.unit_type == nal_type::SPS && hdr.layer_id == 0 {
             let rbsp = unescape_rbsp(nal);
             let sps = Sps::parse(&rbsp[2..])?;
+            #[cfg(feature = "gpu")]
+            if self.device.is_some()
+                && let Some(what) = crate::gpu::hevc::unsupported_sps(&sps)
+            {
+                return Err(Error::unsupported(what));
+            }
             separate = sps.separate_colour_plane;
             let want_u8 = sps.bit_depth_luma == 8 && sps.bit_depth_chroma == 8;
             let matches = match &self.inner {
@@ -2037,7 +2212,7 @@ impl HevcDecoder {
                     self.planes = None;
                     self.warnings_before = total;
                 }
-                let mut inner = Inner::new(want_u8, self.threads, 0);
+                let mut inner = self.new_inner(want_u8, 0);
                 for p in std::mem::take(&mut self.pending) {
                     let _ = with_inner!(&mut inner, d => d.push_nal(&p));
                 }
@@ -2052,10 +2227,7 @@ impl HevcDecoder {
         }
         if separate && self.planes.is_none() {
             let is_u8 = matches!(self.inner, Some(Inner::U8(_)));
-            let mut planes = Box::new([
-                Inner::new(is_u8, self.threads, 1),
-                Inner::new(is_u8, self.threads, 2),
-            ]);
+            let mut planes = Box::new([self.new_inner(is_u8, 1), self.new_inner(is_u8, 2)]);
             // Everything a plane decoder needs from before it existed is
             // the parameter sets, this SPS among them. VPSs first, then
             // SPSs, then PPSs (a PPS is parsed against nothing, but keep
