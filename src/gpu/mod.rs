@@ -3,4 +3,5 @@
 //! [`device::Device`].
 
 pub mod device;
+pub mod h264;
 pub mod hevc;

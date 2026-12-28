@@ -1249,7 +1249,7 @@ impl RateController {
     /// pictures it planned rather than only against the band. `None`
     /// before any picture has been accounted.
     pub fn plan_error(&self) -> Option<f64> {
-        (self.plan_count > 0).then(|| self.plan_error / self.plan_count as f64)
+        (self.plan_count > 0).then_some(self.plan_error / self.plan_count as f64)
     }
 
     /// What the insensitivity rule did so far: see [`Insensitivity`].

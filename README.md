@@ -2173,6 +2173,11 @@ bit / CABAC position — lines up with the JM reference decoder's trace) and
 `H26X_TRACE_TB=c,x,y`, `H26X_VERIFY_HASH=1` (check every decoded-picture-hash
 SEI, count a warning per mismatch) (H.265).
 
+With the feature `gpu`, `H264Decoder::with_device` and
+`HevcDecoder::with_device` make the samples on a GPU (CUDA cores in rivet) and
+leave only the syntax to the CPU: see [`docs/gpu-h264.md`](docs/gpu-h264.md)
+and [`docs/gpu-hevc.md`](docs/gpu-hevc.md).
+
 ## License
 
 Open Encoding Attribution License v1.0 — a source-available (not OSI open-source)
