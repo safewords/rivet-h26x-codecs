@@ -109,6 +109,8 @@ struct Core<S: Sample> {
     /// Reconstructions, in coding order, for the SELF check — packed as
     /// the source pictures were handed in.
     recon: Vec<Vec<u8>>,
+    /// Whether `recon` is filled in.
+    keep_recon: bool,
     frame_bytes: usize,
     /// Display index of the next picture offered. Counted here rather than
     /// inferred from `held`, because `held` empties as pictures are coded —
@@ -720,6 +722,19 @@ impl H264Encoder {
         with_core!(&self.inner, e => &e.census)
     }
 
+    /// Whether [`H264Encoder::reconstructions`] gets the pictures coded from
+    /// now on. They are all held until the encoder is dropped, so whoever does
+    /// not read them should turn them off: a long stream is a lot of memory.
+    /// On without being asked for, except on a device, where each is a copy
+    /// out of the device's memory; there it is to be called before the first
+    /// picture, and can fail.
+    pub fn keep_reconstructions(&mut self, keep: bool) -> Result<()> {
+        with_core!(&mut self.inner, e => e.keep_recon = keep);
+        #[cfg(feature = "gpu")]
+        self.keep_on_device(keep)?;
+        Ok(())
+    }
+
     /// The reconstructions produced so far, in coding order, packed as
     /// the source pictures were handed in (see [`H264Encoder`]). The SELF
     /// property compares these against decoding the bitstream.
@@ -1080,6 +1095,7 @@ impl<S: Sample> Core<S> {
             pps_qp,
             held: std::collections::BTreeMap::new(),
             recon: Vec::new(),
+            keep_recon: true,
             frame_bytes: (luma + chroma) * S::BYTES,
             next_display: 0,
             geom,
@@ -1374,7 +1390,9 @@ impl<S: Sample> Core<S> {
         // Whatever this access unit carried, the decoder now holds the
         // current sets: they went out in it, or they were what it held.
         self.sent_sets = Some(self.current_sets());
-        self.recon.push(a.rec);
+        if self.keep_recon {
+            self.recon.push(a.rec);
+        }
         if let Some(out) = a.fields {
             // An interlaced frame: its fields' census, the model the
             // attempt ran, and the reconstruction kept while the model

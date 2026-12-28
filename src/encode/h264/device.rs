@@ -330,10 +330,8 @@ impl H264Encoder {
         }
     }
 
-    /// Whether [`H264Encoder::reconstructions`] is filled in. It is without
-    /// being asked for, except with a device, where it costs a copy of every
-    /// picture. To be called before the first picture.
-    pub fn keep_reconstructions(&mut self, keep: bool) -> Result<()> {
+    /// Has the device send every reconstruction back, or none.
+    pub(super) fn keep_on_device(&mut self, keep: bool) -> Result<()> {
         if let Some(d) = self.device.as_mut() {
             d.engine.keep(keep).map_err(|e| d.fail(e))?;
         }

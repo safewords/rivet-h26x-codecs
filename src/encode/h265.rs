@@ -274,6 +274,8 @@ struct Core<S: Sample> {
     held: std::collections::BTreeMap<u64, Vec<S>>,
     /// Reconstructions in coding order, for the SELF check.
     recon: Vec<Vec<u8>>,
+    /// Whether `recon` is filled in.
+    keep_recon: bool,
     frame_bytes: usize,
     /// Display index of the next picture offered — an explicit counter, for
     /// the reason recorded on the H.264 encoder: `held` empties as pictures
@@ -483,13 +485,12 @@ impl H265Encoder {
     }
 
     /// Whether [`H265Encoder::reconstructions`] gets the pictures coded from
-    /// now on. An encoder on a device begins without: each is a copy out of
-    /// the device's memory. The software encoder always keeps them.
-    #[cfg(feature = "gpu")]
+    /// now on. They are all held until the encoder is dropped, so whoever does
+    /// not read them should turn them off: a long stream is a lot of memory.
+    /// On without being asked for, except on a device, where each is a copy
+    /// out of the device's memory.
     pub fn keep_reconstructions(&mut self, keep: bool) {
-        if let Inner::Device(d) = &mut self.inner {
-            d.keep_shown = keep;
-        }
+        with_core!(&mut self.inner, e => e.keep_recon = keep, d => d.keep_shown = keep)
     }
 
     /// How many bytes one source picture must be: one per sample at 8
@@ -751,6 +752,7 @@ impl<S: Sample> Core<S> {
             cfg,
             held: std::collections::BTreeMap::new(),
             recon: Vec::new(),
+            keep_recon: true,
             frame_bytes: (luma + chroma) * S::BYTES,
             next_display: 0,
             offered: 0,
@@ -1026,7 +1028,9 @@ impl<S: Sample> Core<S> {
     /// Keep what an attempt made: the reconstruction the SELF check reads,
     /// and the reference the next picture predicts from.
     fn commit(&mut self, c: &Coded, a: Attempt<S>, qp: u8) -> Access {
-        self.recon.push(a.rec);
+        if self.keep_recon {
+            self.recon.push(a.rec);
+        }
         self.last_qp = Some(qp);
         if c.kind != Kind::B {
             self.last_anchor_qp = Some(qp);
