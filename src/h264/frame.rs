@@ -352,6 +352,24 @@ impl<S: Sample> Frame<S> {
         }
     }
 
+    /// Tells the second and third of separate colour planes how the picture
+    /// is coded: direct modes and the loop filter ask the plane they are
+    /// working on. The software decoder does not do this, and gets those two
+    /// planes of interlaced pictures wrong.
+    #[cfg(feature = "gpu")]
+    pub fn tell_planes(&mut self) {
+        let Some(planes) = &mut self.colour_planes else {
+            return;
+        };
+        for p in planes.iter_mut() {
+            p.poc = self.poc;
+            p.field_poc = self.field_poc;
+            p.field_borders = self.field_borders;
+            p.field_coded = self.field_coded;
+            p.mbaff = self.mbaff;
+        }
+    }
+
     /// See [`Self::plane_frame`].
     #[inline]
     // `if let Some(p) = self.colour_planes.as_mut() { return .. }` followed by
@@ -733,6 +751,10 @@ pub struct SharedFrame<S: Sample = u8> {
     /// current window then.
     pub crop: Option<(u32, u32, u32, u32)>,
     pool: Option<FramePool<S>>,
+    /// The picture's samples when a device reconstructs it; the planes here
+    /// are then never written.
+    #[cfg(feature = "gpu")]
+    pub(crate) slot: Option<crate::gpu::h264::Slot>,
 }
 
 // SAFETY: access is partitioned by rows and synchronised through `progress`.
@@ -755,6 +777,8 @@ impl<S: Sample> SharedFrame<S> {
             id,
             crop: None,
             pool: None,
+            #[cfg(feature = "gpu")]
+            slot: None,
         }
     }
 
@@ -766,6 +790,8 @@ impl<S: Sample> SharedFrame<S> {
             id,
             crop: None,
             pool: Some(pool),
+            #[cfg(feature = "gpu")]
+            slot: None,
         }
     }
 

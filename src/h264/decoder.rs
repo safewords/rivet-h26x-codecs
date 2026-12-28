@@ -23,7 +23,9 @@ use super::cavlc::parse_mb_cavlc_parts;
 use super::deblock::{DeblockParams, deblock_mb_rows};
 #[allow(unused_imports)]
 use super::dpb::MISSING_REF;
-use super::dpb::{DecodedPic, Dpb, PocState, RefEntry, RefMark, build_ref_lists, compute_poc};
+use super::dpb::{
+    DecodedPic, Dpb, PendingOutput, PocState, RefEntry, RefMark, build_ref_lists, compute_poc,
+};
 use super::fmo::SliceGroupMap;
 use super::frame::{Frame, FramePool, PARITY_FRAME, SharedFrame};
 use super::mb::chroma_qp;
@@ -34,6 +36,9 @@ use super::slice::{Mmco, SliceHeader, SliceType};
 use super::sps::{ScalingLists, Sps};
 use super::transform::Dequant;
 use crate::sample::Sample;
+
+#[cfg(feature = "gpu")]
+use crate::gpu::h264 as gpu;
 
 /// One slice handed to the picture's decoder, with its references resolved.
 struct SliceJob<S: Sample> {
@@ -93,9 +98,28 @@ struct PictureDecoder<S: Sample> {
     deblock: bool,
     warnings: Arc<AtomicU64>,
     dsp: H264Dsp<S>,
+    /// Where the macroblocks go instead of into samples, on a device.
+    #[cfg(feature = "gpu")]
+    gpu: Option<OnDevice>,
+}
+
+/// A picture's commands, and its turn on the device.
+#[cfg(feature = "gpu")]
+struct OnDevice {
+    commands: Box<gpu::Recorder>,
+    ticket: gpu::Ticket,
 }
 
 impl<S: Sample> PictureDecoder<S> {
+    /// Whether a device makes the samples.
+    #[inline]
+    fn on_device(&self) -> bool {
+        #[cfg(feature = "gpu")]
+        return self.gpu.is_some();
+        #[cfg(not(feature = "gpu"))]
+        false
+    }
+
     fn ensure_buffers(&mut self) {
         if self.info.is_none() {
             let mbw = self.sps.pic_width_in_mbs as usize;
@@ -113,6 +137,7 @@ impl<S: Sample> PictureDecoder<S> {
 
     fn decode_slice(&mut self, job: SliceJob<S>) -> Result<()> {
         self.ensure_buffers();
+        let on_device = self.on_device();
         let SliceJob {
             hdr,
             rbsp,
@@ -142,6 +167,8 @@ impl<S: Sample> PictureDecoder<S> {
             dsp,
             field,
             parity,
+            #[cfg(feature = "gpu")]
+            gpu,
             ..
         } = self;
         let parity = *parity;
@@ -286,6 +313,7 @@ impl<S: Sample> PictureDecoder<S> {
             row_mbs,
             next_filter_row,
             deblock: *deblock,
+            on_device,
             shared,
             slices,
             dsp,
@@ -368,6 +396,8 @@ impl<S: Sample> PictureDecoder<S> {
                         .as_ref()
                         .unwrap_or(info.as_ref().expect("buffers ensured")),
                 ];
+                #[cfg(all(test, feature = "gpu"))]
+                MB_DONE.with_borrow_mut(|d| d.push((plane, store(addr))));
                 filters.mb_done(store(addr), cur_main, &all[..n_planes]);
                 addr = next_mb(addr);
             }};
@@ -375,6 +405,20 @@ impl<S: Sample> PictureDecoder<S> {
 
         // One macroblock layer for the whole slice, reset per macroblock.
         let mut layer = MbLayer::new(MbKind::I4x4);
+        // The derived macroblock's samples: made here, or written down for a
+        // device.
+        macro_rules! samples {
+            ($cur:expr, $info:expr) => {
+                #[cfg(feature = "gpu")]
+                if let Some(g) = gpu.as_mut() {
+                    g.commands
+                        .macroblock(&ctx, dq, $cur, $info, &nb, &layer, &refs)?;
+                }
+                if !on_device {
+                    reconstruct(&ctx, dq, $cur, $info, &nb, &layer, &refs, &mut rscratch)?;
+                }
+            };
+        }
         if pps.cabac {
             let mut cabac = Cabac::new(&rbsp[data_start..]);
             let mut st = CabacState::new(hdr.slice_type, hdr.cabac_init_idc, hdr.slice_qp);
@@ -462,7 +506,7 @@ impl<S: Sample> PictureDecoder<S> {
                 }
                 layer.field = pair_field;
                 derive(&ctx, &qps, cur, info, &nb, &mut layer, &refs, &mut dscratch)?;
-                reconstruct(&ctx, dq, cur, info, &nb, &layer, &refs, &mut rscratch)?;
+                samples!(cur, info);
                 mb_done!();
                 // No end_of_slice_flag after the top macroblock of an MBAFF
                 // pair (7.3.4): a slice holds whole pairs.
@@ -531,7 +575,7 @@ impl<S: Sample> PictureDecoder<S> {
                         layer.qp = qps.prev_qp;
                         layer.field = pair_field;
                         derive(&ctx, &qps, cur, info, &nb, &mut layer, &refs, &mut dscratch)?;
-                        reconstruct(&ctx, dq, cur, info, &nb, &layer, &refs, &mut rscratch)?;
+                        samples!(cur, info);
                         mb_done!();
                     }
                     prev_skipped = run > 0;
@@ -568,7 +612,7 @@ impl<S: Sample> PictureDecoder<S> {
                     &mut qps,
                 )?;
                 derive(&ctx, &qps, cur, info, &nb, &mut layer, &refs, &mut dscratch)?;
-                reconstruct(&ctx, dq, cur, info, &nb, &layer, &refs, &mut rscratch)?;
+                samples!(cur, info);
                 mb_done!();
                 if r.overrun() {
                     return Err(Error::bitstream("CAVLC slice data exhausted"));
@@ -585,6 +629,7 @@ impl<S: Sample> PictureDecoder<S> {
     /// The picture is over: finish the filters and publish completion.
     fn finish(mut self) {
         self.ensure_buffers();
+        let on_device = self.on_device();
         // SAFETY: as in decode_slice.
         let shared: &SharedFrame<S> = unsafe { &*(Arc::as_ptr(&self.frame)) };
         let PictureDecoder {
@@ -600,6 +645,8 @@ impl<S: Sample> PictureDecoder<S> {
             dsp,
             field,
             parity,
+            #[cfg(feature = "gpu")]
+            gpu,
             ..
         } = &mut self;
         let parity = *parity;
@@ -625,6 +672,7 @@ impl<S: Sample> PictureDecoder<S> {
             row_mbs,
             next_filter_row,
             deblock: *deblock,
+            on_device,
             shared,
             slices,
             dsp,
@@ -637,7 +685,20 @@ impl<S: Sample> PictureDecoder<S> {
         };
         filters.finish(cur, &all[..n_planes]);
         cur.poc = *poc;
-        shared.finish(parity);
+        // On a device the picture is finished when its turn comes; its
+        // motion is final now.
+        #[cfg(feature = "gpu")]
+        if let Some(mut g) = gpu.take() {
+            if *deblock {
+                g.commands.deblock(cur, &all[..n_planes], slices);
+            }
+            g.commands.finish();
+            shared.set_derived(parity, crate::threading::Progress::COMPLETE);
+            g.ticket.picture(g.commands);
+        }
+        if !on_device {
+            shared.finish(parity);
+        }
         if let Some(info) = self.info.take() {
             self.infos.give(info);
         }
@@ -650,6 +711,14 @@ impl<S: Sample> PictureDecoder<S> {
             self.frames.give(f);
         }
     }
+}
+
+#[cfg(all(test, feature = "gpu"))]
+thread_local! {
+    /// Test-only: colour plane and storage address of every macroblock
+    /// decoded on this thread, in order, until somebody clears it.
+    pub(crate) static MB_DONE: std::cell::RefCell<Vec<(usize, usize)>> =
+        const { std::cell::RefCell::new(Vec::new()) };
 }
 
 /// The inferred `mb_field_decoding_flag` of the macroblock pair holding
@@ -680,6 +749,8 @@ struct RowFilters<'a, S: Sample> {
     row_mbs: &'a mut Vec<u16>,
     next_filter_row: &'a mut usize,
     deblock: bool,
+    /// The samples are on a device: only the progress is kept here.
+    on_device: bool,
     shared: &'a SharedFrame<S>,
     slices: &'a Vec<DeblockParams>,
     dsp: &'a H264Dsp<S>,
@@ -734,7 +805,7 @@ impl<S: Sample> RowFilters<'_, S> {
         self.shared.set_derived(self.parity, self.frame_rows(r));
         self.shared.set_decoded(self.parity, self.frame_rows(r));
         if r >= 1 {
-            if self.deblock {
+            if self.deblock && !self.on_device {
                 for (k, info) in infos.iter().enumerate() {
                     deblock_mb_rows(
                         self.dsp,
@@ -754,6 +825,10 @@ impl<S: Sample> RowFilters<'_, S> {
 
     fn publish(&mut self, r: usize, frame: &mut Frame<S>) {
         let rows = 16 * self.unit_rows;
+        if self.on_device {
+            // Nobody reads a reference's rows here.
+            return;
+        }
         if self.parity == PARITY_FRAME {
             frame.extend_rows(r * rows, (r + 1) * rows);
         } else {
@@ -779,7 +854,7 @@ impl<S: Sample> RowFilters<'_, S> {
         }
         if units > 0 {
             let last = units - 1;
-            if self.deblock {
+            if self.deblock && !self.on_device {
                 for (k, info) in infos.iter().enumerate() {
                     deblock_mb_rows(
                         self.dsp,
@@ -876,6 +951,9 @@ pub(crate) struct H264DecoderImpl<S: Sample> {
     output_pool: crate::picture::OutputPool,
     /// A partitioned slice still collecting its partitions.
     partitions: Option<PendingPartitions>,
+    /// The device that makes the samples, if one does.
+    #[cfg(feature = "gpu")]
+    gpu: Option<Arc<gpu::Driver>>,
 }
 
 impl<S: Sample> H264DecoderImpl<S> {
@@ -909,7 +987,41 @@ impl<S: Sample> H264DecoderImpl<S> {
             output_pool: crate::picture::OutputPool::default(),
             fmo_cache: None,
             partitions: None,
+            #[cfg(feature = "gpu")]
+            gpu: None,
         }
+    }
+
+    /// Hands a picture out.
+    fn emit(&self, p: PendingOutput<S>) -> Option<Picture> {
+        #[cfg(feature = "gpu")]
+        if let Some(g) = &self.gpu {
+            let f = p.frame.wait_and_get();
+            let separate = f.colour_planes.is_some();
+            let out = gpu::Output {
+                geo: gpu::Geometry::new(f.mb_width, f.mb_height, f.chroma, separate)?,
+                crop: p.crop,
+                chroma: if separate {
+                    ChromaFormat::Yuv444
+                } else {
+                    f.chroma
+                },
+                bit_depth: f.bit_depth,
+                bit_depth_chroma: if separate {
+                    f.bit_depth
+                } else {
+                    f.chroma_bit_depth()
+                },
+                bytes: S::BYTES as u32,
+                poc: p.poc,
+                decode_index: p.decode_index,
+            };
+            // A failure stays with the driver, for the next push or flush.
+            return g
+                .output(p.frame.slot.as_ref()?, &out, &self.output_pool)
+                .ok();
+        }
+        Some(p.into_picture(&self.output_pool))
     }
 
     /// The slice-group map for a slice of a picture under `pps` / `sps`
@@ -1143,6 +1255,13 @@ impl<S: Sample> H264DecoderImpl<S> {
             self.close_unpaired(of);
         }
         self.dpb.flush_output();
+        #[cfg(feature = "gpu")]
+        if let Some(g) = &self.gpu {
+            if let Some(p) = &self.pool {
+                p.wait_idle();
+            }
+            g.finish()?;
+        }
         Ok(())
     }
 
@@ -1152,6 +1271,20 @@ impl<S: Sample> H264DecoderImpl<S> {
         self.warnings.fetch_add(1, Ordering::Relaxed);
         let frame = of.frame.clone();
         let present = of.parity as usize;
+        #[cfg(feature = "gpu")]
+        if let Some(g) = &self.gpu {
+            // SAFETY: the shape was set before the picture was shared.
+            let f = unsafe { frame.get() };
+            let separate = f.colour_planes.is_some();
+            let geo = gpu::Geometry::new(f.mb_width, f.mb_height, f.chroma, separate);
+            let done = frame.clone();
+            let ticket = g.ticket(move || done.finish(1 - present as u8));
+            if let (Some(slot), Some(geo)) = (&frame.slot, geo) {
+                ticket.double_field(slot, geo, present as u8);
+            }
+            self.dpb.close_unpaired(&of.frame);
+            return;
+        }
         let fill = move || {
             frame.progress[present].wait_complete();
             // SAFETY: the decoded field is complete; nobody writes the frame.
@@ -1172,10 +1305,8 @@ impl<S: Sample> H264DecoderImpl<S> {
         if let Some(p) = self.output.pop_front() {
             return Some(p);
         }
-        self.dpb
-            .output
-            .pop_front()
-            .map(|p| p.into_picture(&self.output_pool))
+        let p = self.dpb.output.pop_front()?;
+        self.emit(p)
     }
 
     /// The next picture in output order if it has finished decoding.
@@ -1189,11 +1320,8 @@ impl<S: Sample> H264DecoderImpl<S> {
             .front()
             .is_some_and(|p| p.frame.is_complete())
         {
-            return self
-                .dpb
-                .output
-                .pop_front()
-                .map(|p| p.into_picture(&self.output_pool));
+            let p = self.dpb.output.pop_front()?;
+            return self.emit(p);
         }
         None
     }
@@ -1276,6 +1404,7 @@ impl<S: Sample> H264DecoderImpl<S> {
             }
             let id = self.next_id;
             self.next_id += 1;
+            // (On a device a frame without a slot is grey.)
             self.grey = Some(Arc::new(SharedFrame::new(g, id, true)));
         }
         self.grey.clone().unwrap()
@@ -1576,6 +1705,10 @@ impl<S: Sample> H264DecoderImpl<S> {
                 // field's worker never reads them.
                 let f: &mut Frame<S> = unsafe { of.frame.get_mut() };
                 f.field_poc[parity as usize] = poc;
+                #[cfg(feature = "gpu")]
+                if self.gpu.is_some() {
+                    f.tell_planes();
+                }
                 (of.frame.clone(), of.decode_index)
             }
             None => {
@@ -1598,12 +1731,20 @@ impl<S: Sample> H264DecoderImpl<S> {
                 } else {
                     f.field_poc = [top, bottom];
                 }
+                #[cfg(feature = "gpu")]
+                if self.gpu.is_some() {
+                    f.tell_planes();
+                }
                 (
                     Arc::new({
                         let mut sf = SharedFrame::with_pool(f, id, self.frames.clone());
                         // Output crops with this SPS's window, whichever SPS
                         // is active by then.
                         sf.crop = Some(sps.crop);
+                        #[cfg(feature = "gpu")]
+                        {
+                            sf.slot = self.gpu.as_ref().map(|g| g.slot());
+                        }
                         sf
                     }),
                     self.decode_index,
@@ -1622,9 +1763,28 @@ impl<S: Sample> H264DecoderImpl<S> {
             f.field_coded = true;
             f.poc = poc;
             f.bit_depth_chroma = Some(sps.chroma_bit_depth());
+            #[cfg(feature = "gpu")]
+            if self.gpu.is_some() {
+                f.tell_planes();
+            }
             Some(f)
         } else {
             None
+        };
+        #[cfg(feature = "gpu")]
+        let gpu = match (&self.gpu, &shared.slot) {
+            (Some(g), Some(slot)) => {
+                let done = shared.clone();
+                let ticket = g.ticket(move || done.finish(parity));
+                let (chroma, separate) = (sps.frame_chroma(), sps.separate_colour_plane);
+                let geo = gpu::Geometry::new(mbw, mbh, chroma, separate)
+                    .ok_or_else(|| Error::unsupported("H.264 picture size on a device"))?;
+                let mut commands = g.recorder();
+                // SAFETY: only the shape is read, which is set.
+                commands.start(geo, slot.index(), parity, unsafe { shared.get() });
+                Some(OnDevice { commands, ticket })
+            }
+            _ => None,
         };
         let pic_mbh = if field_pic { mbh / 2 } else { mbh };
         let mbaff = hdr.mbaff(sps);
@@ -1645,6 +1805,8 @@ impl<S: Sample> H264DecoderImpl<S> {
             deblock: self.deblock,
             warnings: self.warnings.clone(),
             dsp: self.dsp,
+            #[cfg(feature = "gpu")]
+            gpu,
         };
         let (tx, inline) = match &self.pool {
             Some(pool) => {
@@ -1804,6 +1966,9 @@ pub struct H264Decoder {
     /// Output left over from an implementation replaced mid-stream.
     leftover: VecDeque<Picture>,
     warnings_before: u64,
+    /// The device that makes the samples, if one does.
+    #[cfg(feature = "gpu")]
+    gpu: Option<Arc<gpu::Driver>>,
 }
 
 enum Inner {
@@ -1845,7 +2010,24 @@ impl H264Decoder {
             pending: Vec::new(),
             leftover: VecDeque::new(),
             warnings_before: 0,
+            #[cfg(feature = "gpu")]
+            gpu: None,
         }
+    }
+
+    /// A decoder with `threads` workers for the syntax, whose samples
+    /// `device` makes: the same pictures as [`Self::with_threads`]'s, from
+    /// the same calls.
+    ///
+    /// A device that fails gives [`Error::Device`] from the next
+    /// [`Self::push_nal`] or [`Self::flush`], and no more pictures. A
+    /// failure after the flush, while the last pictures are copied out,
+    /// ends them early; another [`Self::flush`] tells.
+    #[cfg(feature = "gpu")]
+    pub fn with_device(threads: usize, device: Box<dyn crate::gpu::device::Device>) -> Self {
+        let mut d = Self::with_threads(threads);
+        d.gpu = Some(gpu::Driver::new(device));
+        d
     }
 
     /// Non-fatal problems seen so far (concealed references, dropped slices).
@@ -1870,6 +2052,10 @@ impl H264Decoder {
         let Some(hdr) = H264NalHeader::parse(nal) else {
             return Ok(());
         };
+        #[cfg(feature = "gpu")]
+        if let Some(g) = &self.gpu {
+            g.check()?;
+        }
         if hdr.unit_type == 7 {
             let rbsp = unescape_rbsp(&nal[1..]);
             let sps = Sps::parse(&rbsp)?;
@@ -1894,6 +2080,8 @@ impl H264Decoder {
                 } else {
                     Inner::U16(H264DecoderImpl::with_threads(self.threads))
                 };
+                #[cfg(feature = "gpu")]
+                with_inner!(&mut inner, d => d.gpu = self.gpu.clone());
                 for p in std::mem::take(&mut self.pending) {
                     let _ = with_inner!(&mut inner, d => d.push_nal(&p));
                 }
