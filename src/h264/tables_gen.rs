@@ -6,7 +6,7 @@
 //! (Tables 7-3/7-4), deblocking thresholds (Tables 8-16/8-17) — extracted
 //! programmatically so no digit was retyped.
 
-/// coeff_token code lengths, Table 9-5: [nC class 0..3][TotalCoeff][TrailingOnes].
+/// `coeff_token` code lengths, Table 9-5: `[nC class 0..3][TotalCoeff][TrailingOnes]`.
 #[rustfmt::skip]
 pub static COEFF_TOKEN_LEN: [[[u8; 4]; 17]; 4] = [
     [
@@ -87,7 +87,7 @@ pub static COEFF_TOKEN_LEN: [[[u8; 4]; 17]; 4] = [
 ],
 ];
 
-/// coeff_token codes, Table 9-5.
+/// `coeff_token` codes, Table 9-5.
 #[rustfmt::skip]
 pub static COEFF_TOKEN_BITS: [[[u8; 4]; 17]; 4] = [
     [
@@ -168,7 +168,7 @@ pub static COEFF_TOKEN_BITS: [[[u8; 4]; 17]; 4] = [
 ],
 ];
 
-/// coeff_token lengths for ChromaDCLevel (nC == -1): [TotalCoeff][TrailingOnes].
+/// `coeff_token` lengths for `ChromaDCLevel` (nC == -1): `[TotalCoeff][TrailingOnes]`.
 #[rustfmt::skip]
 pub static CHROMA_DC_COEFF_TOKEN_LEN: [[u8; 4]; 5] = [
     [2, 0, 0, 0],
@@ -178,7 +178,7 @@ pub static CHROMA_DC_COEFF_TOKEN_LEN: [[u8; 4]; 5] = [
     [6, 8, 8, 7],
 ];
 
-/// coeff_token codes for ChromaDCLevel (nC == -1).
+/// `coeff_token` codes for `ChromaDCLevel` (nC == -1).
 #[rustfmt::skip]
 pub static CHROMA_DC_COEFF_TOKEN_BITS: [[u8; 4]; 5] = [
     [1, 0, 0, 0],
@@ -188,7 +188,7 @@ pub static CHROMA_DC_COEFF_TOKEN_BITS: [[u8; 4]; 5] = [
     [2, 3, 2, 0],
 ];
 
-/// total_zeros lengths, Tables 9-7/9-8: [TotalCoeff-1][total_zeros].
+/// `total_zeros` lengths, Tables 9-7/9-8: [TotalCoeff-1][total_zeros].
 #[rustfmt::skip]
 pub static TOTAL_ZEROS_LEN: [[u8; 16]; 16] = [
     [1, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 9],
@@ -209,7 +209,7 @@ pub static TOTAL_ZEROS_LEN: [[u8; 16]; 16] = [
     [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
 ];
 
-/// total_zeros codes.
+/// `total_zeros` codes.
 #[rustfmt::skip]
 pub static TOTAL_ZEROS_BITS: [[u8; 16]; 16] = [
     [1, 3, 2, 3, 2, 3, 2, 3, 2, 3, 2, 3, 2, 3, 2, 1],
@@ -230,7 +230,7 @@ pub static TOTAL_ZEROS_BITS: [[u8; 16]; 16] = [
     [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
 ];
 
-/// total_zeros lengths for chroma DC 4:2:0, Table 9-9a: [TotalCoeff-1][total_zeros].
+/// `total_zeros` lengths for chroma DC 4:2:0, Table 9-9a: [TotalCoeff-1][total_zeros].
 #[rustfmt::skip]
 pub static CHROMA_DC_TOTAL_ZEROS_LEN: [[u8; 4]; 3] = [
     [1, 2, 3, 3],
@@ -238,7 +238,7 @@ pub static CHROMA_DC_TOTAL_ZEROS_LEN: [[u8; 4]; 3] = [
     [1, 1, 0, 0],
 ];
 
-/// total_zeros codes for chroma DC 4:2:0.
+/// `total_zeros` codes for chroma DC 4:2:0.
 #[rustfmt::skip]
 pub static CHROMA_DC_TOTAL_ZEROS_BITS: [[u8; 4]; 3] = [
     [1, 1, 1, 0],
@@ -246,7 +246,7 @@ pub static CHROMA_DC_TOTAL_ZEROS_BITS: [[u8; 4]; 3] = [
     [1, 0, 0, 0],
 ];
 
-/// run_before lengths, Table 9-10: [min(zerosLeft,7)-1][run_before].
+/// `run_before` lengths, Table 9-10: [min(zerosLeft,7)-1][run_before].
 #[rustfmt::skip]
 pub static RUN_BEFORE_LEN: [[u8; 16]; 7] = [
     [1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
@@ -258,7 +258,7 @@ pub static RUN_BEFORE_LEN: [[u8; 16]; 7] = [
     [3, 3, 3, 3, 3, 3, 3, 4, 5, 6, 7, 8, 9, 10, 11, 0],
 ];
 
-/// run_before codes.
+/// `run_before` codes.
 #[rustfmt::skip]
 pub static RUN_BEFORE_BITS: [[u8; 16]; 7] = [
     [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
@@ -270,23 +270,23 @@ pub static RUN_BEFORE_BITS: [[u8; 16]; 7] = [
     [7, 6, 5, 4, 3, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0],
 ];
 
-/// coded_block_pattern me(v) mapping for Intra_4x4/8x8 macroblocks, Table 9-4 (chroma_format_idc 1 or 2).
+/// `coded_block_pattern` me(v) mapping for `Intra_4x4` / `Intra_8x8` macroblocks, Table 9-4 (`chroma_format_idc` 1 or 2).
 #[rustfmt::skip]
 pub static GOLOMB_TO_INTRA4X4_CBP: [u8; 48] = [47, 31, 15, 0, 23, 27, 29, 30, 7, 11, 13, 14, 39, 43, 45, 46, 16, 3, 5, 10, 12, 19, 21, 26, 28, 35, 37, 42, 44, 1, 2, 4, 8, 17, 18, 20, 24, 6, 9, 22, 25, 32, 33, 34, 36, 40, 38, 41];
 
-/// coded_block_pattern me(v) mapping for Inter macroblocks, Table 9-4 (chroma_format_idc 1 or 2).
+/// `coded_block_pattern` me(v) mapping for Inter macroblocks, Table 9-4 (`chroma_format_idc` 1 or 2).
 #[rustfmt::skip]
 pub static GOLOMB_TO_INTER_CBP: [u8; 48] = [0, 16, 1, 2, 4, 8, 32, 3, 5, 10, 12, 15, 47, 7, 11, 13, 14, 6, 9, 31, 35, 37, 42, 44, 33, 34, 36, 40, 39, 43, 45, 46, 17, 18, 20, 24, 19, 21, 26, 28, 23, 27, 29, 30, 22, 25, 38, 41];
 
-/// coded_block_pattern mapping for Intra macroblocks, chroma_format_idc 0 or 3.
+/// `coded_block_pattern` mapping for Intra macroblocks, `chroma_format_idc` 0 or 3.
 #[rustfmt::skip]
 pub static GOLOMB_TO_INTRA4X4_CBP_GRAY: [u8; 16] = [15, 0, 7, 11, 13, 14, 3, 5, 10, 12, 1, 2, 4, 8, 6, 9];
 
-/// coded_block_pattern mapping for Inter macroblocks, chroma_format_idc 0 or 3.
+/// `coded_block_pattern` mapping for Inter macroblocks, `chroma_format_idc` 0 or 3.
 #[rustfmt::skip]
 pub static GOLOMB_TO_INTER_CBP_GRAY: [u8; 16] = [0, 1, 2, 4, 8, 3, 5, 10, 12, 15, 7, 11, 13, 14, 6, 9];
 
-/// normAdjust4x4 (v_m), clause 8.5.9: [qP%6][class].
+/// normAdjust4x4 (`v_m`), clause 8.5.9: `[qP % 6][class]`.
 #[rustfmt::skip]
 pub static DEQUANT4_INIT: [[u8; 3]; 6] = [
     [10, 13, 16],
@@ -297,7 +297,7 @@ pub static DEQUANT4_INIT: [[u8; 3]; 6] = [
     [18, 23, 29],
 ];
 
-/// normAdjust8x8 (v_m), clause 8.5.9: [qP%6][class].
+/// normAdjust8x8 (`v_m`), clause 8.5.9: `[qP % 6][class]`.
 #[rustfmt::skip]
 pub static DEQUANT8_INIT: [[u8; 6]; 6] = [
     [20, 18, 32, 19, 25, 24],
@@ -312,14 +312,14 @@ pub static DEQUANT8_INIT: [[u8; 6]; 6] = [
 #[rustfmt::skip]
 pub static DEQUANT8_INIT_SCAN: [u8; 16] = [0, 3, 4, 3, 3, 1, 5, 1, 4, 5, 2, 5, 3, 1, 5, 1];
 
-/// Default_4x4_Intra / Default_4x4_Inter, Table 7-3, in RASTER order (row-major 4x4).
+/// `Default_4x4_Intra` / `Default_4x4_Inter`, Table 7-3, in RASTER order (row-major 4x4).
 #[rustfmt::skip]
 pub static DEFAULT_SCALING4: [[u8; 16]; 2] = [
     [6, 13, 20, 28, 13, 20, 28, 32, 20, 28, 32, 37, 28, 32, 37, 42],
     [10, 14, 20, 24, 14, 20, 24, 27, 20, 24, 27, 30, 24, 27, 30, 34],
 ];
 
-/// Default_8x8_Intra / Default_8x8_Inter, Table 7-4, in RASTER order (row-major 8x8).
+/// `Default_8x8_Intra` / `Default_8x8_Inter`, Table 7-4, in RASTER order (row-major 8x8).
 #[rustfmt::skip]
 pub static DEFAULT_SCALING8: [[u8; 64]; 2] = [
     [6, 10, 13, 16, 18, 23, 25, 27, 10, 11, 16, 18, 23, 25, 27, 29, 13, 16, 18, 23, 25, 27, 29, 31, 16, 18, 23, 25, 27, 29, 31, 33, 18, 23, 25, 27, 29, 31, 33, 36, 23, 25, 27, 29, 31, 33, 36, 38, 25, 27, 29, 31, 33, 36, 38, 40, 27, 29, 31, 33, 36, 38, 40, 42],
@@ -1420,7 +1420,7 @@ pub static CABAC_INIT_I: [[i8; 2]; 1024] = [
     [-30, 127],
 ];
 
-/// CABAC context init (m, n) for P/SP/B slices by cabac_init_idc.
+/// CABAC context init (m, n) for P/SP/B slices by `cabac_init_idc`.
 #[rustfmt::skip]
 pub static CABAC_INIT_PB: [[[i8; 2]; 1024]; 3] = [
     [
@@ -4503,13 +4503,13 @@ pub static CABAC_INIT_PB: [[[i8; 2]; 1024]; 3] = [
 ],
 ];
 
-/// ctxIdxInc for significant_coeff_flag of 8x8 blocks by scan position (Table 9-43): [0] frame, [1] field.
+/// ctxIdxInc for `significant_coeff_flag` of 8x8 blocks by scan position (Table 9-43): [0] frame, [1] field.
 #[rustfmt::skip]
 pub static SIG_COEFF_8X8_CTX: [[u8; 63]; 2] = [
     [0, 1, 2, 3, 4, 5, 5, 4, 4, 3, 3, 4, 4, 4, 5, 5, 4, 4, 4, 4, 3, 3, 6, 7, 7, 7, 8, 9, 10, 9, 8, 7, 7, 6, 11, 12, 13, 11, 6, 7, 8, 9, 14, 10, 9, 8, 6, 11, 12, 13, 11, 6, 9, 14, 10, 9, 11, 12, 13, 11, 14, 10, 12],
     [0, 1, 1, 2, 2, 3, 3, 4, 5, 6, 7, 7, 7, 8, 4, 5, 6, 9, 10, 10, 8, 11, 12, 11, 9, 9, 10, 10, 8, 11, 12, 11, 9, 9, 10, 10, 8, 11, 12, 11, 9, 9, 10, 10, 8, 13, 13, 9, 9, 10, 10, 8, 13, 13, 9, 9, 10, 10, 14, 14, 14, 14, 14],
 ];
 
-/// ctxIdxInc for last_significant_coeff_flag of 8x8 blocks by scan position (Table 9-43).
+/// ctxIdxInc for `last_significant_coeff_flag` of 8x8 blocks by scan position (Table 9-43).
 #[rustfmt::skip]
 pub static LAST_COEFF_8X8_CTX: [u8; 63] = [0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3, 3, 4, 4, 4, 4, 4, 4, 4, 4, 5, 5, 5, 5, 6, 6, 6, 6, 7, 7, 7, 7, 8, 8, 8];

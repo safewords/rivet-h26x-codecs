@@ -27,6 +27,10 @@
 //! a macroblock is not a vector's worth of work.
 
 #![cfg(target_arch = "x86_64")]
+#![allow(
+    clippy::cast_ptr_alignment,
+    reason = "every load and store here is an unaligned one"
+)]
 
 use super::Cpu;
 use super::h264_enc::H264EncDsp;
@@ -100,7 +104,7 @@ macro_rules! kernels {
         unsafe fn fdct4_impl(residual: &[i16; 16], coeffs: &mut [i32; 16]) {
             unsafe {
                 let p = residual.as_ptr();
-                let row = |i: usize| sx16(_mm_loadl_epi64(p.add(4 * i) as *const __m128i));
+                let row = |i: usize| sx16(_mm_loadl_epi64(p.add(4 * i).cast::<__m128i>()));
                 // Columns as vectors: the row pass runs across them.
                 let t = fdct4_lanes(transpose4([row(0), row(1), row(2), row(3)]));
                 // `t[k]` holds output `k` of every row; transposed, a vector
@@ -109,7 +113,7 @@ macro_rules! kernels {
                 let o = fdct4_lanes(transpose4(t));
                 let q = coeffs.as_mut_ptr();
                 for (i, v) in o.iter().enumerate() {
-                    _mm_storeu_si128(q.add(4 * i) as *mut __m128i, *v);
+                    _mm_storeu_si128(q.add(4 * i).cast::<__m128i>(), *v);
                 }
             }
         }
@@ -126,7 +130,7 @@ macro_rules! kernels {
                 let t = had4_lanes(transpose4([row(0), row(1), row(2), row(3)]));
                 let o = had4_lanes(transpose4(t));
                 for (i, v) in o.iter().enumerate() {
-                    _mm_storeu_si128(p.add(4 * i) as *mut __m128i, *v);
+                    _mm_storeu_si128(p.add(4 * i).cast::<__m128i>(), *v);
                 }
             }
         }
@@ -199,7 +203,7 @@ macro_rules! kernels {
                 // `c[half][k]`: column `k` of rows `4 * half..`, sign-extended.
                 let mut c = [[_mm_setzero_si128(); 8]; 2];
                 for half in 0..2 {
-                    let r = |i: usize| _mm_loadu_si128(p.add(8 * (4 * half + i)) as *const __m128i);
+                    let r = |i: usize| _mm_loadu_si128(p.add(8 * (4 * half + i)).cast::<__m128i>());
                     let rows = [r(0), r(1), r(2), r(3)];
                     let lo =
                         transpose4([sx16(rows[0]), sx16(rows[1]), sx16(rows[2]), sx16(rows[3])]);
@@ -220,8 +224,8 @@ macro_rules! kernels {
                 let o = [fdct8_lanes(&u[0]), fdct8_lanes(&u[1])];
                 let q = coeffs.as_mut_ptr();
                 for i in 0..8 {
-                    _mm_storeu_si128(q.add(8 * i) as *mut __m128i, o[0][i]);
-                    _mm_storeu_si128(q.add(8 * i + 4) as *mut __m128i, o[1][i]);
+                    _mm_storeu_si128(q.add(8 * i).cast::<__m128i>(), o[0][i]);
+                    _mm_storeu_si128(q.add(8 * i + 4).cast::<__m128i>(), o[1][i]);
                 }
             }
         }
@@ -273,20 +277,20 @@ macro_rules! kernels {
             offset: i32,
         ) -> Option<u32> {
             unsafe {
-                let off = _mm_set1_epi64x(offset as i64);
+                let off = _mm_set1_epi64x(i64::from(offset));
                 let sh = _mm_cvtsi32_si128(qbits as i32);
                 let zero = _mm_setzero_si128();
                 let mut signs = zero;
                 let mut zeros = 0u32;
                 let mut i = 0;
                 while i < n {
-                    let ld = |k: usize| _mm_loadu_si128(coeffs.add(i + k) as *const __m128i);
-                    let lm = |k: usize| _mm_loadu_si128(mf.add(i + k) as *const __m128i);
+                    let ld = |k: usize| _mm_loadu_si128(coeffs.add(i + k).cast::<__m128i>());
+                    let lm = |k: usize| _mm_loadu_si128(mf.add(i + k).cast::<__m128i>());
                     let (m0, m1) = (lm(0), lm(4));
                     signs = _mm_or_si128(signs, _mm_or_si128(m0, m1));
                     let v0 = quant_lanes(ld(0), m0, off, sh);
                     let v1 = quant_lanes(ld(4), m1, off, sh);
-                    _mm_storeu_si128(levels.add(i) as *mut __m128i, narrow(v0, v1));
+                    _mm_storeu_si128(levels.add(i).cast::<__m128i>(), narrow(v0, v1));
                     let z = _mm_movemask_ps(_mm_castsi128_ps(_mm_cmpeq_epi32(v0, zero)))
                         | (_mm_movemask_ps(_mm_castsi128_ps(_mm_cmpeq_epi32(v1, zero))) << 4);
                     zeros += (z as u32).count_ones();
@@ -383,6 +387,10 @@ pub(crate) mod avx {
 /// the quantisers eight coefficients at a time. The 4x4 transform and the
 /// Hadamard keep the [`avx`] kernels: their rows are one 128-bit vector.
 pub(crate) mod avx2 {
+    #[allow(
+        clippy::wildcard_imports,
+        reason = "SIMD intrinsics are used by name throughout"
+    )]
     use std::arch::x86_64::*;
 
     use crate::dsp::h264_enc::{H264EncDsp, quant4_scalar, quant8_scalar};
@@ -463,14 +471,14 @@ pub(crate) mod avx2 {
         unsafe {
             let p = residual.as_ptr();
             let rows: [__m256i; 8] = std::array::from_fn(|i| {
-                _mm256_cvtepi16_epi32(_mm_loadu_si128(p.add(8 * i) as *const __m128i))
+                _mm256_cvtepi16_epi32(_mm_loadu_si128(p.add(8 * i).cast::<__m128i>()))
             });
             // Columns as vectors for the row pass, rows for the column pass.
             let t = fdct8_lanes(&transpose8(&rows));
             let o = fdct8_lanes(&transpose8(&t));
             let q = coeffs.as_mut_ptr();
             for (i, v) in o.iter().enumerate() {
-                _mm256_storeu_si256(q.add(8 * i) as *mut __m256i, *v);
+                _mm256_storeu_si256(q.add(8 * i).cast::<__m256i>(), *v);
             }
         }
     }
@@ -510,7 +518,7 @@ pub(crate) mod avx2 {
         offset: i32,
     ) -> Option<u32> {
         unsafe {
-            let off = _mm256_set1_epi64x(offset as i64);
+            let off = _mm256_set1_epi64x(i64::from(offset));
             let sh = _mm_cvtsi32_si128(qbits as i32);
             let zero = _mm256_setzero_si256();
             let mut signs = zero;
@@ -518,8 +526,8 @@ pub(crate) mod avx2 {
             let t = |v: __m256i| _mm256_srai_epi32(_mm256_slli_epi32(v, 16), 16);
             let mut i = 0;
             while i < n {
-                let ld = |k: usize| _mm256_loadu_si256(coeffs.add(i + k) as *const __m256i);
-                let lm = |k: usize| _mm256_loadu_si256(mf.add(i + k) as *const __m256i);
+                let ld = |k: usize| _mm256_loadu_si256(coeffs.add(i + k).cast::<__m256i>());
+                let lm = |k: usize| _mm256_loadu_si256(mf.add(i + k).cast::<__m256i>());
                 let (m0, m1) = (lm(0), lm(8));
                 signs = _mm256_or_si256(signs, _mm256_or_si256(m0, m1));
                 let v0 = quant_lanes(ld(0), m0, off, sh);
@@ -527,7 +535,7 @@ pub(crate) mod avx2 {
                 // `packs` interleaves the two 128-bit lanes; the permute puts
                 // the sixteen levels back in order.
                 let v = _mm256_permute4x64_epi64(_mm256_packs_epi32(t(v0), t(v1)), 0b11_01_10_00);
-                _mm256_storeu_si256(levels.add(i) as *mut __m256i, v);
+                _mm256_storeu_si256(levels.add(i).cast::<__m256i>(), v);
                 let z = _mm256_movemask_ps(_mm256_castsi256_ps(_mm256_cmpeq_epi32(v0, zero)))
                     | (_mm256_movemask_ps(_mm256_castsi256_ps(_mm256_cmpeq_epi32(v1, zero))) << 8);
                 zeros += (z as u32).count_ones();
@@ -818,9 +826,14 @@ mod tests {
     /// two scalar rows are the same-table control.
     /// `cargo test --release --lib h264_enc_x86 -- --ignored --nocapture`.
     #[test]
-    #[ignore]
+    #[ignore = "a benchmark, which prints times"]
     fn kernel_bench() {
         use std::time::Instant;
+
+        type Call<'a> = &'a dyn Fn(&H264EncDsp) -> u64;
+        const ROUNDS: usize = 7;
+        const PER: usize = 200_000;
+
         let mut seed = 0xb264_u64;
         let r4: [i16; 16] = residual(&mut seed, 8);
         let r8: [i16; 64] = residual(&mut seed, 8);
@@ -833,7 +846,6 @@ mod tests {
         let s = H264EncDsp::SCALAR;
         let mut tabs = vec![("scalar", s.clone()), ("scalar-again", s)];
         tabs.extend(rungs());
-        type Call<'a> = &'a dyn Fn(&H264EncDsp) -> u64;
         let families: [(&str, Call); 5] = [
             ("fdct4", &|d| {
                 let mut o = [0i32; 16];
@@ -852,29 +864,25 @@ mod tests {
             }),
             ("quant4", &|d| {
                 let mut l = [0i16; 16];
-                (d.quant4)(
+                u64::from((d.quant4)(
                     &c4,
                     &mut l,
                     &q.mf4[0][2],
                     qbits4(26),
                     quant_offset(qbits4(26), false),
-                ) as u64
-                    + l[3] as u64
+                )) + l[3] as u64
             }),
             ("quant8", &|d| {
                 let mut l = [0i16; 64];
-                (d.quant8)(
+                u64::from((d.quant8)(
                     &c8,
                     &mut l,
                     &q.mf8[0][2],
                     qbits8(26),
                     quant_offset(qbits8(26), false),
-                ) as u64
-                    + l[3] as u64
+                )) + l[3] as u64
             }),
         ];
-        const ROUNDS: usize = 7;
-        const PER: usize = 200_000;
         let median = |mut v: Vec<f64>| {
             v.sort_by(|a, b| a.total_cmp(b));
             v[v.len() / 2]
@@ -883,7 +891,7 @@ mod tests {
             // `ns[round][table]`: every table back to back within a round.
             let mut ns = vec![vec![0f64; tabs.len()]; ROUNDS];
             let mut sink = 0u64;
-            for round in ns.iter_mut() {
+            for round in &mut ns {
                 for (slot, (_, d)) in round.iter_mut().zip(&tabs) {
                     let start = Instant::now();
                     for _ in 0..PER {

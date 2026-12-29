@@ -8,6 +8,10 @@ use super::sps::{ScalingList, Sps, parse_scaling_list_data};
 
 /// A parsed PPS.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "flags of the syntax, each coded by itself"
+)]
 pub struct Pps {
     /// `pps_pic_parameter_set_id`.
     pub id: u32,
@@ -427,7 +431,7 @@ fn parse_pps_scc(r: &mut BitReader) -> Result<PpsScc> {
             let num_comps = if monochrome { 1 } else { 3 };
             for comp in 0..num_comps {
                 let bits = if comp == 0 { bd_luma } else { bd_chroma };
-                for e in init.iter_mut() {
+                for e in &mut init {
                     e[comp] = r.bits(bits) as u16;
                 }
             }

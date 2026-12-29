@@ -86,6 +86,7 @@ pub struct Report {
 
 impl Report {
     /// Whether the stream conformed to the buffer it declared.
+    #[must_use]
     pub fn conforms(&self) -> bool {
         self.underflow.is_none() && self.overflow.is_none()
     }
@@ -120,6 +121,7 @@ pub struct Schedule {
 /// to underflow and to overflow — which is the only way to know the check
 /// can fail at all. A conformance checker that has never rejected anything
 /// is indistinguishable from one that cannot.
+#[must_use]
 pub fn simulate(sizes: &[u64], s: &Schedule) -> Report {
     let removal: Vec<u64> = (0..sizes.len())
         .map(|n| s.initial_delay_90k * s.tick_den + (n as u64) * s.tick_90k)
@@ -132,6 +134,7 @@ pub fn simulate(sizes: &[u64], s: &Schedule) -> Report {
 /// — how an H.264 stream is walked, whose removal times come from the
 /// `cpb_removal_delay` of each picture's own timing SEI rather than from a
 /// fixed-rate inference.
+#[must_use]
 pub fn simulate_at(sizes: &[u64], removal_90k: &[u64], s: &Schedule) -> Report {
     debug_assert_eq!(sizes.len(), removal_90k.len());
     let mut occupancy = Vec::with_capacity(sizes.len());
@@ -224,6 +227,7 @@ impl ConstantRate {
     /// The buffer `cpb` declares, full at the first removal — the initial
     /// delay [`crate::encode::h265_syntax::Cpb::initial_removal_delay_90k`]
     /// declares — at `fps_num / fps_den` pictures a second.
+    #[must_use]
     pub fn new(
         cpb: &crate::encode::h265_syntax::Cpb,
         (fps_num, fps_den): (u32, u32),
@@ -251,6 +255,7 @@ impl ConstantRate {
     /// What the buffer holds at the next unit's removal: every bit arrived
     /// by then, less every bit already removed. The most that unit may
     /// spend.
+    #[must_use]
     pub fn available(&self) -> u64 {
         arrived_by(&self.schedule, self.removal(self.units)).saturating_sub(self.removed)
     }
@@ -259,6 +264,7 @@ impl ConstantRate {
     /// for the buffer not to overflow at the removal after it: what will
     /// have arrived by then, less what will have been removed, over
     /// `CpbSize`. Zero when the unit spent enough.
+    #[must_use]
     pub fn filler_bits(&self, bits: u64) -> u64 {
         let arrived = arrived_by(&self.schedule, self.removal(self.units + 1));
         arrived
@@ -272,6 +278,7 @@ impl ConstantRate {
     /// for the value between its floor and its ceiling under a constant
     /// rate (H.264 C.3, H.265 C.4); for the first unit it is exactly the
     /// declared initial delay.
+    #[must_use]
     pub fn initial_delay_90k(&self) -> u32 {
         // t_r(n) is `removal / (90000 * den)` s and t_af(n - 1) is
         // `removed / bit_rate` s, so the difference in 90 kHz ticks is
@@ -452,7 +459,7 @@ fn buffering_period_delay(rbsp: &[u8], sps: &Sps) -> Option<u64> {
     }
     r.flag(); // concatenation_flag
     r.bits(hrd.removal_delay_length); // au_cpb_removal_delay_delta_minus1
-    Some(r.bits(hrd.initial_delay_length) as u64)
+    Some(u64::from(r.bits(hrd.initial_delay_length)))
 }
 
 /// Whether an Annex B stream is H.264 rather than H.265, read off its
@@ -510,12 +517,12 @@ fn h264_sei(rbsp: &[u8], hrd: &crate::h264::sps::Hrd) -> H264Sei {
             0 => {
                 r.ue(); // seq_parameter_set_id
                 // NalHrdBpPresentFlag: the first (only) SchedSelIdx.
-                out.buffering_period = Some(r.bits(hrd.initial_delay_length) as u64);
+                out.buffering_period = Some(u64::from(r.bits(hrd.initial_delay_length)));
             }
             1 => {
                 // CpbDpbDelaysPresentFlag, set by the NAL HRD.
-                let removal = r.bits(hrd.removal_delay_length) as u64;
-                let output = r.bits(hrd.output_delay_length) as u64;
+                let removal = u64::from(r.bits(hrd.removal_delay_length));
+                let output = u64::from(r.bits(hrd.output_delay_length));
                 out.pic_timing = Some((removal, output));
             }
             _ => {}
@@ -696,6 +703,11 @@ fn h264_units(annexb: &[u8]) -> Result<(Vec<u64>, Vec<u64>, Schedule)> {
 /// SPS's VUI, the clock beside it, the initial delay from the buffering
 /// period SEI — and, for H.264, each picture's removal time from its own
 /// timing SEI. Nothing is passed in, so nothing can be assumed.
+///
+/// # Errors
+///
+/// [`Error::Bitstream`] if the stream has no access unit, declares no buffer
+/// or clock, or leaves out an SEI message that gives a removal time.
 pub fn verify(annexb: &[u8]) -> Result<Report> {
     if is_h264(annexb) {
         let (sizes, removal, schedule) = h264_units(annexb)?;
@@ -1150,7 +1162,7 @@ mod tests {
         assert_eq!(s.cpb_size, cpb.size);
         // 60 ticks a second: one clock tick is 1500 of the 90 kHz.
         assert_eq!(s.tick_90k, 1500);
-        let t0 = cpb.initial_removal_delay_90k() as u64;
+        let t0 = u64::from(cpb.initial_removal_delay_90k());
         assert_eq!(
             removal,
             vec![t0, t0 + 3000, t0 + 6000, t0 + 9000, t0 + 9000 + 3000]
@@ -1716,13 +1728,13 @@ mod tests {
                     };
                     if h264 {
                         let mut e = crate::encode::h264::H264Encoder::new(cfg.clone()).unwrap();
-                        for f in frames.iter() {
+                        for f in frames {
                             take(e.push(f).unwrap_or_else(|err| panic!("{tag}: {err}")));
                         }
                         take(e.flush().unwrap_or_else(|err| panic!("{tag}: {err}")));
                     } else {
                         let mut e = crate::encode::h265::H265Encoder::new(cfg.clone()).unwrap();
-                        for f in frames.iter() {
+                        for f in frames {
                             take(e.push(f).unwrap_or_else(|err| panic!("{tag}: {err}")));
                         }
                         take(e.flush().unwrap_or_else(|err| panic!("{tag}: {err}")));

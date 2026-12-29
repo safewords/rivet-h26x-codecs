@@ -218,12 +218,12 @@ fn intra_prediction_is_the_software_decoders() {
                 let (mut left, mut top) = (0u32, 0u32);
                 for i in 0..2 * n / ul {
                     let on = !rng.chance(missing);
-                    left |= (on as u32) << i;
+                    left |= u32::from(on) << i;
                     sc.avail.left[i * ul..(i + 1) * ul].fill(on);
                 }
                 for i in 0..2 * n / ut {
                     let on = !rng.chance(missing);
-                    top |= (on as u32) << i;
+                    top |= u32::from(on) << i;
                     sc.avail.top[i * ut..(i + 1) * ut].fill(on);
                 }
                 sc.avail.corner = !rng.chance(missing);
@@ -276,14 +276,14 @@ fn intra_prediction_is_the_software_decoders() {
                     },
                 );
                 assert_eq!((part.left & !left, part.top & !top), (0, 0));
-                trimmed += (part != whole) as u32;
+                trimmed += u32::from(part != whole);
                 let before = canvas.samples.clone();
                 for c in [whole, part] {
                     canvas.samples.copy_from_slice(&before);
                     let mut p = canvas.params();
-                    p.intra = &c;
+                    p.intra = &raw const c;
                     for part in (0..1u32 << (2 * (log2 - 2))).rev() {
-                        p.order = &part;
+                        p.order = &raw const part;
                         unsafe { hevc_intra(&p, 0) };
                     }
                     canvas.assert_same(&f, &|| format!("{format:?} {depth:?} {c:?} of {whole:?}"));
@@ -299,6 +299,12 @@ fn intra_prediction_is_the_software_decoders() {
 #[test]
 fn residuals_are_the_software_decoders() {
     use crate::hevc::residual::{rdpcm_residual, rotate_residual4, transform_skip_residual};
+
+    /// Blocks that share a residual are one size.
+    fn kinds_differ(cross: bool, kind: u8, log2: u32, n: usize) -> bool {
+        cross && kind == DST && (1 << log2) != n
+    }
+
     let mut rng = Rng(2);
     let dsp = HevcDsp::<u16>::scalar();
     for round in 0..4000 {
@@ -390,8 +396,8 @@ fn residuals_are_the_software_decoders() {
                 luma = r.clone();
             } else if cross {
                 for (r, &l) in r.iter_mut().zip(&luma) {
-                    let l = ((l as i32) << depth[1]) >> depth[0];
-                    *r = (*r as i32 + ((scale * l) >> 3)).clamp(-32768, 32767) as i16;
+                    let l = (i32::from(l) << depth[1]) >> depth[0];
+                    *r = (i32::from(*r) + ((scale * l) >> 3)).clamp(-32768, 32767) as i16;
                 }
             }
             let plane = if comp == 0 {
@@ -412,16 +418,16 @@ fn residuals_are_the_software_decoders() {
         let mut run = |kernel: unsafe fn(&HevcPicture, u32), block: u32, parts: u32, add: u32| {
             for i in (0..parts).rev() {
                 let order = block << PART_BITS | i | add;
-                p.order = &order;
+                p.order = &raw const order;
                 unsafe { kernel(&p, 0) };
             }
         };
         let plain = rec.plain.iter().map(|&b| (b, ADD));
         for (i, add) in plain.chain(rec.cross.iter().map(|&b| (b, 0))) {
             let b = &rec.blocks[i as usize];
-            let log2 = b.log2 as u32;
+            let log2 = u32::from(b.log2);
             if matches!(b.kind, DCT | DST) {
-                let columns = (b.cols as u32).div_ceil(1 << log2_lines(log2));
+                let columns = u32::from(b.cols).div_ceil(1 << log2_lines(log2));
                 run(hevc_columns, i, columns, 0);
                 run(hevc_rows, i, 1 << (log2 - log2_lines(log2)), add);
             } else {
@@ -429,16 +435,11 @@ fn residuals_are_the_software_decoders() {
             }
         }
         for &i in &rec.cross {
-            let log2 = rec.blocks[i as usize].log2 as u32;
+            let log2 = u32::from(rec.blocks[i as usize].log2);
             run(hevc_cross, i, 1 << (log2 - LOG2_ROWS), 0);
         }
         assert_eq!(rec.plain.len() + rec.cross.len(), 2);
         canvas.assert_same(&frame, &|| format!("{depth:?} {:?}", rec.blocks));
-    }
-
-    /// Blocks that share a residual are one size.
-    fn kinds_differ(cross: bool, kind: u8, log2: u32, n: usize) -> bool {
-        cross && kind == DST && (1 << log2) != n
     }
 }
 
@@ -549,7 +550,7 @@ fn deblocking_is_the_software_decoders() {
             for x in 0..16 {
                 if (if horizontal { y } else { x }) >= 8 {
                     let s = &mut canvas.samples[start + y * 16 + x];
-                    *s = (*s as i32 + step).clamp(0, max) as u16;
+                    *s = (i32::from(*s) + step).clamp(0, max) as u16;
                 }
             }
         }
@@ -560,7 +561,7 @@ fn deblocking_is_the_software_decoders() {
             beta: (rng.below(65) as u16) << (bd - 8),
             tc: (1 + rng.below(24) as u16) << (bd - 8),
             comp: comp as u8,
-            flags: rng.below(8) as u8 & !HORIZONTAL | horizontal as u8,
+            flags: rng.below(8) as u8 & !HORIZONTAL | u8::from(horizontal),
             lines: if comp == 0 { 4 } else { 1 << rng.below(3) },
             spare: 0,
         };
@@ -568,18 +569,18 @@ fn deblocking_is_the_software_decoders() {
         let at = start + e.y as usize * 16 + e.x as usize;
         let (across, next) = if horizontal { (16, 1) } else { (1, 16) };
         let (no_p, no_q) = (e.flags & KEEP_P != 0, e.flags & KEEP_Q != 0);
-        let (beta, tc) = (e.beta as i32, e.tc as i32);
+        let (beta, tc) = (i32::from(e.beta), i32::from(e.tc));
         if comp == 0 {
             luma_edge_scalar(&mut want, at, across, next, beta, tc, no_p, no_q, max);
         } else {
             let lines = e.lines as usize;
             chroma_edge_scalar(&mut want, at, across, next, lines, tc, no_p, no_q, max);
         }
-        touched += (want != canvas.samples) as u32;
+        touched += u32::from(want != canvas.samples);
         // Only the strong filter reaches the third sample.
-        strong += (comp == 0 && want[at + 2 * across] != canvas.samples[at + 2 * across]) as u32;
+        strong += u32::from(comp == 0 && want[at + 2 * across] != canvas.samples[at + 2 * across]);
         let mut p = canvas.params();
-        p.edges = &e;
+        p.edges = &raw const e;
         unsafe { hevc_deblock(&p, 0) };
         assert_eq!(canvas.samples, want, "{depth:?} {e:?}");
     }
@@ -787,10 +788,12 @@ impl Bits {
         }
     }
     fn flag(&mut self, v: bool) {
-        self.u(1, v as u32);
+        self.u(1, u32::from(v));
     }
     fn flags(&mut self, v: &[bool]) {
-        v.iter().for_each(|&v| self.flag(v));
+        for &v in v {
+            self.flag(v);
+        }
     }
     fn ue(&mut self, v: u32) {
         let bits = 32 - (v + 1).leading_zeros();
@@ -826,6 +829,10 @@ impl Bits {
 
 /// The tools of a stream of noise: whatever its parameter sets say that its
 /// slice headers depend on.
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "tools of a made-up stream, switched one by one"
+)]
 struct Noise {
     rng: Rng,
     chroma: u32,
@@ -1103,7 +1110,7 @@ impl Noise {
                         b.ue(0);
                     }
                 }
-                if self.weighted[(kind == 0) as usize] {
+                if self.weighted[usize::from(kind == 0)] {
                     let lists = if kind == 0 { 2 } else { 1 };
                     let (dl, dc) = (rng.range(0, 7), rng.range(0, 7));
                     b.ue(dl as u32);
@@ -1239,9 +1246,9 @@ fn streams_of_noise_decode_alike() {
         };
         let n = Noise::new(seed);
         streams[n.chroma as usize] += 1;
-        wpp += n.wpp as u32;
-        tiled += n.tiles.is_some() as u32;
-        sliced += (s.len() > 6) as u32;
+        wpp += u32::from(n.wpp);
+        tiled += u32::from(n.tiles.is_some());
+        sliced += u32::from(s.len() > 6);
         let what = format!(
             "seed {seed}: format {} {:?} bits {}x{} CTB {} WPP {} tiles {:?}, {} NAL units",
             n.chroma,
@@ -1320,7 +1327,7 @@ fn lost_data_is_flagged_and_does_not_hang() {
                 let mut out = Vec::new();
                 let mut errors = 0;
                 for n in &s {
-                    errors += d.push_nal(n).is_err() as u32;
+                    errors += u32::from(d.push_nal(n).is_err());
                     while let Some(p) = d.try_next_picture() {
                         out.push((p.decode_index, p.into_packed()));
                     }
@@ -1373,7 +1380,7 @@ impl Device for Failing {
         self.device.alloc(len)
     }
     fn free(&mut self, buf: Buf) {
-        self.device.free(buf)
+        self.device.free(buf);
     }
     fn upload(&mut self, dst: Buf, offset: usize, data: &[u8]) -> DeviceResult<()> {
         self.next()?;

@@ -1,4 +1,4 @@
-//! NEON versions of the H.265 kernels for 8-bit sample planes (AArch64).
+//! NEON versions of the H.265 kernels for 8-bit sample planes (`AArch64`).
 //!
 //! Sixteen 8-bit lanes per vector. Interpolation multiplies the bytes by
 //! each tap's magnitude straight into 16-bit accumulators (`vmlal_u8` for
@@ -10,10 +10,14 @@
 //! and clip. The second (16-bit) stage of hv, the inverse transform and the
 //! deblocking arithmetic are sample-size independent and shared with
 //! [`super::hevc_neon`]. Every kernel is checked bit-exact against the
-//! scalar reference by the tests (run on AArch64 in CI).
+//! scalar reference by the tests (run on `AArch64` in CI).
 
 #![cfg(target_arch = "aarch64")]
 
+#[allow(
+    clippy::wildcard_imports,
+    reason = "SIMD intrinsics are used by name throughout"
+)]
 use std::arch::aarch64::*;
 
 use super::hevc::HevcDsp;
@@ -88,11 +92,11 @@ unsafe fn store_bytes(dst: *mut u8, v: uint8x8_t, n: usize) {
         match n {
             8 => vst1_u8(dst, v),
             4 => std::ptr::write_unaligned(
-                dst as *mut u32,
+                dst.cast::<u32>(),
                 vget_lane_u32::<0>(vreinterpret_u32_u8(v)),
             ),
             2 => std::ptr::write_unaligned(
-                dst as *mut u16,
+                dst.cast::<u16>(),
                 vget_lane_u16::<0>(vreinterpret_u16_u8(v)),
             ),
             _ => {
@@ -175,7 +179,7 @@ impl Taps {
                 t.pos[k] = c as u8;
                 t.is_pos[k] = true;
             } else if c < 0 {
-                t.neg[k] = (-(c as i16)) as u8;
+                t.neg[k] = (-i16::from(c)) as u8;
                 t.is_neg[k] = true;
             }
         }
@@ -380,7 +384,7 @@ unsafe fn fir_v2<const TAPS: usize, const MODE: u8>(
     unsafe {
         let mut c = [0i16; 8];
         for k in 0..TAPS {
-            c[k] = taps[k] as i16;
+            c[k] = i16::from(taps[k]);
         }
         for y in 0..h {
             let mut x = 0;
@@ -449,7 +453,7 @@ fn qpel_h_neon(
             h,
             &QPEL_FILTERS[frac][..8],
             shift,
-        )
+        );
     }
 }
 
@@ -485,7 +489,7 @@ fn qpel_h_dot(
             h,
             &QPEL_FILTERS[frac][..8],
             shift,
-        )
+        );
     }
 }
 
@@ -531,7 +535,7 @@ fn qpel_v_neon(
             h,
             &QPEL_FILTERS[frac][..8],
             shift,
-        )
+        );
     }
 }
 
@@ -563,7 +567,7 @@ fn epel_h_neon(
             h,
             &EPEL_FILTERS[frac],
             shift,
-        )
+        );
     }
 }
 
@@ -595,7 +599,7 @@ fn epel_v_neon(
             h,
             &EPEL_FILTERS[frac],
             shift,
-        )
+        );
     }
 }
 
@@ -628,14 +632,14 @@ unsafe fn copy_rows_u8(
                     x += 8;
                 } else if n >= 4 {
                     std::ptr::write_unaligned(
-                        d.add(x) as *mut u32,
-                        std::ptr::read_unaligned(s.add(x) as *const u32),
+                        d.add(x).cast::<u32>(),
+                        std::ptr::read_unaligned(s.add(x).cast::<u32>()),
                     );
                     x += 4;
                 } else {
                     std::ptr::write_unaligned(
-                        d.add(x) as *mut u16,
-                        std::ptr::read_unaligned(s.add(x) as *const u16),
+                        d.add(x).cast::<u16>(),
+                        std::ptr::read_unaligned(s.add(x).cast::<u16>()),
                     );
                     x += 2;
                 }
@@ -771,7 +775,7 @@ fn fused<const TAPS: usize, const MODE: u8>(
     other: &[i16],
 ) {
     unsafe {
-        fused_body::<TAPS, MODE, false>(dst, dst_stride, src, src_stride, w, h, fx, fy, tmp, other)
+        fused_body::<TAPS, MODE, false>(dst, dst_stride, src, src_stride, w, h, fx, fy, tmp, other);
     }
 }
 
@@ -792,7 +796,7 @@ unsafe fn fused_dot<const TAPS: usize, const MODE: u8>(
     other: &[i16],
 ) {
     unsafe {
-        fused_body::<TAPS, MODE, true>(dst, dst_stride, src, src_stride, w, h, fx, fy, tmp, other)
+        fused_body::<TAPS, MODE, true>(dst, dst_stride, src, src_stride, w, h, fx, fy, tmp, other);
     }
 }
 
@@ -810,7 +814,7 @@ fn qpel_uni_neon(
     bit_depth: u32,
 ) {
     debug_assert_eq!(bit_depth, 8);
-    fused::<8, MODE_UNI>(dst, dst_stride, src, src_stride, w, h, fx, fy, tmp, &[])
+    fused::<8, MODE_UNI>(dst, dst_stride, src, src_stride, w, h, fx, fy, tmp, &[]);
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -852,7 +856,7 @@ fn epel_uni_neon(
     bit_depth: u32,
 ) {
     debug_assert_eq!(bit_depth, 8);
-    fused::<4, MODE_UNI>(dst, dst_stride, src, src_stride, w, h, fx, fy, tmp, &[])
+    fused::<4, MODE_UNI>(dst, dst_stride, src, src_stride, w, h, fx, fy, tmp, &[]);
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -870,7 +874,7 @@ fn qpel_bi_neon(
     bit_depth: u32,
 ) {
     debug_assert_eq!(bit_depth, 8);
-    fused::<8, MODE_BI>(dst, dst_stride, src, src_stride, w, h, fx, fy, tmp, other)
+    fused::<8, MODE_BI>(dst, dst_stride, src, src_stride, w, h, fx, fy, tmp, other);
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -911,7 +915,7 @@ fn epel_bi_neon(
     bit_depth: u32,
 ) {
     debug_assert_eq!(bit_depth, 8);
-    fused::<4, MODE_BI>(dst, dst_stride, src, src_stride, w, h, fx, fy, tmp, other)
+    fused::<4, MODE_BI>(dst, dst_stride, src, src_stride, w, h, fx, fy, tmp, other);
 }
 
 // ----------------------------------------------------------------------
@@ -1089,7 +1093,7 @@ fn add_residual_neon(dst: &mut [u8], stride: usize, res: &[i16], n: usize, max: 
                 ))));
                 let r = vcombine_s16(vld1_s16(res.as_ptr().add(y * 4)), vdup_n_s16(0));
                 std::ptr::write_unaligned(
-                    d as *mut u32,
+                    d.cast::<u32>(),
                     vget_lane_u32::<0>(vreinterpret_u32_u8(vqmovun_s16(vqaddq_s16(p, r)))),
                 );
             }
@@ -1217,11 +1221,11 @@ fn sao_edge_neon(
                     // Tail near the buffer end: scalar.
                     for xx in x..w {
                         let ii = origin + y * stride + xx;
-                        let v = src[ii] as i32;
-                        let a = src[(ii as isize + na) as usize] as i32;
-                        let b = src[(ii as isize + nb) as usize] as i32;
+                        let v = i32::from(src[ii]);
+                        let a = i32::from(src[(ii as isize + na) as usize]);
+                        let b = i32::from(src[(ii as isize + nb) as usize]);
                         let e = (2 + (v - a).signum() + (v - b).signum()) as usize;
-                        dst[ii] = (v + off[e] as i32).clamp(0, 255) as u8;
+                        dst[ii] = (v + i32::from(off[e])).clamp(0, 255) as u8;
                     }
                     break;
                 }
@@ -1254,7 +1258,7 @@ fn sao_edge_neon(
 #[inline(always)]
 unsafe fn ld4_u8(p: *const u8) -> int32x4_t {
     unsafe {
-        let b = vreinterpret_u8_u32(vdup_n_u32(std::ptr::read_unaligned(p as *const u32)));
+        let b = vreinterpret_u8_u32(vdup_n_u32(std::ptr::read_unaligned(p.cast::<u32>())));
         vreinterpretq_s32_u32(vmovl_u16(vget_low_u16(vmovl_u8(b))))
     }
 }
@@ -1265,7 +1269,7 @@ unsafe fn st4_u8(p: *mut u8, v: int32x4_t) {
     unsafe {
         let h = vqmovun_s32(v);
         let b = vqmovn_u16(vcombine_u16(h, h));
-        std::ptr::write_unaligned(p as *mut u32, vget_lane_u32::<0>(vreinterpret_u32_u8(b)));
+        std::ptr::write_unaligned(p.cast::<u32>(), vget_lane_u32::<0>(vreinterpret_u32_u8(b)));
     }
 }
 
@@ -1429,7 +1433,7 @@ fn deblock_chroma_v_neon(
             // Four rows x 4 samples (p1 p0 q0 q1) -> four columns of 4.
             let ld = |q: *const u8| {
                 vget_low_u16(vmovl_u8(vreinterpret_u8_u32(vdup_n_u32(
-                    std::ptr::read_unaligned(q as *const u32),
+                    std::ptr::read_unaligned(q.cast::<u32>()),
                 ))))
             };
             let r0 = ld(base.sub(2));
@@ -1521,18 +1525,18 @@ fn intra_angular_neon_u8(
         // only in lanes no store keeps. A u8 table's references are below
         // 256, so the saturating narrow only narrows.
         let mut r = std::mem::MaybeUninit::<[u8; 104]>::uninit();
-        let rp = r.as_mut_ptr() as *mut u8;
+        let rp = r.as_mut_ptr().cast::<u8>();
         let mut k = 0;
         while k < angular_pack_len(n) {
             vst1_u8(rp.add(k), vqmovn_u16(vld1q_u16(refs.as_ptr().add(k))));
             k += 8;
         }
-        let rp = rp as *const u8;
+        let rp = rp.cast_const();
         // Every byte of the scratch block's `n x n` corner is written before
         // it is read, and nothing else of it is read.
         let mut tmp = std::mem::MaybeUninit::<[u8; 32 * 32]>::uninit();
         let (out, pitch) = if transposed {
-            (tmp.as_mut_ptr() as *mut u8, n)
+            (tmp.as_mut_ptr().cast::<u8>(), n)
         } else {
             (dst.as_mut_ptr(), stride)
         };
@@ -1562,7 +1566,7 @@ fn intra_angular_neon_u8(
                     vst1_u8(o, v);
                 } else {
                     std::ptr::write_unaligned(
-                        o as *mut u32,
+                        o.cast::<u32>(),
                         vget_lane_u32::<0>(vreinterpret_u32_u8(v)),
                     );
                 }
@@ -1571,16 +1575,16 @@ fn intra_angular_neon_u8(
         if !transposed {
             return;
         }
-        let t = tmp.as_ptr() as *const u8;
+        let t = tmp.as_ptr().cast::<u8>();
         let d = dst.as_mut_ptr();
         if n == 4 {
             const IDX: [u8; 16] = [0, 4, 8, 12, 1, 5, 9, 13, 2, 6, 10, 14, 3, 7, 11, 15];
             let c = vqtbl1q_u8(vld1q_u8(t), vld1q_u8(IDX.as_ptr()));
             let w = vreinterpretq_u32_u8(c);
-            std::ptr::write_unaligned(d as *mut u32, vgetq_lane_u32::<0>(w));
-            std::ptr::write_unaligned(d.add(stride) as *mut u32, vgetq_lane_u32::<1>(w));
-            std::ptr::write_unaligned(d.add(2 * stride) as *mut u32, vgetq_lane_u32::<2>(w));
-            std::ptr::write_unaligned(d.add(3 * stride) as *mut u32, vgetq_lane_u32::<3>(w));
+            std::ptr::write_unaligned(d.cast::<u32>(), vgetq_lane_u32::<0>(w));
+            std::ptr::write_unaligned(d.add(stride).cast::<u32>(), vgetq_lane_u32::<1>(w));
+            std::ptr::write_unaligned(d.add(2 * stride).cast::<u32>(), vgetq_lane_u32::<2>(w));
+            std::ptr::write_unaligned(d.add(3 * stride).cast::<u32>(), vgetq_lane_u32::<3>(w));
             return;
         }
         for by in (0..n).step_by(8) {

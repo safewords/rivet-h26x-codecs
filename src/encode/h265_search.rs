@@ -130,7 +130,7 @@ impl<S: Sample> HalfPlanes<S> {
                         }
                         match (fx, fy) {
                             (_, 0) => {
-                                (dsp.qpel_h)(&mut out14, &d[at - 3..], stride, tw, th, fx, shift1)
+                                (dsp.qpel_h)(&mut out14, &d[at - 3..], stride, tw, th, fx, shift1);
                             }
                             (0, _) => (dsp.qpel_v)(
                                 &mut out14,

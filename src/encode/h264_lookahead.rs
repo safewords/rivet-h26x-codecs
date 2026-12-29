@@ -232,6 +232,8 @@ impl<S: Sample> Lookahead<S> {
         by: usize,
         cands: &[(i16, i16)],
     ) -> (u32, (i16, i16)) {
+        const HEX: [(i32, i32); 6] = [(-2, 0), (-1, -2), (1, -2), (2, 0), (1, 2), (-1, 2)];
+
         let (x, y) = ((bx * 8) as i32, (by * 8) as i32);
         let src = &cur.data[cur.offset(x as isize, y as isize)..];
         let lim = (PAD as i32) - 8;
@@ -257,7 +259,7 @@ impl<S: Sample> Lookahead<S> {
                     // SAFETY: `sad_x4` is set only for a one-byte `Sample`,
                     // which is `u8`.
                     let as8 = |v: &[S]| unsafe {
-                        std::slice::from_raw_parts(v.as_ptr() as *const u8, v.len())
+                        std::slice::from_raw_parts(v.as_ptr().cast::<u8>(), v.len())
                     };
                     let at = |k: usize| {
                         let (mx, my) = pts[k.min(n - 1)];
@@ -289,7 +291,7 @@ impl<S: Sample> Lookahead<S> {
         };
         let mut best = (sad(0, 0), (0, 0));
         for &(cx, cy) in cands {
-            let (cx, cy) = ((cx as i32).clamp(lx, hx), (cy as i32).clamp(ly, hy));
+            let (cx, cy) = (i32::from(cx).clamp(lx, hx), i32::from(cy).clamp(ly, hy));
             if (cx, cy) != best.1 {
                 let s = sad(cx, cy);
                 if s < best.0 {
@@ -304,7 +306,6 @@ impl<S: Sample> Lookahead<S> {
         // them can win: each cost at least what the step's best costs, and
         // only a strictly cheaper point moves the best. So only `k - 1`,
         // `k` and `k + 1` are scored again: the same search, half the SADs.
-        const HEX: [(i32, i32); 6] = [(-2, 0), (-1, -2), (1, -2), (2, 0), (1, 2), (-1, 2)];
         let mut from: Option<usize> = None;
         for _ in 0..RANGE {
             let c = best.1;
@@ -464,7 +465,7 @@ impl<S: Sample> Lookahead<S> {
             let share = if bc.used[0] && bc.used[1] { 0.5 } else { 1.0 };
             let a = amount[i] * share;
             let (bx, by) = ((i as i32 % w) * 8, (i as i32 / w) * 8);
-            let (x, y) = (bx + bc.mv[l].0 as i32, by + bc.mv[l].1 as i32);
+            let (x, y) = (bx + i32::from(bc.mv[l].0), by + i32::from(bc.mv[l].1));
             let (x0, y0) = (x.div_euclid(8), y.div_euclid(8));
             let (fx, fy) = (x.rem_euclid(8), y.rem_euclid(8));
             for (dx, dy, area) in [

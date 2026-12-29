@@ -235,27 +235,24 @@ impl Pool {
         let platform_workers = Arc::new((Mutex::new(0usize), Condvar::new()));
         for i in 0..threads.max(1) {
             let st = state.clone();
-            match crate::platform::get() {
+            if let Some(p) = crate::platform::get() {
                 // The embedder's thread (a Web Worker on wasm): its body
                 // returns when the pool shuts down, and says so.
-                Some(p) => {
-                    *platform_workers.0.lock().unwrap() += 1;
-                    let left = platform_workers.clone();
-                    (p.spawn)(Box::new(move || {
-                        worker_loop(&st);
-                        let (count, cv) = &*left;
-                        *count.lock().unwrap() -= 1;
-                        cv.notify_all();
-                    }));
-                }
-                None => {
-                    let body = move || worker_loop(&st);
-                    let h = std::thread::Builder::new()
-                        .name(format!("h26x-worker-{i}"))
-                        .spawn(body)
-                        .expect("spawn h26x worker");
-                    workers.push(h);
-                }
+                *platform_workers.0.lock().unwrap() += 1;
+                let left = platform_workers.clone();
+                (p.spawn)(Box::new(move || {
+                    worker_loop(&st);
+                    let (count, cv) = &*left;
+                    *count.lock().unwrap() -= 1;
+                    cv.notify_all();
+                }));
+            } else {
+                let body = move || worker_loop(&st);
+                let h = std::thread::Builder::new()
+                    .name(format!("h26x-worker-{i}"))
+                    .spawn(body)
+                    .expect("spawn h26x worker");
+                workers.push(h);
             }
         }
         Arc::new(Pool {
@@ -360,8 +357,7 @@ impl Drop for Pool {
 /// more of them than there are hardware threads.
 pub fn default_threads() -> usize {
     std::thread::available_parallelism()
-        .map(|n| n.get())
-        .unwrap_or(1)
+        .map_or(1, |n| n.get())
         .clamp(1, 32)
 }
 
@@ -379,7 +375,7 @@ pub mod prof {
     pub static WAIT_REF: AtomicU64 = AtomicU64::new(0);
     /// Time waiting for tasks (finisher).
     pub static WAIT_TASKS: AtomicU64 = AtomicU64::new(0);
-    /// Time on the caller's thread inside push_nal.
+    /// Time on the caller's thread inside `push_nal`.
     pub static MAIN: AtomicU64 = AtomicU64::new(0);
     /// A start time — taken only when profiling is on.
     ///

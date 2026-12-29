@@ -15,7 +15,15 @@
 //! the scalar reference, which is what `tools/wasm.sh` compares against.
 
 #![cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+#![allow(
+    clippy::cast_ptr_alignment,
+    reason = "a load or store of WebAssembly may be at any address"
+)]
 
+#[allow(
+    clippy::wildcard_imports,
+    reason = "SIMD intrinsics are used by name throughout"
+)]
 use std::arch::wasm32::*;
 
 use super::h264_enc::{H264EncDsp, quant4_scalar, quant8_scalar};
@@ -77,13 +85,13 @@ fn had4_lanes(x: [v128; 4]) -> [v128; 4] {
 fn fdct4(residual: &[i16; 16], coeffs: &mut [i32; 16]) {
     unsafe {
         let p = residual.as_ptr();
-        let row = |i: usize| i32x4_extend_low_i16x8(v128_load64_zero(p.add(4 * i) as *const u64));
+        let row = |i: usize| i32x4_extend_low_i16x8(v128_load64_zero(p.add(4 * i).cast::<u64>()));
         // Columns as vectors for the row pass, rows for the column pass.
         let t = fdct4_lanes(transpose4([row(0), row(1), row(2), row(3)]));
         let o = fdct4_lanes(transpose4(t));
         let q = coeffs.as_mut_ptr();
         for (i, v) in o.iter().enumerate() {
-            v128_store(q.add(4 * i) as *mut v128, *v);
+            v128_store(q.add(4 * i).cast::<v128>(), *v);
         }
     }
 }
@@ -95,7 +103,7 @@ fn hadamard4(dc: &mut [i32; 16]) {
         let t = had4_lanes(transpose4([row(0), row(1), row(2), row(3)]));
         let o = had4_lanes(transpose4(t));
         for (i, v) in o.iter().enumerate() {
-            v128_store(p.add(4 * i) as *mut v128, *v);
+            v128_store(p.add(4 * i).cast::<v128>(), *v);
         }
     }
 }
@@ -158,7 +166,7 @@ fn fdct8(residual: &[i16; 64], coeffs: &mut [i32; 64]) {
         let mut c = [[i32x4_splat(0); 8]; 2];
         for (half, ch) in c.iter_mut().enumerate() {
             let rows: [v128; 4] =
-                std::array::from_fn(|i| v128_load(p.add(8 * (4 * half + i)) as *const v128));
+                std::array::from_fn(|i| v128_load(p.add(8 * (4 * half + i)).cast::<v128>()));
             let lo = transpose4(std::array::from_fn(|i| i32x4_extend_low_i16x8(rows[i])));
             let hi = transpose4(std::array::from_fn(|i| i32x4_extend_high_i16x8(rows[i])));
             ch[..4].copy_from_slice(&lo);
@@ -169,8 +177,8 @@ fn fdct8(residual: &[i16; 64], coeffs: &mut [i32; 64]) {
         let o = [fdct8_lanes(&u[0]), fdct8_lanes(&u[1])];
         let q = coeffs.as_mut_ptr();
         for (i, (lo, hi)) in o[0].iter().zip(&o[1]).enumerate() {
-            v128_store(q.add(8 * i) as *mut v128, *lo);
-            v128_store(q.add(8 * i + 4) as *mut v128, *hi);
+            v128_store(q.add(8 * i).cast::<v128>(), *lo);
+            v128_store(q.add(8 * i + 4).cast::<v128>(), *hi);
         }
     }
 }
@@ -205,19 +213,19 @@ unsafe fn quant_impl(
     offset: i32,
 ) -> Option<u32> {
     unsafe {
-        let off = i64x2_splat(offset as i64);
+        let off = i64x2_splat(i64::from(offset));
         let zero = i32x4_splat(0);
         let mut signs = zero;
         let mut zeros = 0u32;
         let mut i = 0;
         while i < n {
-            let ld = |k: usize| v128_load(coeffs.add(i + k) as *const v128);
-            let lm = |k: usize| v128_load(mf.add(i + k) as *const v128);
+            let ld = |k: usize| v128_load(coeffs.add(i + k).cast::<v128>());
+            let lm = |k: usize| v128_load(mf.add(i + k).cast::<v128>());
             let (m0, m1) = (lm(0), lm(4));
             signs = v128_or(signs, v128_or(m0, m1));
             let v0 = quant_lanes(ld(0), m0, off, qbits);
             let v1 = quant_lanes(ld(4), m1, off, qbits);
-            v128_store(levels.add(i) as *mut v128, narrow(v0, v1));
+            v128_store(levels.add(i).cast::<v128>(), narrow(v0, v1));
             zeros += (i32x4_bitmask(i32x4_eq(v0, zero)) | (i32x4_bitmask(i32x4_eq(v1, zero)) << 4))
                 .count_ones();
             i += 8;

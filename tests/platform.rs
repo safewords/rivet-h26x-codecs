@@ -49,7 +49,7 @@ impl Hasher {
             .chain(h.to_le_bytes())
             .chain(pic.into_packed())
         {
-            self.0 ^= b as u64;
+            self.0 ^= u64::from(b);
             self.0 = self.0.wrapping_mul(0x100_0000_01b3);
         }
     }

@@ -33,6 +33,7 @@ macro_rules! host_kernels {
                 unsafe fn host(params: *const u8, item: u32) {
                     // SAFETY: a launch passes this kernel's own block.
                     unsafe {
+                        #[allow(clippy::cast_ptr_alignment, reason = "the parameter block is the kernel's own, passed by its address")]
                         $module::$name(&*params.cast::<$module::$params>(), item)
                     }
                 }

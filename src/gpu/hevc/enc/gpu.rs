@@ -3,11 +3,17 @@
 use std::sync::{Arc, Mutex};
 
 use super::check;
+#[allow(
+    clippy::wildcard_imports,
+    reason = "the blocks and flags the kernels share with this side"
+)]
 use super::kernels::*;
 use super::{HevcEncoderDeviceStats, KERNELS, KernelId};
 use crate::gpu::device::{Buf, Device, DeviceError, DeviceResult, Read, bytes_of};
 use crate::gpu::hevc::build::{Levels, starts};
-use crate::gpu::hevc::kernels::*;
+use crate::gpu::hevc::kernels::{
+    CORNER, HevcIntra, HevcPack, HevcPicture, HevcRef, HevcSao, pack_items,
+};
 use crate::gpu::hevc::record::Layout;
 use crate::gpu::hevc::{KERNELS as DECODE_KERNELS, KernelId as DecodeKernel, lock};
 use crate::hevc::ctu::chroma_qp;
@@ -350,24 +356,23 @@ impl Gpu {
             len: size_of::<HevcEncPicture>(),
         };
         self.stats.launches += 1;
-        self.stats.items += count as u64;
+        self.stats.items += u64::from(count);
 
         self.device.run(&KERNELS[k as usize], params, first, count)
     }
 
     fn surface(&mut self) -> DeviceResult<Arc<Surface>> {
         let found = lock(&self.free).pop();
-        let [samples, low, between] = match found {
-            Some(b) => b,
-            None => {
-                let low = (1..=3).map(|l| 2 * self.count(l) as usize).sum();
-                let luma = (self.layout.width[0] * self.layout.height[0]) as usize;
-                [
-                    self.device.alloc(self.layout.bytes())?,
-                    self.device.alloc(low)?,
-                    self.device.alloc(16 * luma)?,
-                ]
-            }
+        let [samples, low, between] = if let Some(b) = found {
+            b
+        } else {
+            let low = (1..=3).map(|l| 2 * self.count(l) as usize).sum();
+            let luma = (self.layout.width[0] * self.layout.height[0]) as usize;
+            [
+                self.device.alloc(self.layout.bytes())?,
+                self.device.alloc(low)?,
+                self.device.alloc(16 * luma)?,
+            ]
         };
         Ok(Arc::new(Surface {
             samples,
@@ -382,8 +387,8 @@ impl Gpu {
     }
 
     fn lows(&self, s: &Surface) -> [*mut u16; 3] {
-        let half = 2 * self.count(1) as u64;
-        let quarter = 2 * self.count(2) as u64;
+        let half = 2 * u64::from(self.count(1));
+        let quarter = 2 * u64::from(self.count(2));
         [0, half, half + quarter].map(|o| (s.low.ptr + o) as *mut u16)
     }
 
@@ -405,6 +410,8 @@ impl Gpu {
         lists: [&[Arc<Surface>]; 2],
         q: Quality,
     ) -> DeviceResult<Begun> {
+        use KernelId as K;
+
         self.stats.pictures += 1;
         let l = self.layout;
         let target = self.surface()?;
@@ -422,7 +429,7 @@ impl Gpu {
         let depth = l.depth[0] as i32;
         let up = depth - 8;
         let chroma = chroma_qp(1, q.qp);
-        let tc = |qp: i32| (TC_TABLE[qp as usize] as u32) << up;
+        let tc = |qp: i32| u32::from(TC_TABLE[qp as usize]) << up;
         let mut p = HevcEncPicture {
             pic: HevcPicture {
                 recon: self.planes(recon),
@@ -493,7 +500,7 @@ impl Gpu {
             shown_width: self.shown.map(|[w, _]| w),
             shown_height: self.shown.map(|[_, h]| h),
             qp: [q.qp, chroma, chroma].map(|v| (v + 6 * up) as u32),
-            beta: (BETA_TABLE[q.qp as usize] as u32) << up,
+            beta: u32::from(BETA_TABLE[q.qp as usize]) << up,
             tc: [tc(q.qp), tc(q.qp + 2), tc(chroma + 2)],
             lambda: q.lambda,
             // As much less as chroma's QP is lower (8.6.1).
@@ -503,6 +510,10 @@ impl Gpu {
             log2: 0,
             pass: 0,
         };
+        #[allow(
+            clippy::large_stack_arrays,
+            reason = "filled once per picture, and copied at once"
+        )]
         let mut steps = [0u8; REFS];
         for (to, step) in steps.as_chunks_mut::<PARAMS>().0.iter_mut().zip(STEPS) {
             (p.log2, p.pass) = step;
@@ -530,8 +541,6 @@ impl Gpu {
             self.upload(self.params, REFS, table)?;
             self.upload(self.params, LOWS, low)?;
         }
-
-        use KernelId as K;
 
         let p = &mut p;
         self.run(K::Load, (0, 0), 0, load_items(p))?;
@@ -585,7 +594,7 @@ impl Gpu {
 
         // Every block predicted from the samples around it. Those of 4x4 are
         // the first of every launch, and only for intra pictures.
-        let sizes = inter as u32..self.log2_ctb - 1;
+        let sizes = u32::from(inter)..self.log2_ctb - 1;
         let blocks = every_transform(p);
         let first = |s: u32| if s > 0 { 4 * cells } else { 0 };
         // And the first of the tiles they are looked at in.
@@ -665,6 +674,8 @@ impl Gpu {
         want_shown: bool,
         reference: bool,
     ) -> DeviceResult<(Vec<HevcEncUnit>, Arc<Surface>, Levelled)> {
+        use KernelId as K;
+
         let Begun {
             mut p,
             units,
@@ -677,7 +688,6 @@ impl Gpu {
         // The launches below are made of them.
         let [w, h] = [self.layout.width[0], self.layout.height[0]].map(|n| n as usize / 8);
         check::units(&units, (w, h), self.log2_ctb, p.refs)?;
-        use KernelId as K;
         let cells = self.count(3);
         let squares = self.count(4);
         if p.refs[0] > 0 {
@@ -737,7 +747,7 @@ impl Gpu {
         let at = &self.at;
         let (first, offsets, packed) = (at.sao, at.offsets, at.packed);
         let room = at.shown - packed;
-        let kind = (p.refs[0] > 0) as usize;
+        let kind = usize::from(p.refs[0] > 0);
         let most = self.most_words[kind];
         // Whole `u32`s, which is how `finish` counts what has come.
         let expected = (2 * (most + most / 4) + 4096).next_multiple_of(4);
@@ -778,7 +788,7 @@ impl Gpu {
         let bytes = unsafe { bytes_of(std::slice::from_ref(&p)) };
         self.upload(self.pack_params, 0, bytes)?;
         self.stats.launches += 1;
-        self.stats.items += pack_items(&p) as u64;
+        self.stats.items += u64::from(pack_items(&p));
         let kernel = &DECODE_KERNELS[DecodeKernel::Pack as usize];
         self.device
             .run(kernel, self.pack_params, 0, pack_items(&p))?;
@@ -791,7 +801,7 @@ impl Gpu {
         let bytes: Vec<u32> = take(&mut *self.device, l.tail)?;
         let ctbs = (self.ctbs[0] * self.ctbs[1]) as usize;
         let offsets = &bytes[l.offsets / 4..];
-        let rows = &offsets[ctbs..ctbs + self.ctbs[1] as usize + 1];
+        let rows = &offsets[ctbs..=(ctbs + self.ctbs[1] as usize)];
         let total = rows[self.ctbs[1] as usize] as usize;
         // Whether the places are right is seen with the words
         // (`check::words`); this is what is allocated and copied by.
@@ -849,7 +859,7 @@ impl Gpu {
                 y as i32,
                 1 << log2,
             );
-            let down = (comp != 0) as u32;
+            let down = u32::from(comp != 0);
             let at = place(log2_ctb, w.div_ceil(1 << log2_ctb), x, y) >> (2 * down);
             let mask = |samples: u32| (1u32 << (samples / 4)) - 1;
             let b = HevcIntra {
@@ -894,11 +904,11 @@ impl Gpu {
                 z += 1 << (2 * (u.log2 - 3));
                 stats.unit_sizes[u.log2 as usize - 3] += 1;
                 let two = u.motion.refs.iter().all(|r| *r != super::kernels::NO_REF);
-                stats.units[if u.kind == INTRA { 2 } else { two as usize }] += 1;
+                stats.units[if u.kind == INTRA { 2 } else { usize::from(two) }] += 1;
                 if u.kind != INTRA {
                     continue;
                 }
-                let (x, y, log2) = (8 * x, 8 * y, u.log2 as u32);
+                let (x, y, log2) = (8 * x, 8 * y, u32::from(u.log2));
                 let cbf = cell * CBF_CELL as u32;
                 let half = 1 << (log2 - 1);
                 let quarter = |i: u32| (x + (i & 1) * half, y + (i >> 1) * half);

@@ -42,7 +42,7 @@ pub(crate) struct Trellis {
     pub(crate) bd_off: i32,
     /// Run the general path's lanes as vectors where the CPU has them
     /// ([`Trellis::simd_default`]); the levels are the scalar path's.
-    /// Only AArch64 has the vector path, so elsewhere it is set, never read.
+    /// Only `AArch64` has the vector path, so elsewhere it is set, never read.
     #[cfg_attr(not(target_arch = "aarch64"), allow(dead_code))]
     pub(crate) simd: bool,
 }
@@ -53,7 +53,7 @@ pub(crate) struct Trellis {
 pub(crate) enum Block {
     /// A luma 4x4 with its DC (ctxBlockCat 2).
     Luma4,
-    /// An Intra_16x16 luma AC block (cat 1): positions 1..=15.
+    /// An `Intra_16x16` luma AC block (cat 1): positions 1..=15.
     Luma16Ac,
     /// A chroma AC block (cat 4): positions 1..=15.
     ChromaAc,
@@ -694,13 +694,19 @@ unsafe fn prepass_neon<const N: usize>(
     scale: f32,
     start: usize,
 ) -> Option<([f32; N], [u32; N], usize, u32)> {
+    #[allow(
+        clippy::wildcard_imports,
+        reason = "SIMD intrinsics are used by name throughout"
+    )]
     use std::arch::aarch64::*;
     debug_assert!(coeffs.len() >= N && mf.len() >= N && (N == 16 || N == 64));
     unsafe {
+        const W: [u8; 16] = [1, 2, 4, 8, 16, 32, 64, 128, 1, 2, 4, 8, 16, 32, 64, 128];
+
         // Every array below is written whole before it is read, so none
         // is zeroed first (for an 8x8 a zeroing is a call to `memset`).
         let mut xr = std::mem::MaybeUninit::<[f32; N]>::uninit();
-        let xp = xr.as_mut_ptr() as *mut f32;
+        let xp = xr.as_mut_ptr().cast::<f32>();
         let mut mx = vdupq_n_u32(0);
         for k in 0..N / 4 {
             let c = vreinterpretq_u32_s32(vabsq_s32(vld1q_s32(coeffs.as_ptr().add(4 * k))));
@@ -724,11 +730,11 @@ unsafe fn prepass_neon<const N: usize>(
         let p = xp as *const u8;
         let mut x = std::mem::MaybeUninit::<[f32; N]>::uninit();
         let mut top = std::mem::MaybeUninit::<[u32; N]>::uninit();
-        let (xo, to) = (x.as_mut_ptr() as *mut f32, top.as_mut_ptr() as *mut u32);
+        let (xo, to) = (x.as_mut_ptr().cast::<f32>(), top.as_mut_ptr().cast::<u32>());
         let half = vdupq_n_f32(0.5);
         let mut tmax = vdupq_n_u32(0);
         let mut nz = std::mem::MaybeUninit::<[u8; N]>::uninit();
-        let nzp = nz.as_mut_ptr() as *mut u8;
+        let nzp = nz.as_mut_ptr().cast::<u8>();
         let gather = |k: usize| -> uint8x16_t {
             if N == 16 {
                 let g = &GATHER4[start];
@@ -749,16 +755,18 @@ unsafe fn prepass_neon<const N: usize>(
             tmax = vmaxq_u32(tmax, t);
             // Whether each rounds to a level, a byte per position.
             let n = vmovn_u16(vcombine_u16(vmovn_u32(vtstq_u32(t, t)), vdup_n_u16(0)));
-            vst1_lane_u32::<0>(nzp.add(4 * k) as *mut u32, vreinterpret_u32_u8(n));
+            // `nz` is made of bytes, at any address.
+            nzp.add(4 * k)
+                .cast::<[u8; 4]>()
+                .write(vget_lane_u32::<0>(vreinterpret_u32_u8(n)).to_ne_bytes());
         }
         // The positions' bytes to bits: the last one set is `last`.
-        const W: [u8; 16] = [1, 2, 4, 8, 16, 32, 64, 128, 1, 2, 4, 8, 16, 32, 64, 128];
         let w = vld1q_u8(W.as_ptr());
         let mut mask = 0u64;
         for q in 0..N / 16 {
             let m = vandq_u8(vld1q_u8(nzp.add(16 * q)), w);
             let bits =
-                (vaddv_u8(vget_low_u8(m)) as u64) | ((vaddv_u8(vget_high_u8(m)) as u64) << 8);
+                u64::from(vaddv_u8(vget_low_u8(m))) | (u64::from(vaddv_u8(vget_high_u8(m))) << 8);
             mask |= bits << (16 * q);
         }
         // A block past the dead zone has a level that rounds to one.
@@ -785,12 +793,12 @@ unsafe fn prepass_neon<const N: usize>(
 fn put_level(levels: &mut [i16], coeffs: &[i32], r: usize, lv: u32) -> u32 {
     let v = lv as i16;
     levels[r] = if coeffs[r] < 0 { -v } else { v };
-    (lv != 0) as u32
+    u32::from(lv != 0)
 }
 
 impl Trellis {
     /// Whether [`Trellis::simd`] should be on: where the `h264_enc` table
-    /// would take its NEON kernels — an AArch64 CPU with NEON, not capped
+    /// would take its NEON kernels — an `AArch64` CPU with NEON, not capped
     /// by `H26X_NO_SIMD` / `H26X_MAX_SIMD`, and not kept scalar by
     /// `H26X_ENC_NO_SIMD`.
     pub(crate) fn simd_default() -> bool {
@@ -821,6 +829,10 @@ impl Trellis {
         last: usize,
         c: &LevelCosts,
     ) -> u32 {
+        #[allow(
+            clippy::wildcard_imports,
+            reason = "SIMD intrinsics are used by name throughout"
+        )]
         use std::arch::aarch64::*;
         type F = float32x4_t;
         type C = uint32x4_t;
@@ -903,7 +915,7 @@ impl Trellis {
                         sig_base + i
                     }
                 };
-                let fp = from[i].as_mut_ptr() as *mut u32;
+                let fp = from[i].as_mut_ptr().cast::<u32>();
                 if t == 0 {
                     let zs0 = if coded_sig {
                         lam * self.bits(sc(), 0)
@@ -1217,7 +1229,7 @@ mod tests {
     /// (`cargo test --release -- --ignored trellis_bench --nocapture`),
     /// with a checksum of what it chose.
     #[test]
-    #[ignore]
+    #[ignore = "a benchmark, which prints times"]
     fn trellis_bench() {
         use crate::dsp::h264_enc::{Quant, qbits4, qbits8};
         use crate::h264::sps::ScalingLists;
@@ -1269,8 +1281,12 @@ mod tests {
             let mut recs = Vec::new();
             let mut o = 0;
             while o < d.len() {
-                let (kind, qbits, qp, k) =
-                    (d[o], d[o + 1] as u32, d[o + 2] as i32, d[o + 3] as usize);
+                let (kind, qbits, qp, k) = (
+                    d[o],
+                    u32::from(d[o + 1]),
+                    i32::from(d[o + 2]),
+                    d[o + 3] as usize,
+                );
                 let lambda = f32::from_le_bytes(d[o + 4..o + 8].try_into().unwrap());
                 o += 8;
                 let rd = |o: usize| i32::from_le_bytes(d[o..o + 4].try_into().unwrap());
@@ -1300,11 +1316,7 @@ mod tests {
                 .filter(|(kind, qbits, _, _, c, m)| {
                     let Some(cl) = cls else { return true };
                     let scale = 1.0 / (1u64 << qbits) as f32;
-                    let st = if matches!(kind, Block::Luma16Ac | Block::ChromaAc) {
-                        1
-                    } else {
-                        0
-                    };
+                    let st = usize::from(matches!(kind, Block::Luma16Ac | Block::ChromaAc));
                     let mx = (st..c.len())
                         .map(|i| ((c[i].unsigned_abs() as f32) * m[i] as f32 * scale + 0.5) as u32)
                         .max()
@@ -1314,7 +1326,7 @@ mod tests {
                     } else if mx == 1 {
                         1
                     } else {
-                        2 + (*kind == Block::Luma8) as u32
+                        2 + u32::from(*kind == Block::Luma8)
                     };
                     k == cl
                 })
@@ -1323,8 +1335,8 @@ mod tests {
                 for (kind, qbits, qp, lambda, c, m) in &recs {
                     tt.lambda = *lambda;
                     let mut l = [0i16; 64];
-                    sum += tt.quant(*kind, c, &mut l, m, *qbits, *qp) as u64;
-                    sum += l.iter().map(|&v| v.unsigned_abs() as u64).sum::<u64>();
+                    sum += u64::from(tt.quant(*kind, c, &mut l, m, *qbits, *qp));
+                    sum += l.iter().map(|&v| u64::from(v.unsigned_abs())).sum::<u64>();
                 }
             }
             let el = start.elapsed();
@@ -1340,11 +1352,25 @@ mod tests {
         for _ in 0..50 {
             for (b8, b4) in blocks8.iter().zip(&blocks4) {
                 let mut l8 = [0i16; 64];
-                sum += t.quant(Block::Luma8, b8, &mut l8, &q.mf8[1][27 % 6], qbits8(27), 27) as u64;
-                sum += l8.iter().map(|&v| v.unsigned_abs() as u64).sum::<u64>();
+                sum += u64::from(t.quant(
+                    Block::Luma8,
+                    b8,
+                    &mut l8,
+                    &q.mf8[1][27 % 6],
+                    qbits8(27),
+                    27,
+                ));
+                sum += l8.iter().map(|&v| u64::from(v.unsigned_abs())).sum::<u64>();
                 let mut l4 = [0i16; 16];
-                sum += t.quant(Block::Luma4, b4, &mut l4, &q.mf4[3][27 % 6], qbits4(27), 27) as u64;
-                sum += l4.iter().map(|&v| v.unsigned_abs() as u64).sum::<u64>();
+                sum += u64::from(t.quant(
+                    Block::Luma4,
+                    b4,
+                    &mut l4,
+                    &q.mf4[3][27 % 6],
+                    qbits4(27),
+                    27,
+                ));
+                sum += l4.iter().map(|&v| u64::from(v.unsigned_abs())).sum::<u64>();
             }
         }
         let el = start.elapsed();
@@ -1378,7 +1404,7 @@ mod tests {
         let mut paths = [0u32; 3];
         for it in 0..20000 {
             let mut ctx = [0u8; 1024];
-            for c in ctx.iter_mut() {
+            for c in &mut ctx {
                 *c = (rnd() % 126) as u8;
             }
             let qp = 12 + (rnd() % 40) as i32;
@@ -1401,7 +1427,7 @@ mod tests {
             let amp = [0.6f32, 1.4, 6.0, 40.0][(rnd() % 4) as usize] * step;
             let density = 1 + rnd() % 4;
             let mut c = vec![0i32; n];
-            for v in c.iter_mut() {
+            for v in &mut c {
                 if rnd() % density == 0 {
                     let m = (rnd() as f32 / u32::MAX as f32) * amp;
                     *v = if rnd() & 1 == 0 {

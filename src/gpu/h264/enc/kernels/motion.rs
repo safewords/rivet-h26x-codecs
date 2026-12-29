@@ -173,7 +173,7 @@ pub unsafe fn h264_enc_coarse(p: &Enc, item: u32) {
     // SAFETY: inside the `low` buffers.
     let (a, b) = unsafe {
         (
-            p.low.add(start) as *const u16,
+            p.low.add(start).cast_const(),
             p.low_ref[(list & 1) as usize].add(start),
         )
     };
@@ -253,7 +253,7 @@ pub unsafe fn h264_enc_refine(p: &Enc, item: u32) {
     // SAFETY: inside the `low` buffers.
     let (a, b) = unsafe {
         (
-            p.low.add(start) as *const u16,
+            p.low.add(start).cast_const(),
             p.low_ref[(list & 1) as usize].add(start),
         )
     };
@@ -293,7 +293,7 @@ pub unsafe fn h264_enc_refine(p: &Enc, item: u32) {
         };
         // SAFETY: inside the field.
         let v = unsafe { *p.hints.add(hint(p, list, stage, from)) };
-        let v = [v[0] as i32 * 2, v[1] as i32 * 2];
+        let v = [i32::from(v[0]) * 2, i32::from(v[1]) * 2];
         let c = cost(v);
         if c < best {
             best = c;
@@ -343,8 +343,8 @@ unsafe fn about(p: &Enc, list: u32, mx: u32, my: u32) -> Mv {
             .wrapping_add(if last { u32::MAX } else { 1 }),
     );
     [
-        median(a[0] as i32, b[0] as i32, c[0] as i32) as i16 * 8,
-        median(a[1] as i32, b[1] as i32, c[1] as i32) as i16 * 8,
+        median(i32::from(a[0]), i32::from(b[0]), i32::from(c[0])) as i16 * 8,
+        median(i32::from(a[1]), i32::from(b[1]), i32::from(c[1])) as i16 * 8,
     ]
 }
 
@@ -400,7 +400,7 @@ pub unsafe fn h264_enc_full(p: &Enc, item: u32) {
             let ny = clip(my as i32 + dy, 0, p.mbh as i32 - 1) as u32;
             // SAFETY: inside the field.
             let v = unsafe { *p.hints.add(hint(p, list, 2, ny * p.mbw + nx)) };
-            [v[0] as i32 * 2, v[1] as i32 * 2]
+            [i32::from(v[0]) * 2, i32::from(v[1]) * 2]
         };
         let v = hold(p, v, (px, py));
         // Neighbours often agree.
@@ -432,7 +432,7 @@ pub unsafe fn h264_enc_full(p: &Enc, item: u32) {
             found[(4 + from) % 9]
         };
         if from == 0 || c[0] != centre[0] || c[1] != centre[1] {
-            let c = [c[0] as i32, c[1] as i32];
+            let c = [i32::from(c[0]), i32::from(c[1])];
             let mut around = [[[0u32; 5]; 5]; 4];
             each!(Q in 4, {
                 let (x, y) = quarter(Q as i32);
@@ -506,10 +506,10 @@ unsafe fn tapped(p: &Enc, list: usize, (x, y): (i32, i32), mv: Mv) -> Block8 {
     let (stride, height) = half_size(p);
     let plane = (stride * height) as usize;
     let size = (stride as i32, height as i32);
-    let t = TAPS[(mv[1] as usize & 3) * 4 + (mv[0] as usize & 3)] as i32;
+    let t = i32::from(TAPS[(mv[1] as usize & 3) * 4 + (mv[0] as usize & 3)]);
     let (x, y) = (
-        x + (mv[0] as i32 >> 2) + SUB_PAD,
-        y + (mv[1] as i32 >> 2) + SUB_PAD,
+        x + (i32::from(mv[0]) >> 2) + SUB_PAD,
+        y + (i32::from(mv[1]) >> 2) + SUB_PAD,
     );
     let base = p.half_ref[list & 1];
     // SAFETY: four planes.
@@ -533,6 +533,10 @@ unsafe fn tapped(p: &Enc, list: usize, (x, y): (i32, i32), mv: Mv) -> Block8 {
 
 /// The source's 8x8 block at `(x, y)`.
 #[inline(always)]
+#[allow(
+    clippy::cast_ptr_alignment,
+    reason = "a block begins at a multiple of four samples"
+)]
 unsafe fn source8(p: &Enc, (x, y): (i32, i32)) -> Block8 {
     let stride = p.stride[0] as isize;
     let mut s = [[0; 2]; 8];
@@ -551,7 +555,7 @@ unsafe fn source8(p: &Enc, (x, y): (i32, i32)) -> Block8 {
 /// `mv`.
 #[inline(always)]
 unsafe fn predicted8(p: &Enc, at: (i32, i32), dir: u16, mv: [Mv; 2]) -> Block8 {
-    let one = (dir & 1 == 0) as usize;
+    let one = usize::from(dir & 1 == 0);
     // SAFETY: the caller's.
     unsafe {
         let a = tapped(p, one, at, mv[one]);
@@ -622,7 +626,7 @@ unsafe fn rect(p: &Enc, (px, py): (i32, i32), r: [u8; 4], dir: u16, mv: [Mv; 2])
         let (x, y) = (q & 1, q >> 1);
         if x >= r[0] && y >= r[1] && x < r[0] + r[2] && y < r[1] + r[3] {
             // SAFETY: the caller's.
-            s += unsafe { quarter(p, (px + x as i32 * 8, py + y as i32 * 8), dir, mv) };
+            s += unsafe { quarter(p, (px + i32::from(x) * 8, py + i32::from(y) * 8), dir, mv) };
         }
         q += 1;
     }
@@ -661,7 +665,7 @@ pub unsafe fn h264_enc_sub(p: &Enc, item: u32) {
     let (field, part) = split(item, PARTS_ALL);
     let (which, mb) = split(field, p.mbs());
     let (my, mx) = split(mb, p.mbw);
-    let (r, q) = split(PARTS[(part & 15) as usize] as u32, 4);
+    let (r, q) = split(u32::from(PARTS[(part & 15) as usize]), 4);
     let list = which & 1;
     let at = (
         (mx * 16 + (q & 1) * 8) as i32,
@@ -878,8 +882,8 @@ impl Grid {
             _ => {
                 let (a, b, c) = (mv(&a), mv(&b), mv(&c));
                 [
-                    median(a[0] as i32, b[0] as i32, c[0] as i32) as i16,
-                    median(a[1] as i32, b[1] as i32, c[1] as i32) as i16,
+                    median(i32::from(a[0]), i32::from(b[0]), i32::from(c[0])) as i16,
+                    median(i32::from(a[1]), i32::from(b[1]), i32::from(c[1])) as i16,
                 ]
             }
         }
@@ -1300,7 +1304,7 @@ pub unsafe fn h264_enc_price(p: &Enc, item: u32) {
         *p.motion[2].add(item as usize) = m;
         (*p.weighed.add(item as usize)).motion.dir = [0xffff; 4];
         if m.dir[0] != 0 {
-            let (coded, none) = weigh(p, (mx, my), &m, (*p.coded.add(item as usize)).qp as i32);
+            let (coded, none) = weigh(p, (mx, my), &m, i32::from((*p.coded.add(item as usize)).qp));
             *p.gain.add(item as usize) = [coded, none];
         }
     }
@@ -1358,7 +1362,7 @@ pub unsafe fn h264_enc_choose(p: &Enc, item: u32) {
             free.mv[q] = direct_mv(mv, still, q);
             q += 1;
         }
-        let lam = lambda(p, (*p.coded.add(mb)).qp as i32) * 0.25;
+        let lam = lambda(p, i32::from((*p.coded.add(mb)).qp)) * 0.25;
         let [coded, none] = *p.gain.add(mb);
         let b = motion_bits(&mut grid, &own, b_picture, &free) as f32;
         let cost = lam * b + if coded < none { coded } else { none };

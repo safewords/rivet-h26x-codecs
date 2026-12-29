@@ -134,8 +134,8 @@ fn last_prefix(v: u32) -> u32 {
     if v <= 3 {
         return v;
     }
-    let msb = 31 - v.leading_zeros();
-    2 * msb + ((v - (1 << msb) >= (1 << (msb - 1))) as u32)
+    let msb = v.ilog2();
+    2 * msb + u32::from(v - (1 << msb) >= (1 << (msb - 1)))
 }
 
 /// Bits of one coordinate of the last-position syntax, by its prefix
@@ -204,27 +204,30 @@ impl LevelState {
                 + (st.ctx_set * 4) as usize
                 + if c_idx > 0 { 16 } else { 0 };
             let g1 = l > 1;
-            bits += f64::from(state_bits(cx.c[g1_base + st.c1.min(3) as usize], g1 as u32));
+            bits += f64::from(state_bits(
+                cx.c[g1_base + st.c1.min(3) as usize],
+                u32::from(g1),
+            ));
             if st.c1 > 0 {
                 st.c1 = if g1 { 0 } else { st.c1 + 1 };
             }
-            base = 1 + g1 as i32;
+            base = 1 + i32::from(g1);
             threshold = 2;
             if g1 && !st.g1_seen {
                 st.g1_seen = true;
                 let inc = st.ctx_set as usize + if c_idx > 0 { 4 } else { 0 };
                 bits += f64::from(state_bits(
                     cx.c[COEFF_ABS_LEVEL_GREATER2_FLAG_OFFSET + inc],
-                    (l > 2) as u32,
+                    u32::from(l > 2),
                 ));
-                base += (l > 2) as i32;
+                base += i32::from(l > 2);
                 threshold = 3;
             }
         }
         if base == threshold {
             let rice = if st.remaining_seen { st.rice } else { 0 };
             bits += remaining_bits(rice, (l - base) as u32);
-            st.rice = (rice + (l > 3 * (1 << rice)) as u32).min(4);
+            st.rice = (rice + u32::from(l > 3 * (1 << rice))).min(4);
             st.remaining_seen = true;
         }
         st.count += 1;
@@ -638,21 +641,22 @@ fn hide_signs_at(
     last_k: usize,
     sb_mask: u64,
 ) -> u32 {
-    let scale = i64::from(crate::dsp::hevc_enc::quant_scale((b.qp % 6) as usize));
-    let qbits = crate::dsp::hevc_enc::qbits(b.qp, b.log2, b.bit_depth);
-    let step = 1i64 << qbits;
-    let idx = raster_of(b.scan_idx, b.log2);
-    let at = |k: usize| idx[k] as usize;
-    let mut nz = nz;
     // A move's rate, roughly: the bins a level gains or sheds when it
     // crosses zero, one and two, weighed against its distortion in the
     // sample domain wherever the caller gives a Lagrangian. Weighed at 0.6
     // of it (round 5, 2026-11-15, x265 parity at slow): -5.51% -> -5.85%
     // BD-rate, ducks +0.43% -> -0.03%; at 1.0 -5.85%, at 1.6 -5.51%, at
     // 0.35 -5.89%.
+    const RATE_WEIGHT: f64 = 0.6;
+
+    let scale = i64::from(crate::dsp::hevc_enc::quant_scale((b.qp % 6) as usize));
+    let qbits = crate::dsp::hevc_enc::qbits(b.qp, b.log2, b.bit_depth);
+    let step = 1i64 << qbits;
+    let idx = raster_of(b.scan_idx, b.log2);
+    let at = |k: usize| idx[k] as usize;
+    let mut nz = nz;
     let tshift = 15 - b.bit_depth as i32 - b.log2 as i32;
     let es = 1.0 / (scale as f64 * scale as f64) * (-2.0 * f64::from(tshift)).exp2();
-    const RATE_WEIGHT: f64 = 0.6;
     let bits_up = |l: i32| -> f64 {
         match l {
             0 => 3.0,

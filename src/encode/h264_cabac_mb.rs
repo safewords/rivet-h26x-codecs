@@ -23,7 +23,7 @@
 //!   which is why the writers here never call `rbsp_trailing_bits`: the
 //!   flush's final one is the stop bit, and what remains is zero padding
 //!   to the byte.
-//! - **One engine spans the slice.** Only I_PCM flushes mid-slice, and
+//! - **One engine spans the slice.** Only `I_PCM` flushes mid-slice, and
 //!   the transform pictures this module writes never code PCM, so a
 //!   single `CabacEncoder` carries from the alignment bit to the final
 //!   terminate.
@@ -123,7 +123,7 @@ fn write_intra_body(
     }
     let has_residual = d.kind == MbKind::I16x16 || d.cbp_luma != 0 || d.cbp_chroma != 0;
     if has_residual {
-        write_mb_qp_delta_cabac(e, st, d.qp_delta as i32, bit_depth);
+        write_mb_qp_delta_cabac(e, st, i32::from(d.qp_delta), bit_depth);
         st.prev_qp_delta_nonzero = d.qp_delta != 0;
         write_intra_residual_cabac(e, st, field, cfi, d, lnb, anb);
     } else {
@@ -141,13 +141,13 @@ fn write_ref_idx_bins(e: &mut impl BinEnc, st: &mut CabacState, inc: u32, v: i8)
                 1 => 4,
                 _ => 5,
             };
-        e.encode_decision(&mut st.ctx[c], (k < v) as u32);
+        e.encode_decision(&mut st.ctx[c], u32::from(k < v));
     }
 }
 
-/// One coded `P_L0_16x16` macroblock after its skip flag: mb_type, mvd
+/// One coded `P_L0_16x16` macroblock after its skip flag: `mb_type`, mvd
 /// (no `ref_idx` — exactly one reference is active, so the element is
-/// absent, as in the CAVLC writer), cbp, then qp_delta and residual when
+/// absent, as in the CAVLC writer), cbp, then `qp_delta` and residual when
 /// any block coded.
 #[allow(clippy::too_many_arguments)]
 fn write_p16_body(
@@ -211,10 +211,10 @@ fn write_p16_body(
                     (12 + bx) as usize
                 };
                 return m.map_or(0, |m| {
-                    (!m.nb.skip && !m.nb.intra && m.nb.ref_idx[blk] > 0) as u32
+                    u32::from(!m.nb.skip && !m.nb.intra && m.nb.ref_idx[blk] > 0)
                 });
             }
-            (d.refs[((by / 2) * 2 + bx / 2) as usize] > 0) as u32
+            u32::from(d.refs[((by / 2) * 2 + bx / 2) as usize] > 0)
         };
         let mut write = |bx: i32, by: i32, v: i8| {
             let inc = cond(bx - 1, by) + 2 * cond(bx, by - 1);
@@ -286,7 +286,7 @@ fn write_p16_body(
         !d.transform_8x8 || (t8x8_mode && d.cbp_luma != 0 && d.no_sub_mb_part_less_than_8x8())
     );
     if d.cbp_luma != 0 || d.cbp_chroma != 0 {
-        write_mb_qp_delta_cabac(e, st, d.qp_delta as i32, bit_depth);
+        write_mb_qp_delta_cabac(e, st, i32::from(d.qp_delta), bit_depth);
         st.prev_qp_delta_nonzero = d.qp_delta != 0;
         write_inter_residual_cabac(e, st, field, cfi, d, lnb, anb);
     } else {
@@ -300,7 +300,7 @@ fn write_p16_body(
 /// syntax order, then every one's `mvd_l1`, each recorded as it is
 /// written so a later rectangle's context can read it, exactly as the
 /// reader stores `layer.mvd` — then cbp, the transform flag where 7.3.5
-/// allows one, and qp_delta plus residual when any block coded. No
+/// allows one, and `qp_delta` plus residual when any block coded. No
 /// `ref_idx`: one reference per list. `B_Direct_16x16` and a
 /// `B_Direct_8x8` sub-macroblock carry no motion syntax.
 #[allow(clippy::too_many_arguments)]
@@ -377,11 +377,13 @@ fn write_b_body(
                         } else {
                             m.nb.ref_idx_l1[blk]
                         };
-                        (!m.nb.skip && !m.nb.intra && r > 0) as u32
+                        u32::from(!m.nb.skip && !m.nb.intra && r > 0)
                     });
                 }
                 let part = ((by / 2) * 2 + bx / 2) as usize;
-                (!d.is_direct_part(part) && d.used(part)[list] && d.ref_idx[part][list] > 0) as u32
+                u32::from(
+                    !d.is_direct_part(part) && d.used(part)[list] && d.ref_idx[part][list] > 0,
+                )
             };
             let mut write = |bx: i32, by: i32, v: i8| {
                 let inc = cond(bx - 1, by) + 2 * cond(bx, by - 1);
@@ -442,7 +444,7 @@ fn write_b_body(
         !d.transform_8x8 || (t8x8_mode && d.cbp_luma != 0 && d.no_sub_mb_part_less_than_8x8())
     );
     if d.cbp_luma != 0 || d.cbp_chroma != 0 {
-        write_mb_qp_delta_cabac(e, st, d.qp_delta as i32, bit_depth);
+        write_mb_qp_delta_cabac(e, st, i32::from(d.qp_delta), bit_depth);
         st.prev_qp_delta_nonzero = d.qp_delta != 0;
         write_inter_residual_fields_cabac(
             e,
@@ -478,7 +480,8 @@ fn intra_mb_cabac(
     t8x8: bool,
     g: &Geometry,
 ) -> Coded {
-    let inc = left.map_or(0, |m| m.not_nxn as usize) + above.map_or(0, |m| m.not_nxn as usize);
+    let inc =
+        left.map_or(0, |m| usize::from(m.not_nxn)) + above.map_or(0, |m| usize::from(m.not_nxn));
     write_mb_type_i_cabac(e, st, inc, intra_mb_type_code(dec));
     write_intra_body(e, st, dec, left, above, cfi, t8x8, g.bit_depth, g.field_pic);
     Coded {
@@ -587,7 +590,7 @@ fn b_mb_cabac(
     // The B `mb_type` first-bin context counts available neighbours
     // that are neither B_Skip nor B_Direct_16x16.
     let cond =
-        |m: Option<&Coded>| -> usize { m.map_or(0, |m| !(m.nb.skip || m.nb.direct) as usize) };
+        |m: Option<&Coded>| -> usize { m.map_or(0, |m| usize::from(!(m.nb.skip || m.nb.direct))) };
     let inc = cond(left) + cond(above);
     match *mb {
         BMb::Skip(dec) => {
@@ -661,7 +664,7 @@ pub fn write_intra_picture_cabac<S: Sample>(
     let cfi = cfi_of(g.chroma);
     let t8x8 = tools.transform_8x8;
     w.align_one(); // cabac_alignment_one_bit
-    let mut st = CabacState::new(SliceType::I, 0, qp as i32);
+    let mut st = CabacState::new(SliceType::I, 0, i32::from(qp));
     let mut e = crate::cabac_enc::CabacWriter::new(w);
     let mut coded: Vec<Coded> = Vec::with_capacity(total);
     let live = std::cell::RefCell::new(st.ctx);
@@ -685,7 +688,7 @@ pub fn write_intra_picture_cabac<S: Sample>(
             let entry = intra_mb_cabac(&mut e, &mut st, dec, left, above, cfi, t8x8, g);
             live.borrow_mut().copy_from_slice(&st.ctx);
             coded.push(entry);
-            e.encode_terminate((coded.len() == total) as u32); // end_of_slice_flag
+            e.encode_terminate(u32::from(coded.len() == total)); // end_of_slice_flag
             0.0
         },
     );
@@ -716,7 +719,7 @@ pub fn write_p_picture_cabac<S: Sample>(
     let cfi = cfi_of(g.chroma);
     let t8x8 = tools.transform_8x8;
     w.align_one();
-    let mut st = CabacState::new(SliceType::P, 0, qp as i32);
+    let mut st = CabacState::new(SliceType::P, 0, i32::from(qp));
     let mut e = crate::cabac_enc::CabacWriter::new(w);
     let mut coded: Vec<Coded> = Vec::with_capacity(total);
     let live = std::cell::RefCell::new(st.ctx);
@@ -743,7 +746,7 @@ pub fn write_p_picture_cabac<S: Sample>(
             let entry = p_mb_cabac(&mut e, &mut st, &mb, left, above, cfi, t8x8, g, num_ref);
             live.borrow_mut().copy_from_slice(&st.ctx);
             coded.push(entry);
-            e.encode_terminate((coded.len() == total) as u32); // end_of_slice_flag
+            e.encode_terminate(u32::from(coded.len() == total)); // end_of_slice_flag
             0.0
         },
     );
@@ -778,7 +781,7 @@ pub fn write_b_picture_cabac<S: Sample>(
     let cfi = cfi_of(g.chroma);
     let t8x8 = tools.transform_8x8;
     w.align_one();
-    let mut st = CabacState::new(SliceType::B, 0, qp as i32);
+    let mut st = CabacState::new(SliceType::B, 0, i32::from(qp));
     let mut e = crate::cabac_enc::CabacWriter::new(w);
     let mut coded: Vec<Coded> = Vec::with_capacity(total);
     let live = std::cell::RefCell::new(st.ctx);
@@ -806,7 +809,7 @@ pub fn write_b_picture_cabac<S: Sample>(
             let entry = b_mb_cabac(&mut e, &mut st, &mb, left, above, cfi, t8x8, g, num_ref);
             live.borrow_mut().copy_from_slice(&st.ctx);
             coded.push(entry);
-            e.encode_terminate((coded.len() == total) as u32); // end_of_slice_flag
+            e.encode_terminate(u32::from(coded.len() == total)); // end_of_slice_flag
             0.0
         },
     );
@@ -854,7 +857,7 @@ fn mbaff_lookup(
 /// field macroblock's reads the frame pair's two halves (Table 6-4). The
 /// contexts ask two kinds of question, though. The macroblock-level ones —
 /// skip, `mb_type`, the transform flag, the chroma mode, the DC blocks'
-/// coded_block_flags — read the macroblocks the reader calls A and B, and
+/// `coded_block_flags` — read the macroblocks the reader calls A and B, and
 /// take those records as they are. The block-level ones read one entry of
 /// the neighbour's edge per row or column: nonzero counts (already gated
 /// by its coded block pattern), the coded block pattern bit of an 8x8, and
@@ -991,10 +994,11 @@ fn write_mbaff_mb(
     let (ra, rb) = (real(nb.a), real(nb.b));
     let (left, above) = mbaff_neighbours(nb, info, base, local, top, bot, p.rows);
     let (l, a) = (left.as_ref(), above.as_ref());
-    let b_inc = |m: Option<Coded>| m.map_or(0, |m| !(m.nb.skip || m.nb.direct) as usize);
+    let b_inc = |m: Option<Coded>| m.map_or(0, |m| usize::from(!(m.nb.skip || m.nb.direct)));
     match mb {
         PairMb::Intra(d) => {
-            let inc = ra.map_or(0, |m| m.not_nxn as usize) + rb.map_or(0, |m| m.not_nxn as usize);
+            let inc =
+                ra.map_or(0, |m| usize::from(m.not_nxn)) + rb.map_or(0, |m| usize::from(m.not_nxn));
             write_mb_type_i_cabac(e, st, inc, intra_mb_type_code(d));
             write_intra_body(e, st, d, l, a, p.cfi, p.t8x8, p.bit_depth, field);
             Coded {
@@ -1119,7 +1123,7 @@ fn write_pair_cabac(
                     p,
                 ));
             }
-            e.encode_terminate(last as u32);
+            e.encode_terminate(u32::from(last));
             return [local[0].expect("written"), local[1].expect("written")];
         }
     }
@@ -1161,7 +1165,7 @@ fn write_pair_cabac(
             p,
         )
     });
-    e.encode_terminate(last as u32);
+    e.encode_terminate(u32::from(last));
     [local[0].expect("written"), local[1].expect("written")]
 }
 
@@ -1199,7 +1203,7 @@ impl<'w> MbaffCabac<'w> {
         let n = (g.mbs_wide * g.mbs_high) as usize;
         MbaffCabac {
             e: CabacEncoder::new(w),
-            st: CabacState::new(slice, 0, qp as i32),
+            st: CabacState::new(slice, 0, i32::from(qp)),
             recs: vec![None; n],
             p: MbaffParams {
                 slice,
@@ -1251,7 +1255,7 @@ pub fn write_skip_picture_cabac(w: &mut BitWriter, g: &Geometry, qp: u8, is_b: b
     let mbw = g.mbs_wide as usize;
     w.align_one();
     let slice_type = if is_b { SliceType::B } else { SliceType::P };
-    let mut st = CabacState::new(slice_type, 0, qp as i32);
+    let mut st = CabacState::new(slice_type, 0, i32::from(qp));
     let mut e = CabacEncoder::new(w);
     // The skip-flag context counts *non-skipped* available neighbours, so
     // in an all-skip picture every increment is zero — but the chain is
@@ -1270,7 +1274,7 @@ pub fn write_skip_picture_cabac(w: &mut BitWriter, g: &Geometry, qp: u8, is_b: b
         let above = (idx >= mbw).then_some(&skipped);
         write_mb_skip_cabac(&mut e, &mut st, left, above, is_b, true);
         st.prev_qp_delta_nonzero = false;
-        e.encode_terminate((idx + 1 == total) as u32); // end_of_slice_flag
+        e.encode_terminate(u32::from(idx + 1 == total)); // end_of_slice_flag
     }
     w.align_zero();
 }
@@ -1305,7 +1309,7 @@ mod tests {
         m.dc_cbf = layer.dc_cbf;
         m.sub_direct = if layer.kind == DecKind::Inter8x8 {
             (0..4)
-                .map(|p| ((layer.sub_shape[p] == SubMbShape::Direct) as u8) << p)
+                .map(|p| u8::from(layer.sub_shape[p] == SubMbShape::Direct) << p)
                 .sum()
         } else {
             0
@@ -1387,7 +1391,7 @@ mod tests {
                     false,
                 );
                 let cond =
-                    |m: Option<&Coded>| m.map_or(0, |m| !(m.nb.skip || m.nb.direct) as usize);
+                    |m: Option<&Coded>| m.map_or(0, |m| usize::from(!(m.nb.skip || m.nb.direct)));
                 let inc = cond(left) + cond(above);
                 write_b_body(
                     &mut e,
@@ -1408,7 +1412,7 @@ mod tests {
                     not_nxn: true,
                     chroma_nonzero: false,
                 });
-                e.encode_terminate((i + 1 == total) as u32);
+                e.encode_terminate(u32::from(i + 1 == total));
             }
         }
         w.align_zero();

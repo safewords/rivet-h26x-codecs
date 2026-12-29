@@ -437,7 +437,7 @@ impl Engine {
             };
             views.push(View {
                 data: buf.ptr as *const u16,
-                parity: parity as u32,
+                parity: u32::from(parity),
                 pad: 0,
             });
         }
@@ -460,7 +460,7 @@ impl Engine {
         Self::grow(&mut *self.dev, &mut self.commands, st.len())?;
         let addr = |i: usize| self.commands.ptr + at[i] as u64;
         let chroma = r.chroma.expect("a started recorder");
-        let sub = |v: u32| if v == 2 { 1 } else { 0 };
+        let sub = |v: u32| u32::from(v == 2);
         let (sx, sy) = chroma.subsampling();
         let luma_style = r.separate || chroma == ChromaFormat::Yuv444;
         let mb_h_c = if chroma == ChromaFormat::Yuv420 {
@@ -486,12 +486,12 @@ impl Engine {
             height: geo.height,
             max: [max[0], max[1], max[1]],
             mb_h: [16, mb_h_c, mb_h_c],
-            parity: r.parity as u32,
+            parity: u32::from(r.parity),
             planes: r.planes(),
             sub_x: sub(sx),
             sub_y: sub(sy),
-            luma_style: luma_style as u32,
-            narrow: r.narrow as u32,
+            luma_style: u32::from(luma_style),
+            narrow: u32::from(r.narrow),
         }];
         // SAFETY: no padding, as `append`'s.
         st[..size_of::<Pic>()].copy_from_slice(unsafe { bytes_of(&params) });
@@ -580,7 +580,7 @@ impl Engine {
                 rows: geo.height.map(|h| h / 2),
                 out_off: [0; 3],
                 bytes: 0,
-                present: present as u32,
+                present: u32::from(present),
                 chunk: CHUNK,
             },
         )

@@ -45,6 +45,7 @@ pub const NEAR_ROWS: u32 = 17;
 /// log2 of the luma samples a cell of [`HevcEncPicture::coarse`]`[level]`
 /// covers.
 #[inline(always)]
+#[must_use]
 pub fn coarse_log2(level: u32) -> u32 {
     4 + level
 }
@@ -84,7 +85,7 @@ unsafe fn low_sad(
             let mut x = x0;
             while x < x0 + 8 && x < w {
                 let r = *b.add(clip3(0, w - 1, x + dx) as usize);
-                sad += abs(*a.add(x as usize) as i32 - r as i32);
+                sad += abs(i32::from(*a.add(x as usize)) - i32::from(r));
                 x += 1;
             }
             y += 1;
@@ -121,12 +122,12 @@ macro_rules! row_sads {
                     // Past the edge there is nothing to compare.
                     let there = |i: i32| x0 + i < w;
                     let at = |i: i32| {
-                        if there(i) { *a.add((x0 + i) as usize) as i32 } else { 0 }
+                        if there(i) { i32::from(*a.add((x0 + i) as usize)) } else { 0 }
                     };
                     let a = [at(0), at(1), at(2), at(3), at(4), at(5), at(6), at(7)];
                     let near: [i32; $wide] = core::array::from_fn(|i| {
                         let x = x0 + i as i32 - $n / 2;
-                        *b.add(clip3(0, w - 1, x) as usize) as i32
+                        i32::from(*b.add(clip3(0, w - 1, x) as usize))
                     });
                     $(
                         let of = |i: usize| {
@@ -156,6 +157,7 @@ fn all_refs(p: &HevcEncPicture) -> u32 {
 
 /// The items of [`hevc_enc_coarse_rows`] (`rows`) or [`hevc_enc_coarse`].
 #[inline(always)]
+#[must_use]
 pub fn coarse_items(p: &HevcEncPicture, rows: bool) -> u32 {
     let (w, h) = field_size(p, 2);
     w * h * all_refs(p) * if rows { COARSE_ROWS } else { 1 }
@@ -177,7 +179,7 @@ pub unsafe fn hevc_enc_coarse_rows(p: &HevcEncPicture, item: u32) {
         let mut best = (NEVER, 0);
         let mut dx = -REACH;
         while dx <= REACH {
-            let far = ((dx != 0) as i32 + (dy != 0) as i32) as f32;
+            let far = (i32::from(dx != 0) + i32::from(dy != 0)) as f32;
             let cost = *sads.get_unchecked((dx + REACH) as usize) as f32
                 + p.lambda_satd * (far * 2.0 + 0.125 * (abs(dx) + abs(dy)) as f32);
             if cost < best.0 {
@@ -203,7 +205,7 @@ unsafe fn best_row(p: &HevcEncPicture, first: usize, count: usize) -> (f32, i32,
     while i < count {
         let row = unsafe { &*p.rows.add(first + i) };
         if row.cost < best.0 {
-            best = (row.cost, row.mv.x as i32, row.mv.y as i32);
+            best = (row.cost, i32::from(row.mv.x), i32::from(row.mv.y));
         }
         i += 1;
     }
@@ -257,6 +259,7 @@ unsafe fn around(
 /// The items of [`hevc_enc_refine_rows`] (`rows`), or of [`hevc_enc_refine`]
 /// for level `level`.
 #[inline(always)]
+#[must_use]
 pub fn refine_items(p: &HevcEncPicture, level: u32, rows: bool) -> u32 {
     let (w, h) = field_size(p, level);
     w * h * all_refs(p) * if rows { NEAR_ROWS } else { 1 }
@@ -322,7 +325,7 @@ pub unsafe fn hevc_enc_refine(p: &HevcEncPicture, item: u32) {
                 around(above, up, cx >> 1, cy >> 1, k)
             };
             if let Some(v) = v {
-                let (dx, dy) = (v.x as i32 >> (level + 1), v.y as i32 >> (level + 1));
+                let (dx, dy) = (i32::from(v.x) >> (level + 1), i32::from(v.y) >> (level + 1));
                 // Neighbours mostly agree.
                 if k == 0 || dx != best.1 || dy != best.2 {
                     let own = if k == 0 { 0.0 } else { 2.0 };
@@ -402,6 +405,10 @@ impl Eight {
     /// Those from `x` on in a row of a plane, all inside. (Rows are a
     /// multiple of eight long, and begin at one.)
     #[inline(always)]
+    #[allow(
+        clippy::cast_ptr_alignment,
+        reason = "rows begin at a multiple of eight samples, and `x` is one or is rounded to one"
+    )]
     pub unsafe fn load(row: *const u8, x: usize) -> Eight {
         let past = (x & 7) as u32;
         unsafe {
@@ -454,7 +461,7 @@ impl Moved {
             let mut v = 0;
             let mut i = 0;
             while i < 8 {
-                v |= (*row.add(clip3(0, w - 1, x + i) as usize) as u64) << (8 * i);
+                v |= u64::from(*row.add(clip3(0, w - 1, x + i) as usize)) << (8 * i);
                 i += 1;
             }
             Eight(v)
@@ -476,14 +483,14 @@ pub(crate) unsafe fn prediction(p: &HevcEncPicture, m: &HevcEncMotion) -> Predic
     unsafe {
         let of = |list: usize| {
             let (r, mv) = if list == 0 {
-                (m.refs[0] as u32, m.mv[0])
+                (u32::from(m.refs[0]), m.mv[0])
             } else {
-                (m.refs[1] as u32 + p.refs[0], m.mv[1])
+                (u32::from(m.refs[1]) + p.refs[0], m.mv[1])
             };
-            moved(p, r, mv.x as i32, mv.y as i32)
+            moved(p, r, i32::from(mv.x), i32::from(mv.y))
         };
         let (l0, l1) = (m.refs[0] != NO_REF, m.refs[1] != NO_REF);
-        let a = of(if l0 { 0 } else { 1 });
+        let a = of(usize::from(!l0));
         Prediction {
             a,
             b: if l0 && l1 { of(1) } else { a },
@@ -518,6 +525,10 @@ impl Prediction {
 
 /// Eight samples of the source at 8 bits; `x` is a multiple of 8.
 #[inline(always)]
+#[allow(
+    clippy::cast_ptr_alignment,
+    reason = "rows begin at a multiple of eight samples, and `x` is one or is rounded to one"
+)]
 unsafe fn source(p: &HevcEncPicture, x: i32, y: i32) -> Eight {
     unsafe {
         let row = p.src8.add(y as usize * p.pic.width[0] as usize);
@@ -534,7 +545,7 @@ pub(crate) unsafe fn tile_squares(p: &HevcEncPicture, at: (u32, u32), m: &Predic
     while j < 8 {
         let d = unsafe { source(p, x, y + j).less(m.row(p, x, y + j)) };
         let of = |v: i32| {
-            let low = v as i16 as i32;
+            let low = i32::from(v as i16);
             let high = (v - low) >> 16;
             low * low + high * high
         };
@@ -560,7 +571,7 @@ pub(crate) unsafe fn motion_satd(p: &HevcEncPicture, at: (u32, u32), m: &HevcEnc
 pub(crate) unsafe fn sum_satd(p: &HevcEncPicture, b: &Block, row: usize, wide: usize) -> f32 {
     let mut sum = 0u32;
     b.cells(p, |c| {
-        sum += unsafe { *p.satd.add(row * wide + c) } as u32;
+        sum += u32::from(unsafe { *p.satd.add(row * wide + c) });
     });
     sum as f32
 }
@@ -645,7 +656,7 @@ impl Searched {
         best: HevcEncVector,
     ) -> Option<(i32, i32)> {
         let c = c as i32;
-        let (bx, by) = (best.x as i32, best.y as i32);
+        let (bx, by) = (i32::from(best.x), i32::from(best.y));
         if step == 0 {
             let size = field_size(p, 0);
             let v = if c == 9 {
@@ -661,7 +672,7 @@ impl Searched {
                     around(field, size, self.cell.0, self.cell.1, c as u32)
                 }
             };
-            v.map(|v| (4 * v.x as i32, 4 * v.y as i32))
+            v.map(|v| (4 * i32::from(v.x), 4 * i32::from(v.y)))
         } else if step == 1 {
             let side = 2 * WINDOW + 1;
             Some((bx + 4 * (c % side - WINDOW), by + 4 * (c / side - WINDOW)))
@@ -676,6 +687,7 @@ impl Searched {
 
 /// The items of the search's tile kernels for a unit size, all references.
 #[inline(always)]
+#[must_use]
 pub fn search_tiles(p: &HevcEncPicture) -> u32 {
     cells(p) * all_refs(p)
 }
@@ -768,7 +780,7 @@ pub unsafe fn hevc_enc_choose(p: &HevcEncPicture, item: u32) {
         }
         let before = *out;
         let mut best = if step == 3 {
-            (before.cost, before.mv.x as i32, before.mv.y as i32)
+            (before.cost, i32::from(before.mv.x), i32::from(before.mv.y))
         } else {
             (NEVER, 0, 0)
         };
@@ -922,7 +934,7 @@ pub(crate) fn motion_bits(
             }
             bits += least as f32;
             if p.refs[0] > 1 {
-                bits += 1.0 + (r != 0) as i32 as f32;
+                bits += 1.0 + i32::from(r != 0) as f32;
             }
         }
         list += 1;

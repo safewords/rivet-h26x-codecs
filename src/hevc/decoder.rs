@@ -85,6 +85,10 @@ enum WaitOn {
 }
 
 /// The state of a picture being decoded, shared by its tasks.
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "independent switches of a picture"
+)]
 struct PicShared<S: Sample> {
     frame: Arc<SharedFrame<S>>,
     info: UnsafeCell<PicInfo>,
@@ -187,6 +191,10 @@ impl<S: Sample> Drop for PicShared<S> {
 impl<S: Sample> PicShared<S> {
     /// Whether the samples are a device's to make.
     #[inline(always)]
+    #[cfg_attr(
+        not(feature = "gpu"),
+        allow(clippy::unused_self, reason = "only a device is asked")
+    )]
     fn on_device(&self) -> bool {
         #[cfg(feature = "gpu")]
         return self.device.is_some();
@@ -206,7 +214,7 @@ impl<S: Sample> PicShared<S> {
     /// Advance the "rows decoded from the top" frontier over every complete
     /// row and publish it as the frame's `decoded` progress.
     fn publish_decoded_frontier(&self, height: usize) {
-        let _g = self.lock.lock().unwrap();
+        let guard = self.lock.lock().unwrap();
         let mut r = self.decoded_rows.load(Ordering::Acquire);
         let hc = self.row_ctbs.len();
         let width_ctbs = self.wc;
@@ -214,7 +222,7 @@ impl<S: Sample> PicShared<S> {
             r += 1;
         }
         self.decoded_rows.store(r, Ordering::Release);
-        drop(_g);
+        drop(guard);
         let ctb = 1usize << self.sps.log2_ctb_size;
         self.frame
             .progress
@@ -234,14 +242,15 @@ impl<S: Sample> PicShared<S> {
     /// Wait for CTB `addr` of this picture. An error means it will never be
     /// decoded (lost data): nothing that could produce it can run.
     fn wait_ctb(pic: &Arc<Self>, addr: usize) -> Result<()> {
-        if pic.ctb_done[addr].load(Ordering::Acquire) || !pic.parallel {
-            return Ok(());
-        }
         struct T(prof::At);
         impl Drop for T {
             fn drop(&mut self) {
                 prof::add(&prof::WAIT_NEIGHBOUR, self.0);
             }
+        }
+
+        if pic.ctb_done[addr].load(Ordering::Acquire) || !pic.parallel {
+            return Ok(());
         }
         let _t = T(prof::at());
         // Test-only: the stalled-sleeper test wants the last rows' waits
@@ -267,7 +276,7 @@ impl<S: Sample> PicShared<S> {
                 }
             }
         }
-        if Self::blocking_wait(pic, WaitOn::Ctb(addr)) {
+        if Self::blocking_wait(pic, &WaitOn::Ctb(addr)) {
             Ok(())
         } else {
             Err(Error::bitstream(format!(
@@ -297,7 +306,7 @@ impl<S: Sample> PicShared<S> {
     /// satisfied but not yet scheduled stays counted, and under a heavily
     /// oversubscribed machine that lasts longer than any timer — a waiter
     /// that gave up on it would decode from blocks it was about to write.
-    fn blocking_wait(pic: &Arc<Self>, on: WaitOn) -> bool {
+    fn blocking_wait(pic: &Arc<Self>, on: &WaitOn) -> bool {
         let pool = pic
             .pool
             .as_ref()
@@ -334,7 +343,7 @@ impl<S: Sample> PicShared<S> {
         // starting, looks like nothing running.
         let mut stuck_since: Option<crate::platform::Stamp> = None;
         let satisfied = loop {
-            if pic.satisfied(&on) {
+            if pic.satisfied(on) {
                 break true;
             }
             let closed = pic.closed.load(Ordering::Acquire);
@@ -542,10 +551,10 @@ fn run_substream<S: Sample>(
     let slice_addr = ind.segment_address;
 
     // Reference lists.
-    let lists = if ind.slice_type != SliceType::I {
-        pic.sets.build_ref_lists(ind)?
-    } else {
+    let lists = if ind.slice_type == SliceType::I {
         [Vec::new(), Vec::new()]
+    } else {
+        pic.sets.build_ref_lists(ind)?
     };
     // SAFETY: reference reads wait on progress.
     let ref_frames: [Vec<&Frame<S>>; 2] = [
@@ -570,11 +579,7 @@ fn run_substream<S: Sample>(
     ];
     let no_backward_pred = pocs[0].iter().chain(pocs[1].iter()).all(|&p| p <= pic.poc);
     let (col, col_shared) = if ind.temporal_mvp_enabled && ind.slice_type != SliceType::I {
-        let list = if ind.slice_type == SliceType::B && !ind.collocated_from_l0 {
-            1
-        } else {
-            0
-        };
+        let list = usize::from(ind.slice_type == SliceType::B && !ind.collocated_from_l0);
         match lists[list].get(ind.collocated_ref_idx as usize) {
             Some(e) if e.cur => {
                 return Err(Error::bitstream(
@@ -624,7 +629,7 @@ fn run_substream<S: Sample>(
             let segs = pic.segments.lock().unwrap();
             let idx = segs
                 .iter()
-                .position(|s| std::ptr::eq(&**s, seg))
+                .position(|s| std::ptr::eq(&raw const **s, seg))
                 .unwrap_or(0);
             if idx > 0 {
                 Some(segs[idx - 1].clone())
@@ -755,7 +760,7 @@ fn run_substream<S: Sample>(
                 // SAFETY: the slot is written by this task only.
                 unsafe {
                     *pic.wpp_ctx[ry * pic.wpp_cols + tile_col_idx(pps, rx)].get() =
-                        Some(dec.cx.clone())
+                        Some(dec.cx.clone());
                 };
             }
             pic.mark_ctb_done(ctb_addr_rs);
@@ -968,7 +973,7 @@ fn wait_segment<S: Sample>(pic: &Arc<PicShared<S>>, seg: &Arc<Segment>) -> Resul
     if seg.finished.load(Ordering::Acquire) || !pic.parallel {
         return Ok(());
     }
-    if PicShared::blocking_wait(pic, WaitOn::Segment(seg.clone())) {
+    if PicShared::blocking_wait(pic, &WaitOn::Segment(seg.clone())) {
         Ok(())
     } else {
         Err(Error::bitstream(format!(
@@ -1190,6 +1195,10 @@ fn trace_ps() -> bool {
 }
 
 /// The decoder for one sample type (see [`HevcDecoder`], which picks it).
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "independent state and switches of a decoder"
+)]
 pub(crate) struct HevcDecoderImpl<S: Sample> {
     vps: HashMap<u32, Vps>,
     sps: HashMap<u32, Sps>,
@@ -1229,7 +1238,7 @@ pub(crate) struct HevcDecoderImpl<S: Sample> {
     /// The colour plane this decoder reconstructs when the active SPS has
     /// `separate_colour_plane_flag` (8.1.3: each plane is decoded "as if
     /// only a CVS with monochrome colour format with that particular value
-    /// of colour_plane_id would be present"). [`HevcDecoder`] runs one of
+    /// of `colour_plane_id` would be present"). [`HevcDecoder`] runs one of
     /// these per plane and joins their output; plane 0 is also the decoder
     /// of every stream without separate planes.
     plane: u32,
@@ -1424,6 +1433,10 @@ impl<S: Sample> HevcDecoderImpl<S> {
     }
 
     /// End of stream: finish the current picture and drain the DPB.
+    #[cfg_attr(
+        not(feature = "gpu"),
+        allow(clippy::unnecessary_wraps, reason = "only a device can fail here")
+    )]
     pub fn flush(&mut self) -> Result<()> {
         self.finish_picture();
         self.dpb.flush();
@@ -1536,7 +1549,7 @@ impl<S: Sample> HevcDecoderImpl<S> {
                 return Err(Error::unsupported(what));
             }
             pps.resolve_tiles(&sps)?;
-            self.start_picture(&hdr, sps, pps, nh)?;
+            self.start_picture(&hdr, sps, pps, nh);
             if self.skipping {
                 return Ok(());
             }
@@ -1586,12 +1599,11 @@ impl<S: Sample> HevcDecoderImpl<S> {
         }
         // Slice bookkeeping (main thread, before any task of it runs).
         let ind: Arc<SliceHeader> = if hdr.dependent {
-            match &cur.independent {
-                Some(i) => i.clone(),
-                None => {
-                    self.warnings.fetch_add(1, Ordering::Relaxed);
-                    return Ok(());
-                }
+            if let Some(i) = &cur.independent {
+                i.clone()
+            } else {
+                self.warnings.fetch_add(1, Ordering::Relaxed);
+                return Ok(());
             }
         } else {
             let a = Arc::new(hdr.clone());
@@ -1727,13 +1739,7 @@ impl<S: Sample> HevcDecoderImpl<S> {
         Ok(())
     }
 
-    fn start_picture(
-        &mut self,
-        hdr: &SliceHeader,
-        sps: Sps,
-        pps: Pps,
-        nh: HevcNalHeader,
-    ) -> Result<()> {
+    fn start_picture(&mut self, hdr: &SliceHeader, sps: Sps, pps: Pps, nh: HevcNalHeader) {
         let t = nh.unit_type;
         let irap = nal_type::is_irap(t);
         if irap {
@@ -1742,7 +1748,7 @@ impl<S: Sample> HevcDecoderImpl<S> {
         }
         if nal_type::is_rasl(t) && self.no_rasl_output {
             self.skipping = true;
-            return Ok(());
+            return;
         }
         // POC (8.3.1).
         let max_poc_lsb = sps.max_poc_lsb();
@@ -1941,7 +1947,6 @@ impl<S: Sample> HevcDecoderImpl<S> {
             buffers_ready: false,
         });
         self.decode_index += 1;
-        Ok(())
     }
 
     fn finish_picture(&mut self) {
@@ -2055,7 +2060,7 @@ impl Default for HevcDecoder {
 }
 
 /// The id of a parameter set NAL unit (VPS: 4 bits; SPS: after the
-/// profile_tier_level; PPS: the first ue(v)), for keeping the latest of each.
+/// `profile_tier_level`; PPS: the first ue(v)), for keeping the latest of each.
 fn param_set_key(nal: &[u8], unit_type: u8) -> Option<(u8, u32)> {
     let rbsp = unescape_rbsp(nal);
     let body = rbsp.get(2..)?;
@@ -2079,6 +2084,7 @@ impl HevcDecoder {
     }
 
     /// A decoder with `threads` workers; 0 or 1 decodes on the caller's thread.
+    #[must_use]
     pub fn with_threads(threads: usize) -> Self {
         HevcDecoder {
             threads,
@@ -2106,6 +2112,7 @@ impl HevcDecoder {
     /// and `flush` return [`Error::Device`] from then on, and no more
     /// pictures come out.
     #[cfg(feature = "gpu")]
+    #[must_use]
     pub fn with_device(threads: usize, device: Box<dyn crate::gpu::device::Device>) -> Self {
         let mut d = Self::with_threads(threads);
         d.device = Some(crate::gpu::hevc::Engine::new(device));
@@ -2114,6 +2121,7 @@ impl HevcDecoder {
 
     /// What the device has been asked to do so far, when there is one.
     #[cfg(feature = "gpu")]
+    #[must_use]
     pub fn device_stats(&self) -> Option<crate::gpu::hevc::HevcDeviceStats> {
         self.device.as_ref().map(|d| d.stats())
     }
@@ -2134,6 +2142,14 @@ impl HevcDecoder {
     }
 
     /// The error of a device that has failed.
+    #[cfg_attr(
+        not(feature = "gpu"),
+        allow(
+            clippy::unused_self,
+            clippy::unnecessary_wraps,
+            reason = "only a device can fail here"
+        )
+    )]
     fn device_error(&self) -> Result<()> {
         #[cfg(feature = "gpu")]
         if let Some(e) = self.device.as_ref().and_then(|d| d.error()) {
@@ -2146,11 +2162,12 @@ impl HevcDecoder {
         #[cfg_attr(not(feature = "gpu"), allow(unused_mut))]
         let mut inner = Inner::new(u8, self.threads, plane);
         #[cfg(feature = "gpu")]
-        with_inner!(&mut inner, d => d.device = self.device.clone());
+        with_inner!(&mut inner, d => d.device.clone_from(&self.device));
         inner
     }
 
     /// Non-fatal problems seen so far.
+    #[must_use]
     pub fn warnings(&self) -> u64 {
         let planes: u64 = self
             .planes
@@ -2167,6 +2184,13 @@ impl HevcDecoder {
     }
 
     /// Feed Annex-B data (any number of NAL units with start codes).
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Bitstream`] if a NAL unit is malformed or refers to a parameter set
+    /// that has not come, [`Error::Unsupported`] if the stream uses what this
+    /// decoder does not have.
+    /// `Error::Device` once a device that makes the samples has failed.
     pub fn push_annexb(&mut self, data: &[u8]) -> Result<()> {
         for nal in annexb_nals(data) {
             self.push_nal(nal)?;
@@ -2175,6 +2199,13 @@ impl HevcDecoder {
     }
 
     /// Feed one NAL unit (with its two header bytes, without start code).
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Bitstream`] if a NAL unit is malformed or refers to a parameter set
+    /// that has not come, [`Error::Unsupported`] if the stream uses what this
+    /// decoder does not have.
+    /// `Error::Device` once a device that makes the samples has failed.
     pub fn push_nal(&mut self, nal: &[u8]) -> Result<()> {
         let Some(hdr) = HevcNalHeader::parse(nal) else {
             return Err(Error::bitstream("bad NAL header"));
@@ -2242,7 +2273,7 @@ impl HevcDecoder {
             // the order the stream had to have).
             let mut sets: Vec<_> = self.param_sets.iter().collect();
             sets.sort_by_key(|(k, _)| **k);
-            for p in planes.iter_mut() {
+            for p in &mut planes {
                 for (_, n) in &sets {
                     let _ = with_inner!(p, d => d.push_nal(n));
                 }
@@ -2259,21 +2290,25 @@ impl HevcDecoder {
                 with_inner!(p, d => d.push_nal(nal))?;
             }
         }
-        match &mut self.inner {
-            Some(inner) => with_inner!(inner, d => d.push_nal(nal)),
-            None => {
-                // Parameter sets and the like before the first SPS: keep them
-                // for the implementation; slices without an SPS are an error.
-                if nal_type::is_slice(hdr.unit_type) {
-                    return Err(Error::bitstream("slice before any SPS"));
-                }
-                self.pending.push(nal.to_vec());
-                Ok(())
+        if let Some(inner) = &mut self.inner {
+            with_inner!(inner, d => d.push_nal(nal))
+        } else {
+            // Parameter sets and the like before the first SPS: keep them
+            // for the implementation; slices without an SPS are an error.
+            if nal_type::is_slice(hdr.unit_type) {
+                return Err(Error::bitstream("slice before any SPS"));
             }
+            self.pending.push(nal.to_vec());
+            Ok(())
         }
     }
 
     /// End of stream: finish the current picture and drain the DPB.
+    ///
+    /// # Errors
+    ///
+    /// `Error::Device` if a device that makes the samples has failed; never
+    /// without one.
     pub fn flush(&mut self) -> Result<()> {
         if let Some(planes) = &mut self.planes {
             for p in planes.iter_mut() {
@@ -2421,7 +2456,7 @@ mod wpp_gate_tests {
     use std::sync::mpsc;
     use std::time::Duration;
 
-    /// WPP_C_ericsson_MAIN10_2 (JCT-VC HEVC_v1): wavefront rows plus the
+    /// `WPP_C_ericsson_MAIN10_2` (JCT-VC `HEVC_v1`): wavefront rows plus the
     /// maximum number of one- and two-CTU slice segments per picture — the
     /// stream that hung `verify.sh` under load. The suites are fetched, not
     /// vendored (see tests/decode.rs), so this looks under `H26X_WORK` and
@@ -2447,7 +2482,7 @@ mod wpp_gate_tests {
 
     fn fold(pic: Picture, frames: &mut usize, hash: &mut u64) {
         for b in pic.into_packed() {
-            *hash ^= b as u64;
+            *hash ^= u64::from(b);
             *hash = hash.wrapping_mul(0x100_0000_01b3);
         }
         *frames += 1;

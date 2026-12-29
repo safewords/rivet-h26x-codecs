@@ -51,7 +51,7 @@ unsafe fn mode_at(p: &HevcEncPicture, x: u32, y: u32) -> u32 {
         if u.kind == INTER {
             1
         } else {
-            *u.modes.get_unchecked(i as usize) as u32
+            u32::from(*u.modes.get_unchecked(i as usize))
         }
     }
 }
@@ -204,7 +204,7 @@ impl Work<'_> {
                     count: if chooses { 6 } else { 1 },
                 }
             } else {
-                let derived = (*p.units.add(self.unit().0)).modes[0] as u32;
+                let derived = u32::from((*p.units.add(self.unit().0)).modes[0]);
                 Modes {
                     all: [derived, 0, 26, 10, 1, derived],
                     count: if chooses { 5 } else { 1 },
@@ -265,7 +265,7 @@ impl Work<'_> {
             while k < modes.count {
                 if let Some(mode) = modes.mode(k) {
                     let bits = if !luma {
-                        CHROMA_MODE_BITS[(k != 0) as usize]
+                        CHROMA_MODE_BITS[usize::from(k != 0)]
                     } else if mode == modes.all[1] {
                         MODE_BITS[0]
                     } else if mode == modes.all[2] || mode == modes.all[3] {
@@ -382,6 +382,10 @@ pub unsafe fn hevc_enc_task_quantise(p: &HevcEncPicture, item: u32) {
 ///
 /// # Safety
 /// As [`hevc_enc_task_lines`].
+#[allow(
+    clippy::cast_ptr_alignment,
+    reason = "levels are copied four at a time, from a multiple of four"
+)]
 pub unsafe fn hevc_enc_task_rebuild(p: &HevcEncPicture, item: u32) {
     unsafe {
         let (mut w, j) = work(p, item, TASK_REBUILD);
@@ -415,7 +419,7 @@ pub unsafe fn hevc_enc_task_rebuild(p: &HevcEncPicture, item: u32) {
         w.comp += second;
         let c = *coded.get_unchecked(second);
         if y == 0 && part == 0 {
-            *p.cbf.add(w.task.cbf as usize + 4 * second) = c.coded as u8;
+            *p.cbf.add(w.task.cbf as usize + 4 * second) = u8::from(c.coded);
         }
         let to = p.pic.recon.get_unchecked(w.comp);
         let to = to.add(w.at(p) + y * w.stride(p));

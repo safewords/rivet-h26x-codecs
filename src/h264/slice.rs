@@ -23,25 +23,28 @@ pub enum SliceType {
 }
 
 impl SliceType {
-    fn from_raw(v: u32) -> Option<Self> {
-        Some(match v % 5 {
+    fn from_raw(v: u32) -> Self {
+        match v % 5 {
             0 => SliceType::P,
             1 => SliceType::B,
             2 => SliceType::I,
             3 => SliceType::Sp,
-            4 => SliceType::Si,
-            _ => return None,
-        })
+            // 4.
+            _ => SliceType::Si,
+        }
     }
     /// Intra-only slice types.
+    #[must_use]
     pub fn is_intra(self) -> bool {
         matches!(self, SliceType::I | SliceType::Si)
     }
     /// P or SP.
+    #[must_use]
     pub fn is_p(self) -> bool {
         matches!(self, SliceType::P | SliceType::Sp)
     }
     /// B.
+    #[must_use]
     pub fn is_b(self) -> bool {
         matches!(self, SliceType::B)
     }
@@ -95,7 +98,7 @@ pub enum Mmco {
     ShortToLong(u32, u32),
     /// 4: `max_long_term_frame_idx_plus1`.
     MaxLongTermIdx(u32),
-    /// 5: mark everything unused, reset frame_num / POC.
+    /// 5: mark everything unused, reset `frame_num` / POC.
     UnmarkAll,
     /// 6: mark the current picture long-term with `long_term_frame_idx`.
     CurrentToLong(u32),
@@ -116,6 +119,10 @@ pub struct RefPicMarking {
 
 /// A parsed slice header plus the NAL-level facts that go with it.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "flags of the syntax, each coded by itself"
+)]
 pub struct SliceHeader {
     /// `nal_ref_idc`.
     pub nal_ref_idc: u8,
@@ -180,14 +187,17 @@ pub struct SliceHeader {
 
 impl SliceHeader {
     /// Whether this is an IDR picture's slice.
+    #[must_use]
     pub fn is_idr(&self) -> bool {
         self.nal_unit_type == 5
     }
     /// `MbaffFrameFlag`.
+    #[must_use]
     pub fn mbaff(&self, sps: &Sps) -> bool {
         sps.mb_adaptive_frame_field && !self.field_pic
     }
     /// Whether the picture is a reference picture.
+    #[must_use]
     pub fn is_reference(&self) -> bool {
         self.nal_ref_idc != 0
     }
@@ -195,6 +205,11 @@ impl SliceHeader {
     /// Parse a slice header. `rbsp` is the whole NAL RBSP with the one-byte
     /// NAL header still in front (so bit offsets index the same buffer the
     /// slice data will be read from).
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Bitstream`] if a syntax element is out of its range or the parameter sets
+    /// the slice names are not there.
     pub fn parse(
         rbsp: &[u8],
         nal: H264NalHeader,
@@ -208,7 +223,7 @@ impl SliceHeader {
         if slice_type_raw > 9 {
             return Err(Error::bitstream("slice: slice_type out of range"));
         }
-        let slice_type = SliceType::from_raw(slice_type_raw).unwrap();
+        let slice_type = SliceType::from_raw(slice_type_raw);
         let pps_id = r.ue();
         let pps = pps_lookup(pps_id)
             .ok_or_else(|| Error::bitstream(format!("slice references unknown PPS {pps_id}")))?;

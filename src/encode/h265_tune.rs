@@ -47,6 +47,10 @@ pub fn apply_preset(cfg: &mut Config, p: Preset) {
 
 /// The tuning a tier implies beyond the structural fields.
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "tools of the search, switched one by one"
+)]
 pub(crate) struct Tune {
     /// Quantiser offset of an intra picture against the configured QP,
     /// which is a P picture's; under `tree_frame_only` the propagation's
@@ -517,7 +521,7 @@ impl Tune {
             Kind::P => 0,
             // Under the scheduler's pyramid the middle B picture is the one
             // reference: layer 1 above the others' layer 2.
-            Kind::B => self.b_qp_offset[if c.reference { 0 } else { 1 }],
+            Kind::B => self.b_qp_offset[usize::from(!c.reference)],
         }
     }
 }

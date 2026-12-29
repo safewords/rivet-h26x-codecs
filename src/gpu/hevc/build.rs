@@ -1,6 +1,10 @@
 //! From a picture's records to one upload and a list of launches.
 
-use super::kernels::*;
+use super::kernels::{
+    ADD, CORNER, CROSS, DCT, DST, HORIZONTAL, HevcBlock, HevcEdge, HevcInter, HevcIntra,
+    HevcPicture, HevcRef, HevcSao, HevcWeight, KEEP_P, KEEP_Q, LOG2_ROWS, NO_BLOCK, NO_REF,
+    PART_BITS, RDPCM_H, RDPCM_V, ROTATE, SAO_CELL_LOG2, log2_lines,
+};
 use super::record::{Layout, Mark, Recorder};
 use super::{HevcDeviceStats, KERNELS, KernelId};
 use crate::gpu::device::bytes_of;
@@ -166,7 +170,7 @@ impl Levels {
 
     /// The same, for a block that has to come after level `least` as well.
     pub fn place_after(&mut self, c: &HevcIntra, shift: [u32; 2], least: u32) -> u32 {
-        let class = (c.comp != 0) as usize;
+        let class = usize::from(c.comp != 0);
         let (map, wide) = (&mut self.map[class], self.wide[class]);
         let shift = if class == 0 { [0; 2] } else { shift };
         let (x, y) = (c.x as usize, c.y as usize);
@@ -227,7 +231,7 @@ pub(super) fn build<S: Sample>(
     errors: bool,
 ) -> Commands {
     pieces.sort_by_key(|p| p.order);
-    for p in pieces.iter_mut() {
+    for p in &mut pieces {
         let end = p.mark(u32::MAX);
         p.ctbs.push(end);
     }
@@ -331,7 +335,7 @@ pub(super) fn build<S: Sample>(
     let n_whole = order.len();
     for (log2, list) in (2..).zip(&sized) {
         for &(b, add) in list {
-            let cols = blocks[b as usize].cols as u32;
+            let cols = u32::from(blocks[b as usize].cols);
             parts(&mut order, b, cols.div_ceil(1 << log2_lines(log2)), add);
         }
     }
@@ -416,9 +420,9 @@ pub(super) fn build<S: Sample>(
     t.weighted_blocks = inter.iter().filter(|x| x.weight != 0).count() as u64;
     for x in &blocks {
         t.residual_blocks[x.kind as usize] += 1;
-        t.rotated_blocks += (x.flags & ROTATE != 0) as u64;
-        t.rdpcm_blocks += (x.flags & (RDPCM_H | RDPCM_V) != 0) as u64;
-        t.cross_component_blocks += (x.luma != NO_BLOCK) as u64;
+        t.rotated_blocks += u64::from(x.flags & ROTATE != 0);
+        t.rdpcm_blocks += u64::from(x.flags & (RDPCM_H | RDPCM_V) != 0);
+        t.cross_component_blocks += u64::from(x.luma != NO_BLOCK);
     }
     t.intra_blocks.resize(35, 0);
     for x in &intra {
@@ -426,12 +430,12 @@ pub(super) fn build<S: Sample>(
     }
     t.intra_levels = depth as u64;
     for x in &edges {
-        t.edges[(x.comp != 0) as usize] += 1;
+        t.edges[usize::from(x.comp != 0)] += 1;
     }
     for x in &sao {
         for k in x.kind {
-            t.sao_band += (k == 1) as u64;
-            t.sao_edge += (k == 2) as u64;
+            t.sao_band += u64::from(k == 1);
+            t.sao_edge += u64::from(k == 2);
         }
     }
 
@@ -500,7 +504,7 @@ pub(super) fn deblock_edges<S: Sample>(
                 let (bx, by) = (q % w4, q / w4);
                 let p = q - back;
                 let sl = &info.slices[info.ctb_slice[info.ctb_of(bx * 4, by * 4)] as usize];
-                let qp = (info.qp_y[p] as i32 + info.qp_y[q] as i32 + 1) >> 1;
+                let qp = (i32::from(info.qp_y[p]) + i32::from(info.qp_y[q]) + 1) >> 1;
                 let mut flags = if pass == 0 { 0 } else { HORIZONTAL };
                 if info.filter_exempt[p] & 5 != 0 {
                     flags |= KEEP_P;
@@ -510,13 +514,14 @@ pub(super) fn deblock_edges<S: Sample>(
                 }
                 let scale = |c: usize| layout.depth[c] - 8;
                 let beta = BETA_TABLE[(qp + sl.beta_offset).clamp(0, 51) as usize];
-                let tc = TC_TABLE[(qp + 2 * (b as i32 - 1) + sl.tc_offset).clamp(0, 53) as usize];
+                let tc =
+                    TC_TABLE[(qp + 2 * (i32::from(b) - 1) + sl.tc_offset).clamp(0, 53) as usize];
                 if beta != 0 && tc != 0 {
                     out.push(HevcEdge {
                         x: (bx * 4) as u16,
                         y: (by * 4) as u16,
-                        beta: (beta as u16) << scale(0),
-                        tc: (tc as u16) << scale(0),
+                        beta: u16::from(beta) << scale(0),
+                        tc: u16::from(tc) << scale(0),
                         comp: 0,
                         flags,
                         lines: 4,
@@ -541,7 +546,7 @@ pub(super) fn deblock_edges<S: Sample>(
                             x: ((bx * 4) >> sx) as u16,
                             y: ((by * 4) >> sy) as u16,
                             beta: 0,
-                            tc: (tc as u16) << scale(1),
+                            tc: u16::from(tc) << scale(1),
                             comp,
                             flags,
                             lines,

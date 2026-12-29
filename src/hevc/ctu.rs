@@ -9,6 +9,7 @@ use crate::cabac_enc::CabacEncoder;
 use crate::picture::ChromaFormat;
 use crate::{Error, Result};
 
+#[allow(clippy::wildcard_imports, reason = "the contexts of 9.3, most of them")]
 use super::ctx::*;
 use super::frame::{Frame, MotionInfo, Mv, Sample, SharedFrame, fill_motion};
 use super::inter::{McScratch, Weighting, predict_block, predict_block_wide};
@@ -33,9 +34,9 @@ pub enum PartMode {
     P2Nx2N,
     /// 2NxN.
     P2NxN,
-    /// Nx2N.
+    /// `Nx2N`.
     PNx2N,
-    /// NxN.
+    /// `NxN`.
     PNxN,
     /// 2NxnU.
     P2NxnU,
@@ -110,6 +111,10 @@ impl Pus {
 }
 
 /// Everything one slice segment's CTUs need.
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "state of the syntax, one flag per variable"
+)]
 pub struct SliceDec<'a, S: Sample = u16> {
     /// SPS.
     pub sps: &'a Sps,
@@ -239,7 +244,7 @@ fn bin(c: &mut Cabac, cx: &mut Contexts, ctx: usize) -> u32 {
     c.decision(&mut cx.c[ctx])
 }
 
-impl<'a, S: Sample> SliceDec<'a, S> {
+impl<S: Sample> SliceDec<'_, S> {
     /// The current block's side of the z-scan availability test (6.4.1),
     /// for a block about to ask after several neighbours.
     fn avail_ctx(&self, xc: i32, yc: i32) -> AvailCtx {
@@ -250,7 +255,7 @@ impl<'a, S: Sample> SliceDec<'a, S> {
     // ------------------------------------------------------------------
     // SAO syntax (7.3.8.3)
     // ------------------------------------------------------------------
-    fn parse_sao(&mut self, rx: usize, ry: usize) -> Result<()> {
+    fn parse_sao(&mut self, rx: usize, ry: usize) {
         let ctb = self.ctb_addr_rs;
         let wc = self.info.wc;
         let mut merge_left = false;
@@ -271,11 +276,11 @@ impl<'a, S: Sample> SliceDec<'a, S> {
         }
         if merge_left {
             self.info.sao[ctb] = self.info.sao[ctb - 1];
-            return Ok(());
+            return;
         }
         if merge_up {
             self.info.sao[ctb] = self.info.sao[ctb - wc];
-            return Ok(());
+            return;
         }
         let mut params = [SaoParams::default(); 3];
         let ncomp = if self.sps.chroma_array_type() != 0 {
@@ -320,7 +325,7 @@ impl<'a, S: Sample> SliceDec<'a, S> {
                 self.pps.log2_sao_offset_scale.1
             };
             let mut abs = [0i32; 4];
-            for a in abs.iter_mut() {
+            for a in &mut abs {
                 let mut v = 0u32;
                 while v < cmax && self.cabac.bypass() != 0 {
                     v += 1;
@@ -328,7 +333,7 @@ impl<'a, S: Sample> SliceDec<'a, S> {
                 *a = v as i32;
             }
             if params[c_idx].type_idx == 1 {
-                for a in abs.iter_mut() {
+                for a in &mut abs {
                     if *a != 0 && self.cabac.bypass() != 0 {
                         *a = -*a;
                     }
@@ -357,7 +362,6 @@ impl<'a, S: Sample> SliceDec<'a, S> {
             }
         }
         self.info.sao[ctb] = params;
-        Ok(())
     }
 
     // ------------------------------------------------------------------
@@ -375,7 +379,7 @@ impl<'a, S: Sample> SliceDec<'a, S> {
         self.info.ctb_slice[ctb_addr_rs] = self.slice_idx;
         self.info.ctb_slice_addr[ctb_addr_rs] = self.slice_addr;
         if self.hdr.sao_luma || self.hdr.sao_chroma {
-            self.parse_sao(rx, ry)?;
+            self.parse_sao(rx, ry);
         }
         let log2 = self.sps.log2_ctb_size;
         let x0 = (rx << log2) as i32;
@@ -391,12 +395,14 @@ impl<'a, S: Sample> SliceDec<'a, S> {
             let mut inc = 0usize;
             let ac = self.avail_ctx(x0, y0);
             if self.info.available_at(&ac, x0 - 1, y0)
-                && self.info.ct_depth[self.info.idx4((x0 - 1) as usize, y0 as usize)] as u32 > depth
+                && u32::from(self.info.ct_depth[self.info.idx4((x0 - 1) as usize, y0 as usize)])
+                    > depth
             {
                 inc += 1;
             }
             if self.info.available_at(&ac, x0, y0 - 1)
-                && self.info.ct_depth[self.info.idx4(x0 as usize, (y0 - 1) as usize)] as u32 > depth
+                && u32::from(self.info.ct_depth[self.info.idx4(x0 as usize, (y0 - 1) as usize)])
+                    > depth
             {
                 inc += 1;
             }
@@ -469,10 +475,10 @@ impl<'a, S: Sample> SliceDec<'a, S> {
         let ac = self.avail_ctx(x_cb, y_cb);
         let qa = (self.info.available_at(&ac, xq - 1, yq)
             && self.info.ctb_of((xq - 1) as usize, yq as usize) == ctb_cur)
-            .then(|| self.info.qp_y[self.info.idx4((xq - 1) as usize, yq as usize)] as i32);
+            .then(|| i32::from(self.info.qp_y[self.info.idx4((xq - 1) as usize, yq as usize)]));
         let qb = (self.info.available_at(&ac, xq, yq - 1)
             && self.info.ctb_of(xq as usize, (yq - 1) as usize) == ctb_cur)
-            .then(|| self.info.qp_y[self.info.idx4(xq as usize, (yq - 1) as usize)] as i32);
+            .then(|| i32::from(self.info.qp_y[self.info.idx4(xq as usize, (yq - 1) as usize)]));
         qp_y_pred_from(qa, qb, prev)
     }
 
@@ -529,7 +535,7 @@ impl<'a, S: Sample> SliceDec<'a, S> {
             y0 as usize,
             cw,
             ch,
-            skip as u8,
+            u8::from(skip),
         );
 
         // QP for this CU (delta may still arrive in a TU; recomputed then).
@@ -542,10 +548,10 @@ impl<'a, S: Sample> SliceDec<'a, S> {
         if skip {
             intra = false;
         } else {
-            intra = if self.hdr.slice_type != SliceType::I {
-                bin(&mut self.cabac, &mut self.cx, PRED_MODE_FLAG_OFFSET) != 0
-            } else {
+            intra = if self.hdr.slice_type == SliceType::I {
                 true
+            } else {
+                bin(&mut self.cabac, &mut self.cx, PRED_MODE_FLAG_OFFSET) != 0
             };
             // palette_mode_flag (7.3.8.5): intra CUs no larger than the
             // largest transform block.
@@ -553,7 +559,7 @@ impl<'a, S: Sample> SliceDec<'a, S> {
                 palette = bin(&mut self.cabac, &mut self.cx, PALETTE_MODE_FLAG_OFFSET) != 0;
             }
             if !palette && (!intra || log2_cb == self.sps.log2_min_cb_size) {
-                part_mode = self.parse_part_mode(intra, log2_cb)?;
+                part_mode = self.parse_part_mode(intra, log2_cb);
             }
         }
         PicInfo::fill4(
@@ -563,7 +569,7 @@ impl<'a, S: Sample> SliceDec<'a, S> {
             y0 as usize,
             cw,
             ch,
-            intra as u8,
+            u8::from(intra),
         );
         // Motion of an intra CU: none (TMVP treats it as unavailable). An
         // inter CU's prediction units cover it entirely and write their own.
@@ -691,7 +697,7 @@ impl<'a, S: Sample> SliceDec<'a, S> {
         // Residual.
         let mut rqt_root_cbf = true;
         if !pcm && !palette {
-            if !intra && !(part_mode == PartMode::P2Nx2N && self.last_pu_merged) && !skip {
+            if !(intra || skip || part_mode == PartMode::P2Nx2N && self.last_pu_merged) {
                 rqt_root_cbf =
                     bin(&mut self.cabac, &mut self.cx, NO_RESIDUAL_DATA_FLAG_OFFSET) != 0;
             } else if skip {
@@ -710,7 +716,7 @@ impl<'a, S: Sample> SliceDec<'a, S> {
             if rqt_root_cbf {
                 let intra_split = intra && part_mode == PartMode::PNxN;
                 let max_depth = if intra {
-                    self.sps.max_th_depth_intra + intra_split as u32
+                    self.sps.max_th_depth_intra + u32::from(intra_split)
                 } else {
                     self.sps.max_th_depth_inter
                 };
@@ -764,10 +770,10 @@ impl<'a, S: Sample> SliceDec<'a, S> {
         );
         // Bit 2: deblocking leaves a palette CU's samples alone (8.7.2.5.7 /
         // 8.7.2.5.8), SAO does not.
-        let exempt = ((pcm && self.sps.pcm.4) as u8)
-            | ((bypass as u8) << 1)
-            | (bypass as u8)
-            | ((palette as u8) << 2);
+        let exempt = u8::from(pcm && self.sps.pcm.4)
+            | (u8::from(bypass) << 1)
+            | u8::from(bypass)
+            | (u8::from(palette) << 2);
         if exempt != 0 {
             PicInfo::fill4(
                 &mut self.info.filter_exempt,
@@ -808,51 +814,51 @@ impl<'a, S: Sample> SliceDec<'a, S> {
         Ok(())
     }
 
-    fn parse_part_mode(&mut self, intra: bool, log2_cb: u32) -> Result<PartMode> {
+    fn parse_part_mode(&mut self, intra: bool, log2_cb: u32) -> PartMode {
         if bin(&mut self.cabac, &mut self.cx, PART_MODE_OFFSET) != 0 {
-            return Ok(PartMode::P2Nx2N);
+            return PartMode::P2Nx2N;
         }
         if intra {
-            return Ok(PartMode::PNxN);
+            return PartMode::PNxN;
         }
         let min = log2_cb == self.sps.log2_min_cb_size;
         if min {
             if bin(&mut self.cabac, &mut self.cx, PART_MODE_OFFSET + 1) != 0 {
-                return Ok(PartMode::P2NxN);
+                return PartMode::P2NxN;
             }
             if log2_cb == 3 {
-                return Ok(PartMode::PNx2N);
+                return PartMode::PNx2N;
             }
             if bin(&mut self.cabac, &mut self.cx, PART_MODE_OFFSET + 2) != 0 {
-                return Ok(PartMode::PNx2N);
+                return PartMode::PNx2N;
             }
-            return Ok(PartMode::PNxN);
+            return PartMode::PNxN;
         }
         if !self.sps.amp_enabled {
             if bin(&mut self.cabac, &mut self.cx, PART_MODE_OFFSET + 1) != 0 {
-                return Ok(PartMode::P2NxN);
+                return PartMode::P2NxN;
             }
-            return Ok(PartMode::PNx2N);
+            return PartMode::PNx2N;
         }
         if bin(&mut self.cabac, &mut self.cx, PART_MODE_OFFSET + 1) != 0 {
             // Horizontal.
             if bin(&mut self.cabac, &mut self.cx, PART_MODE_OFFSET + 3) != 0 {
-                return Ok(PartMode::P2NxN);
+                return PartMode::P2NxN;
             }
-            return Ok(if self.cabac.bypass() != 0 {
+            return if self.cabac.bypass() != 0 {
                 PartMode::P2NxnD
             } else {
                 PartMode::P2NxnU
-            });
+            };
         }
         if bin(&mut self.cabac, &mut self.cx, PART_MODE_OFFSET + 3) != 0 {
-            return Ok(PartMode::PNx2N);
+            return PartMode::PNx2N;
         }
-        Ok(if self.cabac.bypass() != 0 {
+        if self.cabac.bypass() != 0 {
             PartMode::PnRx2N
         } else {
             PartMode::PnLx2N
-        })
+        }
     }
 
     /// The three MPM candidates (8.4.2) for the PU at `(xp, yp)`.
@@ -869,7 +875,7 @@ impl<'a, S: Sample> SliceDec<'a, S> {
             if is_above && yn < ((yp >> self.sps.log2_ctb_size) << self.sps.log2_ctb_size) {
                 return 1;
             }
-            self.info.intra_mode[i] as u32
+            u32::from(self.info.intra_mode[i])
         };
         let a = cand(xp - 1, yp, false);
         let b = cand(xp, yp - 1, true);
@@ -976,6 +982,10 @@ impl<'a, S: Sample> SliceDec<'a, S> {
     // ------------------------------------------------------------------
 
     #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::verbose_bit_mask,
+        reason = "the mask is the fraction of a vector or a position"
+    )]
     fn prediction_unit(
         &mut self,
         x_cb: i32,
@@ -1020,7 +1030,9 @@ impl<'a, S: Sample> SliceDec<'a, S> {
                 // inter_pred_idc
                 let mut pred_idc = 0u32; // 0 L0, 1 L1, 2 BI
                 if self.hdr.slice_type == SliceType::B {
-                    if w + h != 12 {
+                    if w + h == 12 {
+                        pred_idc = bin(&mut self.cabac, &mut self.cx, INTER_PRED_IDC_OFFSET + 4);
+                    } else {
                         let depth = self.info.ct_depth[self.info.idx4(x_cb as usize, y_cb as usize)]
                             as usize;
                         if bin(&mut self.cabac, &mut self.cx, INTER_PRED_IDC_OFFSET + depth) != 0 {
@@ -1029,8 +1041,6 @@ impl<'a, S: Sample> SliceDec<'a, S> {
                             pred_idc =
                                 bin(&mut self.cabac, &mut self.cx, INTER_PRED_IDC_OFFSET + 4);
                         }
-                    } else {
-                        pred_idc = bin(&mut self.cabac, &mut self.cx, INTER_PRED_IDC_OFFSET + 4);
                     }
                 }
                 let mut c = Cand {
@@ -1082,7 +1092,7 @@ impl<'a, S: Sample> SliceDec<'a, S> {
                     c.mv[list] = if self.hdr.use_integer_mv || self.scc.is_cur(list, ri) {
                         // 8-98 – 8-101: whole-sample vectors, the
                         // difference in whole samples.
-                        let f = |p: i16, d: i16| ((((p as i32) >> 2) + d as i32) << 2) as i16;
+                        let f = |p: i16, d: i16| (((i32::from(p) >> 2) + i32::from(d)) << 2) as i16;
                         Mv::new(f(mvp.x, mvds[list].x), f(mvp.y, mvds[list].y))
                     } else {
                         // uLX = (mvpLX + mvdLX + 2^16) % 2^16 -> wrapping i16 add.
@@ -1144,9 +1154,9 @@ impl<'a, S: Sample> SliceDec<'a, S> {
                     ));
                 }
                 mi.ref_delta[list] = (self.refs.cur_poc - self.refs.pocs[list][ri])
-                    .clamp(i16::MIN as i32, i16::MAX as i32)
+                    .clamp(i32::from(i16::MIN), i32::from(i16::MAX))
                     as i16;
-                mi.flags |= (self.refs.long_term[list][ri] as u8) << list;
+                mi.flags |= u8::from(self.refs.long_term[list][ri]) << list;
             }
         }
         let (pw, ph) = (self.frame.width as i32, self.frame.height as i32);
@@ -1183,14 +1193,14 @@ impl<'a, S: Sample> SliceDec<'a, S> {
                 continue;
             }
             let mv = cand.mv[list];
-            let yi = y_pb + (mv.y as i32 >> 2);
+            let yi = y_pb + (i32::from(mv.y) >> 2);
             let need_l = yi + h + 4;
             // Chroma: eighth-sample vertical vector in chroma rows.
             let sh = self.sps.sub_wh().1 as i32;
             let mvcy = if sh == 2 {
-                mv.y as i32
+                i32::from(mv.y)
             } else {
-                mv.y as i32 * 2
+                i32::from(mv.y) * 2
             };
             let yci = (y_pb / sh) + (mvcy >> 3);
             let need_c = sh * (yci + h / sh + 2);
@@ -1331,7 +1341,7 @@ pub(crate) fn explicit_weighting(
     out
 }
 
-impl<'a, S: Sample> SliceDec<'a, S> {
+impl<S: Sample> SliceDec<'_, S> {
     fn parse_merge_idx(&mut self) -> usize {
         let max = self.hdr.max_num_merge_cand as usize;
         if max <= 1 {
@@ -1372,24 +1382,18 @@ impl<'a, S: Sample> SliceDec<'a, S> {
         let g0x = bin(&mut self.cabac, &mut self.cx, ABS_MVD_GREATER0_FLAG_OFFSET) != 0;
         let g0y = bin(&mut self.cabac, &mut self.cx, ABS_MVD_GREATER0_FLAG_OFFSET) != 0;
         // The generated table (FFmpeg element order) keeps greater1 at slot +1.
-        let g1x = if g0x {
-            bin(
+        let g1x = g0x
+            && bin(
                 &mut self.cabac,
                 &mut self.cx,
                 ABS_MVD_GREATER1_FLAG_OFFSET + 1,
-            ) != 0
-        } else {
-            false
-        };
-        let g1y = if g0y {
-            bin(
+            ) != 0;
+        let g1y = g0y
+            && bin(
                 &mut self.cabac,
                 &mut self.cx,
                 ABS_MVD_GREATER1_FLAG_OFFSET + 1,
-            ) != 0
-        } else {
-            false
-        };
+            ) != 0;
         let mut out = [0i32; 2];
         for (i, (g0, g1)) in [(g0x, g1x), (g0y, g1y)].iter().enumerate() {
             if !g0 {
@@ -1411,7 +1415,7 @@ impl<'a, S: Sample> SliceDec<'a, S> {
                         break;
                     }
                 }
-                v += self.cabac.bypass_bits(k) as i32;
+                v += self.cabac.bypass_bits_wide(k) as i32;
                 abs = v + 2;
             }
             let sign = self.cabac.bypass();
@@ -1504,7 +1508,7 @@ impl<'a, S: Sample> SliceDec<'a, S> {
                 bin(
                     &mut self.cabac,
                     &mut self.cx,
-                    CBF_LUMA_OFFSET + (depth == 0) as usize,
+                    CBF_LUMA_OFFSET + usize::from(depth == 0),
                 ) != 0
             } else {
                 true
@@ -1581,7 +1585,7 @@ impl<'a, S: Sample> SliceDec<'a, S> {
         // are gathered, transformed together (8.6.8) and only then added.
         if act {
             let nn = n * n;
-            for b in self.scc.act_res.iter_mut() {
+            for b in &mut self.scc.act_res {
                 b.clear();
                 b.resize(nn, 0);
             }
@@ -1589,7 +1593,7 @@ impl<'a, S: Sample> SliceDec<'a, S> {
         self.scc.act_capture = act;
         // Luma: intra prediction (per TB) then residual.
         if cu.intra {
-            let mode = self.info.intra_mode[self.info.idx4(x0 as usize, y0 as usize)] as u32;
+            let mode = u32::from(self.info.intra_mode[self.info.idx4(x0 as usize, y0 as usize)]);
             self.intra_predict_block(0, x0 as usize, y0 as usize, n, mode, cu.bypass);
         }
         // Cross-component prediction (4:4:4): chroma residuals borrow a scaled
@@ -1602,7 +1606,7 @@ impl<'a, S: Sample> SliceDec<'a, S> {
         }
         if cbf_luma {
             let mode = if cu.intra {
-                self.info.intra_mode[self.info.idx4(x0 as usize, y0 as usize)] as u32
+                u32::from(self.info.intra_mode[self.info.idx4(x0 as usize, y0 as usize)])
             } else {
                 0
             };
@@ -1631,7 +1635,7 @@ impl<'a, S: Sample> SliceDec<'a, S> {
                 // chroma modes).
                 let half = 1i32 << (cu.log2_cb - 1);
                 let pb = if cu.intra_split && cat == 3 {
-                    ((y0 - cu.y0 >= half) as usize) * 2 + (x0 - cu.x0 >= half) as usize
+                    usize::from(y0 - cu.y0 >= half) * 2 + usize::from(x0 - cu.x0 >= half)
                 } else {
                     0
                 };
@@ -1715,7 +1719,7 @@ impl<'a, S: Sample> SliceDec<'a, S> {
                     break;
                 }
             }
-            v += self.cabac.bypass_bits(k) as i32;
+            v += self.cabac.bypass_bits_wide(k) as i32;
             val += v;
         }
         if val != 0 && self.cabac.bypass() != 0 {
@@ -1874,7 +1878,7 @@ impl<'a, S: Sample> SliceDec<'a, S> {
                     .iter()
                     .step_by(4 / scale)
                     .enumerate()
-                    .map(|(i, &on)| (on as u32) << i)
+                    .map(|(i, &on)| u32::from(on) << i)
                     .sum()
             };
             let mut flags = 0;
@@ -1931,7 +1935,7 @@ impl<'a, S: Sample> SliceDec<'a, S> {
             let (bdy, bdc) = (self.sps.bit_depth_luma, self.sps.bit_depth_chroma);
             let mut coeffs = std::mem::take(&mut self.coeffs_wide);
             for (r, &l) in coeffs[..n * n].iter_mut().zip(&self.luma_res_wide) {
-                *r = ((res_scale as i64 * (((l as i64) << bdc) >> bdy)) >> 3) as i32;
+                *r = ((i64::from(res_scale) * ((i64::from(l) << bdc) >> bdy)) >> 3) as i32;
             }
             if self.scc.act_capture {
                 self.scc.act_res[c_idx].copy_from_slice(&coeffs[..n * n]);
@@ -1963,11 +1967,11 @@ impl<'a, S: Sample> SliceDec<'a, S> {
         }
         let (bdy, bdc) = (self.sps.bit_depth_luma, self.sps.bit_depth_chroma);
         for (r, &l) in coeffs[..n * n].iter_mut().zip(&self.luma_res) {
-            *r = ((res_scale * (((l as i32) << bdc) >> bdy)) >> 3).clamp(-32768, 32767) as i16;
+            *r = ((res_scale * ((i32::from(l) << bdc) >> bdy)) >> 3).clamp(-32768, 32767) as i16;
         }
         if self.scc.act_capture {
             for (d, &v) in self.scc.act_res[c_idx].iter_mut().zip(&coeffs[..n * n]) {
-                *d = v as i32;
+                *d = i32::from(v);
             }
             self.coeffs = coeffs;
             return;
@@ -2066,7 +2070,7 @@ impl<'a, S: Sample> SliceDec<'a, S> {
                 &mut self.cabac,
                 &mut self.cx,
                 &params,
-                &ResidualRange::PLAIN,
+                ResidualRange::PLAIN,
                 &mut coeffs,
             )?
         } else {
@@ -2074,7 +2078,7 @@ impl<'a, S: Sample> SliceDec<'a, S> {
                 &mut self.cabac,
                 &mut self.cx,
                 &params,
-                &ResidualRange::PLAIN,
+                ResidualRange::PLAIN,
                 &mut coeffs,
             )?
         };
@@ -2158,7 +2162,7 @@ impl<'a, S: Sample> SliceDec<'a, S> {
             // brought to the chroma depth first, `(rY << BitDepthC) >> BitDepthY`.
             let (bdy, bdc) = (self.sps.bit_depth_luma, self.sps.bit_depth_chroma);
             for (r, &l) in coeffs[..n * n].iter_mut().zip(&self.luma_res) {
-                *r = (*r as i32 + ((res_scale * (((l as i32) << bdc) >> bdy)) >> 3))
+                *r = (i32::from(*r) + ((res_scale * ((i32::from(l) << bdc) >> bdy)) >> 3))
                     .clamp(-32768, 32767) as i16;
             }
         }
@@ -2186,7 +2190,7 @@ impl<'a, S: Sample> SliceDec<'a, S> {
         }
         if self.scc.act_capture {
             for (d, &v) in self.scc.act_res[c_idx].iter_mut().zip(&coeffs[..n * n]) {
-                *d = v as i32;
+                *d = i32::from(v);
             }
         } else {
             (self.dsp.add_residual)(&mut plane.data[off..], stride, &coeffs, n, max);
@@ -2227,15 +2231,9 @@ impl<'a, S: Sample> SliceDec<'a, S> {
             coeffs.resize(1024, 0);
         }
         let ri = if self.sps.cabac_bypass_alignment() {
-            parse_residual::<i32, true>(&mut self.cabac, &mut self.cx, params, &range, &mut coeffs)?
+            parse_residual::<i32, true>(&mut self.cabac, &mut self.cx, params, range, &mut coeffs)?
         } else {
-            parse_residual::<i32, false>(
-                &mut self.cabac,
-                &mut self.cx,
-                params,
-                &range,
-                &mut coeffs,
-            )?
+            parse_residual::<i32, false>(&mut self.cabac, &mut self.cx, params, range, &mut coeffs)?
         };
         let ts = ri.transform_skip;
         let rotate = self.sps.ts_rotation() && log2 == 2 && cu.intra && (ts || cu.bypass);
@@ -2296,7 +2294,9 @@ impl<'a, S: Sample> SliceDec<'a, S> {
         if res_scale != 0 && self.luma_res_valid && self.luma_res_wide.len() == n * n {
             let (bdy, bdc) = (self.sps.bit_depth_luma, self.sps.bit_depth_chroma);
             for (r, &l) in coeffs[..n * n].iter_mut().zip(&self.luma_res_wide) {
-                *r = (*r as i64 + ((res_scale as i64 * (((l as i64) << bdc) >> bdy)) >> 3)) as i32;
+                *r = (i64::from(*r)
+                    + ((i64::from(res_scale) * ((i64::from(l) << bdc) >> bdy)) >> 3))
+                    as i32;
             }
         }
         let max = (1i32 << bd) - 1;
@@ -2380,13 +2380,16 @@ pub(crate) fn write_split_cu_flag(
     split: bool,
 ) {
     let mut inc = 0usize;
-    if nb.left_depth.is_some_and(|d| d as u32 > depth) {
+    if nb.left_depth.is_some_and(|d| u32::from(d) > depth) {
         inc += 1;
     }
-    if nb.above_depth.is_some_and(|d| d as u32 > depth) {
+    if nb.above_depth.is_some_and(|d| u32::from(d) > depth) {
         inc += 1;
     }
-    e.encode_decision(&mut cx.c[SPLIT_CODING_UNIT_FLAG_OFFSET + inc], split as u32);
+    e.encode_decision(
+        &mut cx.c[SPLIT_CODING_UNIT_FLAG_OFFSET + inc],
+        u32::from(split),
+    );
 }
 
 /// Write `cu_transquant_bypass_flag`: the inverse of the read at the top of
@@ -2402,13 +2405,16 @@ pub(crate) fn write_cu_transquant_bypass_flag(
     cx: &mut Contexts,
     bypass: bool,
 ) {
-    e.encode_decision(&mut cx.c[CU_TRANSQUANT_BYPASS_FLAG_OFFSET], bypass as u32);
+    e.encode_decision(
+        &mut cx.c[CU_TRANSQUANT_BYPASS_FLAG_OFFSET],
+        u32::from(bypass),
+    );
 }
 
 /// Write `part_mode` for an intra CU: the inverse of `parse_part_mode`
-/// with `intra` true — a single context-coded bin, 1 for 2Nx2N, 0 for NxN.
+/// with `intra` true — a single context-coded bin, 1 for 2Nx2N, 0 for `NxN`.
 /// Coded only when `log2_cb == log2_min_cb_size` (the reader does not read
-/// it otherwise, and infers 2Nx2N); NxN exists only there.
+/// it otherwise, and infers 2Nx2N); `NxN` exists only there.
 ///
 /// There is no `pred_mode_flag` writer: in an I slice the reader never
 /// reads one — intra is inferred — and inter slices are future work.
@@ -2418,12 +2424,12 @@ pub(crate) fn write_part_mode_intra(
     cx: &mut Contexts,
     nxn: bool,
 ) {
-    e.encode_decision(&mut cx.c[PART_MODE_OFFSET], !nxn as u32);
+    e.encode_decision(&mut cx.c[PART_MODE_OFFSET], u32::from(!nxn));
 }
 
 /// Write `prev_intra_luma_pred_flag` for one prediction unit. The reader
-/// reads all of a CU's flags (one per PU: one, or four for NxN) *before*
-/// any `mpm_idx` / `rem_intra_luma_pred_mode`, so a caller with NxN must
+/// reads all of a CU's flags (one per PU: one, or four for `NxN`) *before*
+/// any `mpm_idx` / `rem_intra_luma_pred_mode`, so a caller with `NxN` must
 /// call this four times and only then write the four payloads.
 ///
 /// Whether the PU's mode is one of its three MPM candidates — and which
@@ -2437,7 +2443,7 @@ pub(crate) fn write_prev_intra_luma_pred_flag(
     cx: &mut Contexts,
     prev: bool,
 ) {
-    e.encode_decision(&mut cx.c[PREV_INTRA_LUMA_PRED_FLAG_OFFSET], prev as u32);
+    e.encode_decision(&mut cx.c[PREV_INTRA_LUMA_PRED_FLAG_OFFSET], u32::from(prev));
 }
 
 /// Write `mpm_idx` (0..=2): truncated-unary bypass with cMax 2, the inverse
@@ -2468,7 +2474,7 @@ pub(crate) fn write_rem_intra_luma_pred_mode(e: &mut impl crate::cabac_enc::BinE
 /// Write `intra_chroma_pred_mode`'s binarisation: `syntax` is the coded
 /// value 0..=4, where 4 means "same as luma" (one context-coded 0) and
 /// 0..=3 select from Table 8-2 (a context-coded 1, then two bypass bits).
-/// One per CU, or one per PB in 4:4:4 NxN — the caller follows the
+/// One per CU, or one per PB in 4:4:4 `NxN` — the caller follows the
 /// reader's loop. [`intra_chroma_mode`] maps what this spells to the
 /// resulting `IntraPredModeC`; an encoder chooses the syntax and derives
 /// the mode through that one copy of the mapping.
@@ -2490,7 +2496,7 @@ pub(crate) fn write_intra_chroma_pred_mode(
 /// Write `split_transform_flag`: the inverse of the read at the top of
 /// `transform_tree`. Coded only when the reader would read it — `log2` at
 /// most the maximum TB size, above the minimum, depth below
-/// `MaxTrafoDepth`, and not the forced split of an NxN intra CU's first
+/// `MaxTrafoDepth`, and not the forced split of an `NxN` intra CU's first
 /// level — otherwise the split is inferred from those same conditions.
 /// The context depends only on the TB size.
 #[allow(dead_code)]
@@ -2502,7 +2508,7 @@ pub(crate) fn write_split_transform_flag(
 ) {
     e.encode_decision(
         &mut cx.c[SPLIT_TRANSFORM_FLAG_OFFSET + (5 - log2) as usize],
-        split as u32,
+        u32::from(split),
     );
 }
 
@@ -2523,7 +2529,7 @@ pub(crate) fn write_cbf_chroma(
 ) {
     e.encode_decision(
         &mut cx.c[CBF_CB_CR_OFFSET + trafo_depth as usize],
-        cbf as u32,
+        u32::from(cbf),
     );
 }
 
@@ -2543,8 +2549,8 @@ pub(crate) fn write_cbf_luma(
     cbf: bool,
 ) {
     e.encode_decision(
-        &mut cx.c[CBF_LUMA_OFFSET + (trafo_depth == 0) as usize],
-        cbf as u32,
+        &mut cx.c[CBF_LUMA_OFFSET + usize::from(trafo_depth == 0)],
+        u32::from(cbf),
     );
 }
 
@@ -2564,8 +2570,8 @@ pub(crate) fn write_cu_skip_flag(
     above_skip: Option<bool>,
     skip: bool,
 ) {
-    let inc = left_skip.unwrap_or(false) as usize + above_skip.unwrap_or(false) as usize;
-    e.encode_decision(&mut cx.c[SKIP_FLAG_OFFSET + inc], skip as u32);
+    let inc = usize::from(left_skip.unwrap_or(false)) + usize::from(above_skip.unwrap_or(false));
+    e.encode_decision(&mut cx.c[SKIP_FLAG_OFFSET + inc], u32::from(skip));
 }
 
 /// Write `pred_mode_flag` (1 = intra): present for every non-skipped CU of
@@ -2578,10 +2584,10 @@ pub(crate) fn write_pred_mode_flag(
     cx: &mut Contexts,
     intra: bool,
 ) {
-    e.encode_decision(&mut cx.c[PRED_MODE_FLAG_OFFSET], intra as u32);
+    e.encode_decision(&mut cx.c[PRED_MODE_FLAG_OFFSET], u32::from(intra));
 }
 
-/// Write `part_mode` for an inter CU: PART_2Nx2N only — the single
+/// Write `part_mode` for an inter CU: `PART_2Nx2N` only — the single
 /// context-coded 1 of `parse_part_mode`'s first bin. Unlike intra, an
 /// inter CU codes `part_mode` at every size. The other shapes go through
 /// [`write_part_mode_inter_at`], whose bins depend on the CB size and on
@@ -2605,19 +2611,19 @@ pub(crate) fn write_part_mode_inter(
 /// `amp_enabled_flag` is `amp`: the inverse of `parse_part_mode`'s inter
 /// arms (9.3.3.7, Table 9-43), bin for bin and context for context.
 ///
-/// - At the minimum CB: 2NxN is `01`; Nx2N is `00` at 8x8, where inter NxN
+/// - At the minimum CB: 2NxN is `01`; `Nx2N` is `00` at 8x8, where inter `NxN`
 ///   does not exist and the reader stops after two bins, and `001` above
-///   it, where `000` is NxN.
-/// - Above it without AMP: 2NxN `01`, Nx2N `00`.
+///   it, where `000` is `NxN`.
+/// - Above it without AMP: 2NxN `01`, `Nx2N` `00`.
 /// - Above it with AMP the second bin picks the direction and a third,
-///   in context 3, says whether the halves are equal: 2NxN `011`, Nx2N
+///   in context 3, says whether the halves are equal: 2NxN `011`, `Nx2N`
 ///   `001`; the unequal shapes then spend one bypass bin on which end the
 ///   quarter is at: 2NxnU `0100`, 2NxnD `0101`, nLx2N `0000`, nRx2N `0001`.
 ///
-/// So turning `amp_enabled_flag` on lengthens 2NxN and Nx2N by a bin at
+/// So turning `amp_enabled_flag` on lengthens 2NxN and `Nx2N` by a bin at
 /// every CB above the minimum, whether or not any AMP shape is chosen.
 /// The AMP shapes above the minimum only; the reader has no spelling for
-/// them at it, and none for inter NxN at 8x8.
+/// them at it, and none for inter `NxN` at 8x8.
 pub(crate) fn write_part_mode_inter_at(
     e: &mut impl crate::cabac_enc::BinEnc,
     cx: &mut Contexts,
@@ -2682,14 +2688,14 @@ pub(crate) fn write_merge_flag(
     cx: &mut Contexts,
     merge: bool,
 ) {
-    e.encode_decision(&mut cx.c[MERGE_FLAG_OFFSET], merge as u32);
+    e.encode_decision(&mut cx.c[MERGE_FLAG_OFFSET], u32::from(merge));
 }
 
 /// Write `merge_idx`: the inverse of `parse_merge_idx` — nothing at all
-/// when the slice's MaxNumMergeCand is 1 (the reader reads nothing and
+/// when the slice's `MaxNumMergeCand` is 1 (the reader reads nothing and
 /// infers 0); else one context-coded bin (idx != 0) and, above zero,
 /// `idx - 1` bypass ones then a bypass zero unless idx reached
-/// cMax = MaxNumMergeCand - 1. The cMax is the slice header's
+/// cMax = `MaxNumMergeCand` - 1. The cMax is the slice header's
 /// `five_minus_max_num_merge_cand` contract: writer and header must agree
 /// or every bin after the first mismatched index desyncs.
 #[allow(dead_code)]
@@ -2706,7 +2712,7 @@ pub(crate) fn write_merge_idx(
     if max_num_merge_cand <= 1 {
         return;
     }
-    e.encode_decision(&mut cx.c[MERGE_IDX_OFFSET], (idx != 0) as u32);
+    e.encode_decision(&mut cx.c[MERGE_IDX_OFFSET], u32::from(idx != 0));
     for _ in 1..idx {
         e.encode_bypass(1);
     }
@@ -2765,13 +2771,13 @@ pub(crate) fn write_inter_pred_idc(
         );
         e.encode_decision(
             &mut cx.c[INTER_PRED_IDC_OFFSET + ct_depth as usize],
-            (idc == 2) as u32,
+            u32::from(idc == 2),
         );
         if idc == 2 {
             return;
         }
     }
-    e.encode_decision(&mut cx.c[INTER_PRED_IDC_OFFSET + 4], (idc == 1) as u32);
+    e.encode_decision(&mut cx.c[INTER_PRED_IDC_OFFSET + 4], u32::from(idc == 1));
 }
 
 /// Write `ref_idx_l0` / `ref_idx_l1` (one shared context pair): the
@@ -2812,15 +2818,21 @@ pub(crate) fn write_ref_idx(
 /// the bypass sign. A zero component carries no sign bin.
 #[allow(dead_code)]
 pub(crate) fn write_mvd(e: &mut impl crate::cabac_enc::BinEnc, cx: &mut Contexts, mvd: Mv) {
-    let ax = (mvd.x as i32).unsigned_abs();
-    let ay = (mvd.y as i32).unsigned_abs();
-    e.encode_decision(&mut cx.c[ABS_MVD_GREATER0_FLAG_OFFSET], (ax > 0) as u32);
-    e.encode_decision(&mut cx.c[ABS_MVD_GREATER0_FLAG_OFFSET], (ay > 0) as u32);
+    let ax = i32::from(mvd.x).unsigned_abs();
+    let ay = i32::from(mvd.y).unsigned_abs();
+    e.encode_decision(&mut cx.c[ABS_MVD_GREATER0_FLAG_OFFSET], u32::from(ax > 0));
+    e.encode_decision(&mut cx.c[ABS_MVD_GREATER0_FLAG_OFFSET], u32::from(ay > 0));
     if ax > 0 {
-        e.encode_decision(&mut cx.c[ABS_MVD_GREATER1_FLAG_OFFSET + 1], (ax > 1) as u32);
+        e.encode_decision(
+            &mut cx.c[ABS_MVD_GREATER1_FLAG_OFFSET + 1],
+            u32::from(ax > 1),
+        );
     }
     if ay > 0 {
-        e.encode_decision(&mut cx.c[ABS_MVD_GREATER1_FLAG_OFFSET + 1], (ay > 1) as u32);
+        e.encode_decision(
+            &mut cx.c[ABS_MVD_GREATER1_FLAG_OFFSET + 1],
+            u32::from(ay > 1),
+        );
     }
     for (a, neg) in [(ax, mvd.x < 0), (ay, mvd.y < 0)] {
         if a == 0 {
@@ -2841,7 +2853,7 @@ pub(crate) fn write_mvd(e: &mut impl crate::cabac_enc::BinEnc, cx: &mut Contexts
             e.encode_bypass(0);
             e.encode_bypass_bits(k, rem);
         }
-        e.encode_bypass(neg as u32);
+        e.encode_bypass(u32::from(neg));
     }
 }
 
@@ -2849,12 +2861,12 @@ pub(crate) fn write_mvd(e: &mut impl crate::cabac_enc::BinEnc, cx: &mut Contexts
 /// two AMVP candidates the decoder should add the mvd to.
 #[allow(dead_code)]
 pub(crate) fn write_mvp_flag(e: &mut impl crate::cabac_enc::BinEnc, cx: &mut Contexts, flag: bool) {
-    e.encode_decision(&mut cx.c[MVP_LX_FLAG_OFFSET], flag as u32);
+    e.encode_decision(&mut cx.c[MVP_LX_FLAG_OFFSET], u32::from(flag));
 }
 
 /// Write `rqt_root_cbf`. Present exactly when the reader reads it —
 /// `coding_unit`'s condition: the CU is inter, not skipped, and not a
-/// merged PART_2Nx2N. A skipped CU infers false (no residual, no tree); a
+/// merged `PART_2Nx2N`. A skipped CU infers false (no residual, no tree); a
 /// merged 2Nx2N infers *true*, so its transform tree always follows —
 /// which is why a zero-residual merge is spelled as a skip, never as a
 /// merge with an empty tree (the depth-0 leaf would then infer
@@ -2865,7 +2877,7 @@ pub(crate) fn write_rqt_root_cbf(
     cx: &mut Contexts,
     cbf: bool,
 ) {
-    e.encode_decision(&mut cx.c[NO_RESIDUAL_DATA_FLAG_OFFSET], cbf as u32);
+    e.encode_decision(&mut cx.c[NO_RESIDUAL_DATA_FLAG_OFFSET], u32::from(cbf));
 }
 
 /// Write `cu_qp_delta_abs` and `cu_qp_delta_sign_flag`: the inverse of the
@@ -2914,7 +2926,7 @@ pub(crate) fn write_cu_qp_delta(
         e.encode_bypass_bits(k, rem);
     }
     if abs != 0 {
-        e.encode_bypass((val < 0) as u32);
+        e.encode_bypass(u32::from(val < 0));
     }
 }
 
@@ -3093,7 +3105,7 @@ pub(crate) fn write_sao(
                 0,
                 "offset {v} is not a multiple of the SAO offset scale"
             );
-            *a = (v / unit).unsigned_abs() as u32;
+            *a = u32::from((v / unit).unsigned_abs());
             debug_assert!(
                 *a <= sctx.cmax,
                 "sao_offset_abs {a} above cMax {}",
@@ -3212,7 +3224,7 @@ pub struct CuCtx {
     pub intra_split: bool,
     /// `MaxTrafoDepth`.
     pub max_depth: u32,
-    /// `IntraPredModeC` per prediction block (all equal unless 4:4:4 NxN).
+    /// `IntraPredModeC` per prediction block (all equal unless 4:4:4 `NxN`).
     pub chroma_modes: [u32; 4],
     /// `intra_chroma_pred_mode` syntax per prediction block (4 = from luma).
     pub chroma_syntax: [u32; 4],
@@ -3261,6 +3273,10 @@ mod write_round_trip {
     /// z-scan availability test's role (a 4x4 is available exactly when an
     /// earlier CU or PU wrote it — one slice, one tile, raster CTBs), and
     /// `ct_depth` / `intra_mode` mirror the arrays of the same names.
+    #[allow(
+        clippy::struct_excessive_bools,
+        reason = "state of the syntax, one flag per variable"
+    )]
     struct CtuWriter {
         pw: i32,
         ph: i32,
@@ -3286,8 +3302,8 @@ mod write_round_trip {
         p_slice: bool,
         /// `num_ref_idx_l0_active`: `ref_idx` is spelled only above one.
         nref: u32,
-        /// `MaxNumMergeCand`, from the header's five_minus field — the
-        /// merge_idx cMax contract.
+        /// `MaxNumMergeCand`, from the header's `five_minus` field — the
+        /// `merge_idx` cMax contract.
         max_merge: u32,
         /// `max_transform_hierarchy_depth_inter`.
         max_depth_inter: u32,
@@ -3377,8 +3393,8 @@ mod write_round_trip {
             let (xq, yq) = self.qg;
             let ctb_x0 = (xq >> self.log2_ctb) << self.log2_ctb;
             let ctb_y0 = (yq >> self.log2_ctb) << self.log2_ctb;
-            let qa = (xq > ctb_x0).then(|| self.exp_qp[self.idx4(xq - 1, yq)] as i32);
-            let qb = (yq > ctb_y0).then(|| self.exp_qp[self.idx4(xq, yq - 1)] as i32);
+            let qa = (xq > ctb_x0).then(|| i32::from(self.exp_qp[self.idx4(xq - 1, yq)]));
+            let qb = (yq > ctb_y0).then(|| i32::from(self.exp_qp[self.idx4(xq, yq - 1)]));
             qp_y_pred_from(qa, qb, self.qg_qp_prev)
         }
 
@@ -3562,7 +3578,7 @@ mod write_round_trip {
                 if is_above && yn < ((yp >> self.log2_ctb) << self.log2_ctb) {
                     return 1;
                 }
-                self.intra_mode[i] as u32
+                u32::from(self.intra_mode[i])
             };
             let a = cand(xp - 1, yp, false);
             let b = cand(xp, yp - 1, true);
@@ -3649,9 +3665,9 @@ mod write_round_trip {
         }
 
         /// One CU of a P slice, in `coding_unit`'s exact order: the skip
-        /// flag (always), then merge_idx for a skip; else pred_mode_flag
-        /// and either the intra body or the 2Nx2N inter PU — merge_flag,
-        /// merge_idx or ref_idx / mvd / mvp_l0_flag — then rqt_root_cbf
+        /// flag (always), then `merge_idx` for a skip; else `pred_mode_flag`
+        /// and either the intra body or the 2Nx2N inter PU — `merge_flag`,
+        /// `merge_idx` or `ref_idx` / mvd / `mvp_l0_flag` — then `rqt_root_cbf`
         /// where the reader reads it (never for a merged 2Nx2N, whose tree
         /// is inferred present) and the transform tree.
         fn p_cu(
@@ -3674,7 +3690,7 @@ mod write_round_trip {
                 y0 as usize,
                 n as usize,
                 n as usize,
-                skip as u8,
+                u8::from(skip),
             );
             if skip {
                 PicInfo::fill4(
@@ -3860,7 +3876,7 @@ mod write_round_trip {
             let chroma_mode = intra_chroma_mode(1, modes[0], csyn);
             // rqt_root_cbf is not coded for intra CUs; the tree follows.
             let intra_split = nxn;
-            let max_depth = self.max_depth_intra + intra_split as u32;
+            let max_depth = self.max_depth_intra + u32::from(intra_split);
             self.tt(
                 e,
                 x0,
@@ -4008,7 +4024,7 @@ mod write_round_trip {
             }
             if cbf_luma {
                 let scan = if intra {
-                    let mode = self.intra_mode[self.idx4(x0, y0)] as u32;
+                    let mode = u32::from(self.intra_mode[self.idx4(x0, y0)]);
                     crate::hevc::residual::residual_scan_idx(true, log2, 0, 1, mode)
                 } else {
                     0
@@ -4096,7 +4112,7 @@ mod write_round_trip {
                         }
                     }
                     3 => {
-                        for v in c.iter_mut() {
+                        for v in &mut c {
                             *v = [0, 1, -1, 2, -2, 3, -3, 4][self.rng.below(8) as usize];
                         }
                     }
@@ -4122,7 +4138,7 @@ mod write_round_trip {
                     }
                 }
                 if bypass && self.rng.chance(60) {
-                    for v in c.iter_mut() {
+                    for v in &mut c {
                         if self.rng.chance(25) {
                             let m = 128 + self.rng.below(128) as i16;
                             *v = if self.rng.chance(50) { -m } else { m };
@@ -4269,7 +4285,7 @@ mod write_round_trip {
         let wc = sps.pic_width_in_ctbs() as usize;
         let hc = sps.pic_height_in_ctbs() as usize;
         let mut w = BitWriter::new();
-        w.bits(8, ((NAL_IDR_N_LP as u32) & 0x3f) << 1);
+        w.bits(8, (u32::from(NAL_IDR_N_LP) & 0x3f) << 1);
         w.bits(8, 1); // nuh_layer_id 0, nuh_temporal_id_plus1 1
         // Both switches on when SAO is under test, so the reader walks
         // all three components and every inheritance rule is exercised.
@@ -4342,7 +4358,7 @@ mod write_round_trip {
                     write_sao(&mut e, &mut wr.cx, &sctx, &nb, merges[ctb], &want[ctb]);
                 }
                 wr.write_ctu(&mut e, ctb, wc);
-                e.encode_terminate((ctb == wc * hc - 1) as u32);
+                e.encode_terminate(u32::from(ctb == wc * hc - 1));
             }
         }
         w.align_zero();
@@ -4429,7 +4445,7 @@ mod write_round_trip {
             intra: IntraScratch::default(),
             warnings: 0,
             trace: TraceCfg::default(),
-            scc: Default::default(),
+            scc: SccDec::default(),
             #[cfg(feature = "gpu")]
             recorder: None,
         };
@@ -4550,7 +4566,7 @@ mod write_round_trip {
         }
     }
 
-    /// Several CTUs: the neighbour contexts (split_cu_flag's depth
+    /// Several CTUs: the neighbour contexts (`split_cu_flag`'s depth
     /// comparison, the MPM lists' above-CTB-row rule) cross CTB borders.
     #[test]
     fn round_trips_multiple_ctus() {
@@ -4624,9 +4640,9 @@ mod write_round_trip {
     /// `used_by_curr_pic_s0_flag` 1 — each reference one picture below the
     /// previous); `num_ref_idx_active_override_flag` 1 with
     /// `num_ref_idx_l0_active_minus1`; and `five_minus_max_num_merge_cand`
-    /// (the merge_idx cMax contract). Everything else this encoder's
+    /// (the `merge_idx` cMax contract). Everything else this encoder's
     /// parameter sets switch off: SAO, TMVP, long-term references, list
-    /// modification, cabac_init, weighting, chroma QP offsets, deblocking
+    /// modification, `cabac_init`, weighting, chroma QP offsets, deblocking
     /// override.
     fn write_p_header(
         w: &mut BitWriter,
@@ -4636,7 +4652,7 @@ mod write_round_trip {
         nref: u32,
         max_merge: u32,
     ) {
-        w.bits(8, ((NAL_TRAIL_R as u32) & 0x3f) << 1);
+        w.bits(8, (u32::from(NAL_TRAIL_R) & 0x3f) << 1);
         w.bits(8, 1); // nuh_layer_id 0, nuh_temporal_id_plus1 1
         w.flag(true); // first_slice_segment_in_pic_flag
         w.ue(0); // slice_pic_parameter_set_id
@@ -4750,7 +4766,7 @@ mod write_round_trip {
             intra: IntraScratch::default(),
             warnings: 0,
             trace: TraceCfg::default(),
-            scc: Default::default(),
+            scc: SccDec::default(),
             #[cfg(feature = "gpu")]
             recorder: None,
         };
@@ -4774,7 +4790,7 @@ mod write_round_trip {
 
     /// Write a whole random P slice with the production writers, decode
     /// it with the production slice decoder, and require every stored map
-    /// — skip, pred_mode, CtDepth, luma cbf, the intra modes of the
+    /// — skip, `pred_mode`, `CtDepth`, luma cbf, the intra modes of the
     /// intra-in-P CUs, the QP map — plus the entire context state to come
     /// back. Motion *values* are checked by the scripted tests below,
     /// because merge and AMVP derive them from decoded neighbour state the
@@ -4827,7 +4843,7 @@ mod write_round_trip {
             let mut e = CabacEncoder::new(&mut w);
             for ctb in 0..wc * hc {
                 wr.write_ctu(&mut e, ctb, wc);
-                e.encode_terminate((ctb == wc * hc - 1) as u32);
+                e.encode_terminate(u32::from(ctb == wc * hc - 1));
             }
         }
         w.align_zero();
@@ -4890,7 +4906,7 @@ mod write_round_trip {
     /// contexts afterwards.
     ///
     /// Intra slices; P slices, where skipped and root-cbf-0 CUs carry no
-    /// delta and keep the running QpY; bypass CUs, which still carry a
+    /// delta and keep the running `QpY`; bypass CUs, which still carry a
     /// delta when they have cbfs (scaling never runs, the syntax is
     /// present); SAO alongside; and partial CTBs. The group is the CTB
     /// (`diff_cu_qp_delta_depth` 0), the one geometry the encoder codes
@@ -4941,7 +4957,7 @@ mod write_round_trip {
         let mvds: [(i16, i16); 9] = [
             (0, 0), (1, 0), (0, -1), (1, -1), (-2, 2), (7, -3), (-9, 10), (100, -1000), (32767, -32767),
         ];
-        for &(mx, my) in mvds.iter() {
+        for &(mx, my) in &mvds {
             for (nref, ri) in [(1u32, 0u32), (2, 1), (4, 3)] {
                 scripted_amvp(mx, my, nref, ri);
             }
@@ -5013,10 +5029,10 @@ mod write_round_trip {
     /// Two CTUs: the first an AMVP CU with a distinctive mvd, the second a
     /// merge — then, separately, a skip — at index 0, whose first spatial
     /// candidate is the left CU's motion. The second CU's decoded motion
-    /// must equal the first's: merge_flag, merge_idx, cu_skip_flag and the
+    /// must equal the first's: `merge_flag`, `merge_idx`, `cu_skip_flag` and the
     /// candidate wiring checked by value. The merge variant also walks the
-    /// inferred-cbf_luma path: a merged 2Nx2N reads no rqt_root_cbf, its
-    /// depth-0 leaf has both chroma cbfs 0, so cbf_luma is inferred 1 and
+    /// inferred-cbf_luma path: a merged 2Nx2N reads no `rqt_root_cbf`, its
+    /// depth-0 leaf has both chroma cbfs 0, so `cbf_luma` is inferred 1 and
     /// the leaf must carry real luma coefficients.
     /// The hand-written B slice segment header, the B sibling of
     /// [`write_p_header`]. The production `write_slice_header` cannot spell
@@ -5057,7 +5073,7 @@ mod write_round_trip {
         max_merge: u32,
         mvd_l1_zero: bool,
     ) {
-        w.bits(8, ((NAL_TRAIL_R as u32) & 0x3f) << 1);
+        w.bits(8, (u32::from(NAL_TRAIL_R) & 0x3f) << 1);
         w.bits(8, 1); // nuh_layer_id 0, nuh_temporal_id_plus1 1
         w.flag(true); // first_slice_segment_in_pic_flag
         w.ue(0); // slice_pic_parameter_set_id
@@ -5192,7 +5208,7 @@ mod write_round_trip {
             intra: IntraScratch::default(),
             warnings: 0,
             trace: TraceCfg::default(),
-            scc: Default::default(),
+            scc: SccDec::default(),
             #[cfg(feature = "gpu")]
             recorder: None,
         };
@@ -5244,13 +5260,13 @@ mod write_round_trip {
     /// debug-asserts exactly that. So the misreading this writer's
     /// docblock warns about ("coded only when B and `w + h != 12`", which
     /// would emit nothing here) is invisible to every round trip that
-    /// exists, and stays invisible until AMP or NxN can be coded. A
+    /// exists, and stays invisible until AMP or `NxN` can be coded. A
     /// mutation test proved that: seeding the early return that the
     /// misreading implies leaves the round trip green.
     ///
     /// What is observable without a reader is the context array. Writing
     /// the element must advance the `+4` context and leave the four
-    /// CtDepth contexts alone; the misreading advances nothing at all.
+    /// `CtDepth` contexts alone; the misreading advances nothing at all.
     /// That is weaker than a round trip and it is the strongest check
     /// available until the geometry exists — recorded here rather than
     /// left as a silent gap.
@@ -5479,7 +5495,7 @@ mod write_round_trip {
                 let skip_map: Vec<u8> = dec.info.skip[..].to_vec();
                 for y4 in 0..8usize {
                     for x4 in 0..16usize {
-                        let want = (skip && x4 >= 8) as u8;
+                        let want = u8::from(skip && x4 >= 8);
                         assert_eq!(
                             skip_map[y4 * dec.info.w4 + x4],
                             want,

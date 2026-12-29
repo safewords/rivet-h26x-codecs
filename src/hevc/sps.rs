@@ -145,33 +145,7 @@ pub fn parse_scaling_list_data(r: &mut BitReader) -> Result<ScalingList> {
         let mut matrix_id = 0usize;
         while matrix_id < 6 {
             let pred_mode_flag = r.flag();
-            if !pred_mode_flag {
-                let delta = r.ue() as usize * step;
-                if delta == 0 {
-                    // Default list.
-                    sl.lists[size_id][matrix_id] = if size_id == 0 {
-                        [16u8; 64]
-                    } else if matrix_id < 3 {
-                        DEFAULT_SCALING_INTRA
-                    } else {
-                        DEFAULT_SCALING_INTER
-                    };
-                    if size_id >= 2 {
-                        sl.dc[size_id - 2][matrix_id] = 16;
-                    }
-                } else {
-                    if delta > matrix_id {
-                        return Err(Error::bitstream(
-                            "scaling_list_pred_matrix_id_delta out of range",
-                        ));
-                    }
-                    let ref_id = matrix_id - delta;
-                    sl.lists[size_id][matrix_id] = sl.lists[size_id][ref_id];
-                    if size_id >= 2 {
-                        sl.dc[size_id - 2][matrix_id] = sl.dc[size_id - 2][ref_id];
-                    }
-                }
-            } else {
+            if pred_mode_flag {
                 let coef_num = 64.min(1 << (4 + (size_id << 1)));
                 let mut next: i32 = 8;
                 if size_id > 1 {
@@ -198,6 +172,32 @@ pub fn parse_scaling_list_data(r: &mut BitReader) -> Result<ScalingList> {
                     list[pos] = next as u8;
                 }
                 sl.lists[size_id][matrix_id] = list;
+            } else {
+                let delta = r.ue() as usize * step;
+                if delta == 0 {
+                    // Default list.
+                    sl.lists[size_id][matrix_id] = if size_id == 0 {
+                        [16u8; 64]
+                    } else if matrix_id < 3 {
+                        DEFAULT_SCALING_INTRA
+                    } else {
+                        DEFAULT_SCALING_INTER
+                    };
+                    if size_id >= 2 {
+                        sl.dc[size_id - 2][matrix_id] = 16;
+                    }
+                } else {
+                    if delta > matrix_id {
+                        return Err(Error::bitstream(
+                            "scaling_list_pred_matrix_id_delta out of range",
+                        ));
+                    }
+                    let ref_id = matrix_id - delta;
+                    sl.lists[size_id][matrix_id] = sl.lists[size_id][ref_id];
+                    if size_id >= 2 {
+                        sl.dc[size_id - 2][matrix_id] = sl.dc[size_id - 2][ref_id];
+                    }
+                }
             }
             matrix_id += step;
         }
@@ -483,8 +483,8 @@ fn parse_hrd(r: &mut BitReader, common_inf: bool, max_sub_layers_minus1: u32) ->
             // wins.
             if let Some((br, cs, cbr)) = first {
                 out = Some(Hrd {
-                    bit_rate: ((br as u64) + 1) << (6 + bit_rate_scale),
-                    cpb_size: ((cs as u64) + 1) << (4 + cpb_size_scale),
+                    bit_rate: (u64::from(br) + 1) << (6 + bit_rate_scale),
+                    cpb_size: (u64::from(cs) + 1) << (4 + cpb_size_scale),
                     cbr,
                     initial_delay_length: initial_len,
                     removal_delay_length: removal_len,
@@ -568,6 +568,10 @@ fn parse_vui(r: &mut BitReader, max_sub_layers_minus1: u32) -> Vui {
 
 /// A parsed SPS.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "flags of the syntax, each coded by itself"
+)]
 pub struct Sps {
     /// `sps_seq_parameter_set_id`.
     pub id: u32,
@@ -601,7 +605,7 @@ pub struct Sps {
     pub max_latency_increase_plus1: u32,
     /// `log2_min_luma_coding_block_size_minus3 + 3`.
     pub log2_min_cb_size: u32,
-    /// `log2_min_cb_size + log2_diff_max_min_luma_coding_block_size` (= CtbLog2SizeY).
+    /// `log2_min_cb_size + log2_diff_max_min_luma_coding_block_size` (= `CtbLog2SizeY`).
     pub log2_ctb_size: u32,
     /// `log2_min_luma_transform_block_size_minus2 + 2`.
     pub log2_min_tb_size: u32,
@@ -670,49 +674,60 @@ impl Sps {
         self.range_ext.is_some_and(|f| f[i])
     }
     /// `transform_skip_rotation_enabled_flag`.
+    #[must_use]
     pub fn ts_rotation(&self) -> bool {
         self.rext(0)
     }
     /// `transform_skip_context_enabled_flag`.
+    #[must_use]
     pub fn ts_context(&self) -> bool {
         self.rext(1)
     }
     /// `implicit_rdpcm_enabled_flag`.
+    #[must_use]
     pub fn implicit_rdpcm(&self) -> bool {
         self.rext(2)
     }
     /// `explicit_rdpcm_enabled_flag`.
+    #[must_use]
     pub fn explicit_rdpcm(&self) -> bool {
         self.rext(3)
     }
     /// `extended_precision_processing_flag`.
+    #[must_use]
     pub fn extended_precision(&self) -> bool {
         self.rext(4)
     }
     /// `intra_smoothing_disabled_flag`.
+    #[must_use]
     pub fn intra_smoothing_disabled(&self) -> bool {
         self.rext(5)
     }
     /// `high_precision_offsets_enabled_flag`.
+    #[must_use]
     pub fn high_precision_offsets(&self) -> bool {
         self.rext(6)
     }
     /// `persistent_rice_adaptation_enabled_flag`.
+    #[must_use]
     pub fn persistent_rice(&self) -> bool {
         self.rext(7)
     }
     /// `cabac_bypass_alignment_enabled_flag`.
+    #[must_use]
     pub fn cabac_bypass_alignment(&self) -> bool {
         self.rext(8)
     }
 
     /// `palette_mode_enabled_flag` (false without the SCC extension).
+    #[must_use]
     pub fn palette_mode(&self) -> bool {
         self.scc.as_ref().is_some_and(|s| s.palette_mode)
     }
 
     /// `intra_boundary_filtering_disabled_flag` (false without the SCC
     /// extension).
+    #[must_use]
     pub fn intra_boundary_filtering_disabled(&self) -> bool {
         self.scc
             .as_ref()
@@ -720,6 +735,7 @@ impl Sps {
     }
 
     /// `motion_vector_resolution_control_idc` (0 without the SCC extension).
+    #[must_use]
     pub fn mv_resolution_control_idc(&self) -> u32 {
         self.scc.as_ref().map_or(0, |s| s.mv_resolution_control_idc)
     }
@@ -731,11 +747,13 @@ impl Sps {
     /// outgrows `i16` at 16 — and under `extended_precision_processing_flag`,
     /// which widens the coefficient range to `Max(15, BitDepth + 6)` bits.
     /// Everything at 8–12 bits stays on the `i16` kernels.
+    #[must_use]
     pub fn wide_pipeline(&self) -> bool {
         self.extended_precision() || self.bit_depth_luma > 12 || self.bit_depth_chroma > 12
     }
 
     /// `log2TransformRange` of a component of `bit_depth` bits (7.4.3.2.2).
+    #[must_use]
     pub fn log2_transform_range(&self, bit_depth: u32) -> u32 {
         if self.extended_precision() {
             15.max(bit_depth + 6)
@@ -746,6 +764,7 @@ impl Sps {
 
     /// `ChromaArrayType`: the chroma format, or 0 when the colour planes
     /// are coded separately.
+    #[must_use]
     pub fn chroma_array_type(&self) -> u32 {
         if self.separate_colour_plane {
             0
@@ -755,6 +774,7 @@ impl Sps {
     }
 
     /// `(SubWidthC, SubHeightC)`.
+    #[must_use]
     pub fn sub_wh(&self) -> (usize, usize) {
         match self.chroma_array_type() {
             1 => (2, 2),
@@ -764,6 +784,7 @@ impl Sps {
     }
 
     /// The picture's chroma format.
+    #[must_use]
     pub fn chroma_format(&self) -> crate::picture::ChromaFormat {
         use crate::picture::ChromaFormat;
         match self.chroma_array_type() {
@@ -775,23 +796,33 @@ impl Sps {
     }
 
     /// `CtbSizeY`.
+    #[must_use]
     pub fn ctb_size(&self) -> u32 {
         1 << self.log2_ctb_size
     }
     /// `PicWidthInCtbsY`.
+    #[must_use]
     pub fn pic_width_in_ctbs(&self) -> u32 {
         self.width.div_ceil(self.ctb_size())
     }
     /// `PicHeightInCtbsY`.
+    #[must_use]
     pub fn pic_height_in_ctbs(&self) -> u32 {
         self.height.div_ceil(self.ctb_size())
     }
     /// `MaxPicOrderCntLsb`.
+    #[must_use]
     pub fn max_poc_lsb(&self) -> i32 {
         1 << self.log2_max_poc_lsb
     }
 
     /// Parse an SPS RBSP.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Bitstream`] if a syntax element is out of its range,
+    /// [`Error::Unsupported`] if a 3D extension stands before a screen content
+    /// one.
     pub fn parse(rbsp: &[u8]) -> Result<Sps> {
         let mut r = BitReader::new(rbsp);
         let vps_id = r.bits(4);
@@ -931,7 +962,7 @@ impl Sps {
             r.bits(4); // sps_extension_4bits
             if range {
                 let mut f = [false; 9];
-                for x in f.iter_mut() {
+                for x in &mut f {
                     *x = r.flag();
                 }
                 range_ext = Some(f);
@@ -1038,7 +1069,7 @@ fn parse_sps_scc(
                 } else {
                     bit_depth_chroma
                 };
-                for e in init.iter_mut() {
+                for e in &mut init {
                     e[comp] = r.bits(bits) as u16;
                 }
             }
@@ -1070,18 +1101,18 @@ mod vui_signal_type_tests {
     }
 
     /// The x265 4.2 command line on a 64x64 raw source (`tools/synth_source.py detail`),
-    /// `--sar 1:1 --range full` and no other colour option. MediaInfo reads
-    /// full range and no colour description: video_signal_type_present_flag=1
-    /// video_full_range_flag=1 colour_description_present_flag=0.
+    /// `--sar 1:1 --range full` and no other colour option. `MediaInfo` reads
+    /// full range and no colour description: `video_signal_type_present_flag=1`
+    /// `video_full_range_flag=1` `colour_description_present_flag=0`.
     const FULL_RANGE_ONLY: &[u8] = &[
         0x42, 0x01, 0x01, 0x01, 0x60, 0x00, 0x00, 0x03, 0x00, 0x90, 0x00, 0x00, 0x03, 0x00, 0x00,
         0x03, 0x00, 0x1e, 0xa0, 0x20, 0x81, 0x05, 0x96, 0x56, 0x69, 0x24, 0xca, 0xf0, 0x16, 0xc0,
         0x80, 0x00, 0x01, 0xf4, 0x00, 0x00, 0x30, 0xd4, 0x04,
     ];
     /// The same encode with `--range limited`: the video signal type is
-    /// signalled, limited range (MediaInfo: Limited).
-    /// video_signal_type_present_flag=1 video_full_range_flag=0
-    /// colour_description_present_flag=0.
+    /// signalled, limited range (`MediaInfo`: Limited).
+    /// `video_signal_type_present_flag=1` `video_full_range_flag=0`
+    /// `colour_description_present_flag=0`.
     const LIMITED_RANGE_ONLY: &[u8] = &[
         0x42, 0x01, 0x01, 0x01, 0x60, 0x00, 0x00, 0x03, 0x00, 0x90, 0x00, 0x00, 0x03, 0x00, 0x00,
         0x03, 0x00, 0x1e, 0xa0, 0x20, 0x81, 0x05, 0x96, 0x56, 0x69, 0x24, 0xca, 0xf0, 0x16, 0x80,
@@ -1103,14 +1134,14 @@ mod vui_signal_type_tests {
         assert_eq!(v.colour_description, None);
     }
 
-    /// The same encode with `--sar 64:45`: `aspect_ratio_idc` 255 (MediaInfo:
+    /// The same encode with `--sar 64:45`: `aspect_ratio_idc` 255 (`MediaInfo`:
     /// 1.422).
     const SAR_EXTENDED: &[u8] = &[
         0x42, 0x01, 0x01, 0x01, 0x60, 0x00, 0x00, 0x03, 0x00, 0x90, 0x00, 0x00, 0x03, 0x00, 0x00,
         0x03, 0x00, 0x1e, 0xa0, 0x20, 0x81, 0x05, 0x96, 0x56, 0x69, 0x24, 0xca, 0xff, 0xf0, 0x04,
         0x00, 0x02, 0xd0, 0x10, 0x00, 0x00, 0x3e, 0x80, 0x00, 0x06, 0x1a, 0x80, 0x80,
     ];
-    /// The same with `--sar 4:3`, Table E-1's idc 14 (MediaInfo: 1.333).
+    /// The same with `--sar 4:3`, Table E-1's idc 14 (`MediaInfo`: 1.333).
     const SAR_TABLE_IDC: &[u8] = &[
         0x42, 0x01, 0x01, 0x01, 0x60, 0x00, 0x00, 0x03, 0x00, 0x90, 0x00, 0x00, 0x03, 0x00, 0x00,
         0x03, 0x00, 0x1e, 0xa0, 0x20, 0x81, 0x05, 0x96, 0x56, 0x69, 0x24, 0xca, 0xf0, 0xe0, 0x10,

@@ -113,7 +113,7 @@
 //!   half a percent from the AMVP share of a QP-26 census, and built
 //!   anyway on 2026-11-15 when x265's own ablation (black box) put it at
 //!   1-3%: it measured -1.1% BD-rate at medium against x265 (live
-//!   contexts already on), most on mobile (-1.9%) and park_joy (-0.8%).
+//!   contexts already on), most on mobile (-1.9%) and `park_joy` (-0.8%).
 //!   The census undercounted it: the temporal candidate also turns merges
 //!   and skips that were second-best into the cheapest choice.
 //! - **WPP / tile-parallel coding.** A speed tool, not a compression
@@ -192,7 +192,7 @@
 //!   `mvd_sign_flag` per component), `mvp_l0_flag`; then `rqt_root_cbf`,
 //!   and when set the same unsplit transform tree.
 //! - [`InterCuKind::Parts`]: `cu_skip_flag` 0, `pred_mode_flag` 0,
-//!   `part_mode` (2NxN `01`, Nx2N `00`, context-coded, the inverse of
+//!   `part_mode` (2NxN `01`, `Nx2N` `00`, context-coded, the inverse of
 //!   `parse_part_mode`'s inter arms: `hevc::ctu::write_part_mode_inter_at`),
 //!   then each unit's `prediction_unit` — `merge_flag`, then `merge_idx` or
 //!   the AMVP syntax, `inter_pred_idc` at the unit's own dimensions in a B
@@ -424,6 +424,10 @@ impl Default for PuPick {
 /// How one P CU was coded, in the form the coding-tree writer needs.
 /// Produced once per CTU and meant to be consumed immediately.
 #[derive(Clone)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "flags of the syntax, each coded by itself"
+)]
 pub struct InterCuDecision {
     /// log2 of the CU (== CTB) size, 4 or 5.
     pub log2_cu: u32,
@@ -618,6 +622,7 @@ pub enum PCuDecision {
 
 impl PCuDecision {
     /// The `QpY` a decoder holds for this CU — see `InterCuDecision::qp_y`.
+    #[must_use]
     pub fn qp_y(&self) -> i32 {
         match self {
             PCuDecision::Inter(d) => d.qp_y,
@@ -638,6 +643,7 @@ impl PCuDecision {
     /// tree exists exactly when `rqt_root_cbf` is set, and a tree at
     /// this geometry always carries a cbf (the decision spells a
     /// residual-free tree as a skip or a root cbf of 0).
+    #[must_use]
     pub fn any_cbf(&self) -> bool {
         match self {
             PCuDecision::Inter(d) => d.rqt_root_cbf,
@@ -650,6 +656,10 @@ impl PCuDecision {
 /// CUs and the next picture predict from, and the decoder-grade side state
 /// the candidate derivation reads. The caller walks CTUs in raster order
 /// and calls `InterPicture::code_ctu` for each.
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "tools of the search, switched one by one"
+)]
 pub struct InterPicture<S: Sample> {
     /// Decoder-grade per-picture arrays: `merge_candidate` / `amvp` read
     /// z-scan availability (6.4.1) out of these, so this module maintains
@@ -807,7 +817,7 @@ pub struct InterPicture<S: Sample> {
     /// Recursion skip: a unit coded as a skip whose cost is below this
     /// many lambdas per sample is not tried split. `None` tries every
     /// split. Measured 2026-11-15 (x265 parity, `--preset medium`, CPU by
-    /// interleaved one-thread runs on park_joy 720p and foreman CIF at QP
+    /// interleaved one-thread runs on `park_joy` 720p and foreman CIF at QP
     /// 32): every skip, -2.55% BD-rate where -4.37% was, at 0.82x the CPU;
     /// below 1.0 lambda -3.00%, 0.5 -3.77%, 0.25 -4.28% at 0.89x.
     pub rskip: Option<f32>,
@@ -897,6 +907,12 @@ impl<S: Sample> InterPicture<S> {
     /// through the decoder's own parsers, the same proof the encoder
     /// applies to everything it writes. Fixed geometry as in the intra
     /// module: whole CTUs, 4:2:0, `log2_cu` 4 or 5.
+    ///
+    /// # Panics
+    ///
+    /// If the CTB is not 16 or 32 samples wide, or a side is not a whole number of
+    /// minimum coding blocks (8 samples).
+    #[must_use]
     pub fn new(sps: &Sps, pps: &Pps, cur_poc: i32) -> Self {
         assert!(
             (4..=5).contains(&sps.log2_ctb_size),
@@ -2162,7 +2178,7 @@ impl<S: Sample> InterPicture<S> {
             y0,
             n,
             n,
-            matches!(out.kind, InterCuKind::Skip { .. }) as u8,
+            u8::from(matches!(out.kind, InterCuKind::Skip { .. })),
         );
     }
 
@@ -2273,7 +2289,7 @@ impl<S: Sample> InterPicture<S> {
                     TreeRefs::B(l0, l1) => [l0, l1][list][pick.ref_idx[list] as usize].poc,
                 };
                 mi.ref_delta[list] =
-                    (self.cur_poc - poc).clamp(i16::MIN as i32, i16::MAX as i32) as i16;
+                    (self.cur_poc - poc).clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16;
             }
         }
         mi
@@ -2916,7 +2932,7 @@ impl<S: Sample> InterPicture<S> {
                 continue;
             }
             match self.ctb_min_depth[y as usize * w_ctb + x as usize] {
-                u8::MAX => continue,
+                u8::MAX => {}
                 0 => return false,
                 _ => seen += 1,
             }
@@ -3507,7 +3523,7 @@ impl<S: Sample> InterPicture<S> {
                         src.cb,
                         src.cr,
                         src.c_stride,
-                    )
+                    );
                 } else {
                     self.code_parts(
                         ctx,
@@ -3627,6 +3643,10 @@ impl<S: Sample> InterPicture<S> {
     /// its precomputed fractional phase otherwise (`self.half`, found by
     /// the plane's address). `None` sends the caller to the
     /// interpolating path.
+    #[allow(
+        clippy::verbose_bit_mask,
+        reason = "the mask is the fraction of a vector or a position"
+    )]
     fn read_at<'a>(
         half: &'a [(i32, std::sync::Arc<h265_search::HalfPlanes<S>>)],
         refp: &'a Plane16<S>,
@@ -3778,7 +3798,7 @@ impl<S: Sample> InterPicture<S> {
         let mut best_cost = u32::MAX;
         let mut tried: [(i32, i32); 16] = [(i32::MIN, 0); 16];
         for (i, s) in seeds.iter().enumerate() {
-            let c = clamp_pos(s.x as i32 >> 2, s.y as i32 >> 2);
+            let c = clamp_pos(i32::from(s.x) >> 2, i32::from(s.y) >> 2);
             if tried.contains(&c) {
                 continue;
             }
@@ -3949,31 +3969,32 @@ impl<S: Sample> InterPicture<S> {
         let mut t = std::mem::take(&mut self.bi_target);
         let max = (1i32 << ctx.bit_depth) - 1;
         {
-            let (p, ps) = match Self::read_at(&self.half, planes[other], x, y, (w, h), mvs[other]) {
-                Some(v) => v,
-                None => {
-                    let InterPicture {
-                        swin,
-                        stmp,
-                        spred14,
-                        spred,
-                        ..
-                    } = self;
-                    predict14(
-                        ctx,
-                        planes[other],
-                        x,
-                        y,
-                        (w, h),
-                        mvs[other],
-                        swin,
-                        stmp,
-                        spred14,
-                    );
-                    let bd = ctx.bit_depth;
-                    (ctx.dsp.uni)(spred, w, spred14, w, h, 14 - bd as i32, max);
-                    (&self.spred[..], w)
-                }
+            let (p, ps) = if let Some(v) =
+                Self::read_at(&self.half, planes[other], x, y, (w, h), mvs[other])
+            {
+                v
+            } else {
+                let InterPicture {
+                    swin,
+                    stmp,
+                    spred14,
+                    spred,
+                    ..
+                } = self;
+                predict14(
+                    ctx,
+                    planes[other],
+                    x,
+                    y,
+                    (w, h),
+                    mvs[other],
+                    swin,
+                    stmp,
+                    spred14,
+                );
+                let bd = ctx.bit_depth;
+                (ctx.dsp.uni)(spred, w, spred14, w, h, 14 - bd as i32, max);
+                (&self.spred[..], w)
             };
             for yy in 0..h {
                 for xx in 0..w {
@@ -4067,7 +4088,7 @@ impl<S: Sample> InterPicture<S> {
         match wp {
             Weighting::Default => (ctx.dsp.uni)(spred, w, spred14, w, h, 14 - bd as i32, max),
             Weighting::Explicit { log2_wd, w: wt, o } => {
-                (ctx.dsp.weighted_uni)(spred, w, spred14, w, h, log2_wd, wt[list], o[list], max)
+                (ctx.dsp.weighted_uni)(spred, w, spred14, w, h, log2_wd, wt[list], o[list], max);
             }
         }
         (ctx.dist.satd)(src, src_stride, spred, w, w, h)
@@ -4254,7 +4275,7 @@ impl<S: Sample> InterPicture<S> {
         let max = (1i32 << bd) - 1;
         match wp {
             Weighting::Default => {
-                (ctx.dsp.bi)(spred, w, spred14, spred14_b, w, h, 15 - bd as i32, max)
+                (ctx.dsp.bi)(spred, w, spred14, spred14_b, w, h, 15 - bd as i32, max);
             }
             Weighting::Explicit { log2_wd, w: wt, o } => (ctx.dsp.weighted_bi)(
                 spred, w, spred14, spred14_b, w, h, log2_wd, wt[0], wt[1], o[0], o[1], max,
@@ -4285,7 +4306,7 @@ fn weighted_search_plane<S: Sample>(
         (1i32 << bit_depth) - 1,
         1i32 << (log2_wd - 1),
     );
-    for v in out.data.iter_mut() {
+    for v in &mut out.data {
         let p = (((v.to_i32() << shift) * w + round) >> log2_wd) + o;
         *v = S::from_i32(p.clamp(0, max));
     }
@@ -4293,6 +4314,7 @@ fn weighted_search_plane<S: Sample>(
 }
 
 /// The references a coding-quadtree walk predicts from.
+#[derive(Clone, Copy)]
 pub enum TreeRefs<'r, S: Sample> {
     /// A P slice's `RefPicList0`, nearest first.
     P(&'r [&'r Frame<S>]),
@@ -4300,14 +4322,6 @@ pub enum TreeRefs<'r, S: Sample> {
     /// `RefPicList1` (the future, nearest first).
     B(&'r [&'r Frame<S>], &'r [&'r Frame<S>]),
 }
-
-impl<S: Sample> Clone for TreeRefs<'_, S> {
-    fn clone(&self) -> Self {
-        *self
-    }
-}
-
-impl<S: Sample> Copy for TreeRefs<'_, S> {}
 
 /// Everything a coding trial over a square region of an inter picture
 /// writes, as the trial left it: the samples, the motion grid, and the
@@ -4374,8 +4388,8 @@ fn predict14<S: Sample>(
     stmp: &mut [i16],
     out: &mut [i16],
 ) {
-    let xi = x as i32 + (mv.x as i32 >> 2);
-    let yi = y as i32 + (mv.y as i32 >> 2);
+    let xi = x as i32 + (i32::from(mv.x) >> 2);
+    let yi = y as i32 + (i32::from(mv.y) >> 2);
     let (fx, fy) = ((mv.x & 3) as usize, (mv.y & 3) as usize);
     let bd = ctx.bit_depth;
     let shift1 = bd.min(12) as i32 - 8;
@@ -4827,8 +4841,8 @@ fn code_residual_inter_n<S: Sample, const N: usize>(
 
     (ctx.enc.fdct[(log2 - 2) as usize])(&mut work, log2, ctx.bit_depth);
     let qb = qbits(qp, log2, ctx.bit_depth);
-    let nz = match ctx.rdoq {
-        Some(cx) => super::h265_rdoq::quantise(
+    let nz = if let Some(cx) = ctx.rdoq {
+        super::h265_rdoq::quantise(
             &super::h265_rdoq::Block {
                 log2,
                 c_idx,
@@ -4846,35 +4860,34 @@ fn code_residual_inter_n<S: Sample, const N: usize>(
             },
             &work,
             levels,
-        ),
-        None => {
-            let nz = (ctx.enc.quant)(
+        )
+    } else {
+        let nz = (ctx.enc.quant)(
+            &work,
+            levels,
+            n,
+            quant_scale((qp % 6) as usize),
+            qb,
+            quant_offset(qb, false),
+        );
+        if ctx.sign_hiding && nz > 0 {
+            super::h265_rdoq::hide_signs(
+                &super::h265_rdoq::Block {
+                    log2,
+                    c_idx,
+                    scan_idx: 0,
+                    qp,
+                    bit_depth: ctx.bit_depth,
+                    lambda: 0.0,
+                    cx: ctx.rdoq.unwrap_or(super::h265_intra::no_contexts()),
+                    sign_hiding: true,
+                    cbf_ctx: None,
+                },
                 &work,
                 levels,
-                n,
-                quant_scale((qp % 6) as usize),
-                qb,
-                quant_offset(qb, false),
-            );
-            if ctx.sign_hiding && nz > 0 {
-                super::h265_rdoq::hide_signs(
-                    &super::h265_rdoq::Block {
-                        log2,
-                        c_idx,
-                        scan_idx: 0,
-                        qp,
-                        bit_depth: ctx.bit_depth,
-                        lambda: 0.0,
-                        cx: ctx.rdoq.unwrap_or(super::h265_intra::no_contexts()),
-                        sign_hiding: true,
-                        cbf_ctx: None,
-                    },
-                    &work,
-                    levels,
-                )
-            } else {
-                nz
-            }
+            )
+        } else {
+            nz
         }
     };
 
@@ -5056,8 +5069,8 @@ mod tests {
     /// The average of two references, each shifted by its own full-sample
     /// vector: the content a B picture between them carries. `d0` is the
     /// list-0 motion and `d1` the list-1 motion, in luma samples; chroma
-    /// shifts by the same vector divided by this format's (SubWidthC,
-    /// SubHeightC), so an even vector stays integral in every format.
+    /// shifts by the same vector divided by this format's (`SubWidthC`,
+    /// `SubHeightC`), so an even vector stays integral in every format.
     /// Monochrome returns empty chroma planes.
     fn bi_translated(
         r0: &Frame<u8>,
@@ -5069,8 +5082,8 @@ mod tests {
         let mut y = vec![0u8; w * h];
         for yy in 0..h {
             for xx in 0..w {
-                let a = r0.y.at_clamped(xx as i32 + d0.0, yy as i32 + d0.1) as i32;
-                let b = r1.y.at_clamped(xx as i32 + d1.0, yy as i32 + d1.1) as i32;
+                let a = i32::from(r0.y.at_clamped(xx as i32 + d0.0, yy as i32 + d0.1));
+                let b = i32::from(r1.y.at_clamped(xx as i32 + d1.0, yy as i32 + d1.1));
                 y[yy * w + xx] = ((a + b + 1) >> 1) as u8;
             }
         }
@@ -5083,8 +5096,10 @@ mod tests {
             for xx in 0..cw {
                 for (plane0, plane1, dst) in [(&r0.cb, &r1.cb, &mut cb), (&r0.cr, &r1.cr, &mut cr)]
                 {
-                    let a = plane0.at_clamped(xx as i32 + d0.0 / sw, yy as i32 + d0.1 / sh) as i32;
-                    let b = plane1.at_clamped(xx as i32 + d1.0 / sw, yy as i32 + d1.1 / sh) as i32;
+                    let a =
+                        i32::from(plane0.at_clamped(xx as i32 + d0.0 / sw, yy as i32 + d0.1 / sh));
+                    let b =
+                        i32::from(plane1.at_clamped(xx as i32 + d1.0 / sw, yy as i32 + d1.1 / sh));
                     dst[yy * cw + xx] = ((a + b + 1) >> 1) as u8;
                 }
             }
@@ -5197,7 +5212,7 @@ mod tests {
             }
             match d.kind {
                 InterCuKind::Skip { .. } => {
-                    assert!(!d.rqt_root_cbf, "cu {i}: a skip CU carries residual")
+                    assert!(!d.rqt_root_cbf, "cu {i}: a skip CU carries residual");
                 }
                 InterCuKind::Merge { .. } => {
                     // The reader infers rqt_root_cbf 1 for a non-skip
@@ -5206,7 +5221,7 @@ mod tests {
                     assert!(
                         d.rqt_root_cbf,
                         "cu {i}: a zero-residual merge CU escaped becoming Skip"
-                    )
+                    );
                 }
                 // A partitioned CU codes rqt_root_cbf, so either value is
                 // spellable.
@@ -5282,9 +5297,9 @@ mod tests {
         let (mut sy, scb, scr) = translated(&refp, 2, -1);
         // Structured luma damage well above what QP 26 quantises away.
         let mut s = 99u64;
-        for v in sy.iter_mut() {
+        for v in &mut sy {
             let d = (lcg(&mut s) % 64) as i32 - 32;
-            *v = (*v as i32 + d).clamp(0, 255) as u8;
+            *v = (i32::from(*v) + d).clamp(0, 255) as u8;
         }
         let (_, decisions) = code_picture(&ctx, &sps, &pps, &refp, &sy, &scb, &scr);
         assert_invariants(&decisions, 1);
@@ -5429,7 +5444,7 @@ mod tests {
     /// A one-list search scored without the weighting then sees each
     /// candidate a full offset from the source in every sample, and the
     /// AMVP one-list shapes lose to the weighted merge and bi candidates
-    /// that score as the prediction will be made — so the PRED_L0 / PRED_L1
+    /// that score as the prediction will be made — so the `PRED_L0` / `PRED_L1`
     /// guards fail on a refinement that forgot the weights, which the gentle
     /// table alone let pass. The table is usable at all only because the
     /// whole-sample search scores on the weighted reference
@@ -5566,7 +5581,7 @@ mod tests {
                 for x in 0..64usize {
                     let off = f.y.offset(x as isize, y as isize);
                     let d = (lcg(&mut seed) % 24) as i32 - 12;
-                    f.y.data[off] = (f.y.data[off] as i32 + d).clamp(0, 255) as u8;
+                    f.y.data[off] = (i32::from(f.y.data[off]) + d).clamp(0, 255) as u8;
                 }
             }
         }
@@ -5592,7 +5607,7 @@ mod tests {
                 if (xx / 16 + yy / 16) % 3 == 0 {
                     let d = (lcg(&mut s) % 16) as i32 - 8;
                     let v = &mut sy[yy * 64 + xx];
-                    *v = (*v as i32 + d).clamp(0, 255) as u8;
+                    *v = (i32::from(*v) + d).clamp(0, 255) as u8;
                 }
             }
         }
@@ -5736,7 +5751,15 @@ mod tests {
                     let mut mv = [Mv::ZERO; 2];
                     for list in 0..2usize {
                         if r[list] >= 0 {
-                            let p = amvp(&info, &frame, &refs, &pu, list, 0, mvp_flag[list] as u32);
+                            let p = amvp(
+                                &info,
+                                &frame,
+                                &refs,
+                                &pu,
+                                list,
+                                0,
+                                u32::from(mvp_flag[list]),
+                            );
                             mv[list] = Mv::new(
                                 p.x.wrapping_add(mvd[list].x),
                                 p.y.wrapping_add(mvd[list].y),
@@ -5862,7 +5885,8 @@ mod tests {
             for list in 0..2usize {
                 if ref_idx[list] >= 0 {
                     let poc = if list == 0 { ref0.poc } else { ref1.poc };
-                    mi.ref_delta[list] = (2 - poc).clamp(i16::MIN as i32, i16::MAX as i32) as i16;
+                    mi.ref_delta[list] =
+                        (2 - poc).clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16;
                 }
             }
             fill_motion(&mut frame.motion, frame.w4, x0, y0, n, n, mi);
@@ -5927,7 +5951,7 @@ mod tests {
                 if (xx / 16 + yy / 16) % 3 == 0 {
                     let d = (lcg(&mut s) % 48) as i32 - 24;
                     let v = &mut sy[yy * 64 + xx];
-                    *v = (*v as i32 + d).clamp(0, 255) as u8;
+                    *v = (i32::from(*v) + d).clamp(0, 255) as u8;
                 }
             }
         }
@@ -5945,10 +5969,10 @@ mod tests {
                 if (xx / 8 + yy / 8) % 3 == 1 {
                     let d = (lcg(&mut s) % 40) as i32 - 20;
                     let v = &mut scb[yy * cw + xx];
-                    *v = (*v as i32 + d).clamp(0, 255) as u8;
+                    *v = (i32::from(*v) + d).clamp(0, 255) as u8;
                     let d = (lcg(&mut s) % 40) as i32 - 20;
                     let v = &mut scr[yy * cw + xx];
-                    *v = (*v as i32 + d).clamp(0, 255) as u8;
+                    *v = (i32::from(*v) + d).clamp(0, 255) as u8;
                 }
             }
         }
@@ -6030,7 +6054,7 @@ mod tests {
                     cand.mv[0]
                 }
                 InterCuKind::Amvp { mvp_flag, mvd } => {
-                    let mvp = amvp(&info, &frame, &refs, &pu, 0, 0, mvp_flag as u32);
+                    let mvp = amvp(&info, &frame, &refs, &pu, 0, 0, u32::from(mvp_flag));
                     Mv::new(mvp.x.wrapping_add(mvd.x), mvp.y.wrapping_add(mvd.y))
                 }
                 InterCuKind::BAmvp { .. } => {
@@ -6147,7 +6171,7 @@ mod tests {
                 flags: 0,
                 pad: 0,
             };
-            mi.ref_delta[0] = (1 - refp.poc).clamp(i16::MIN as i32, i16::MAX as i32) as i16;
+            mi.ref_delta[0] = (1 - refp.poc).clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16;
             fill_motion(&mut frame.motion, frame.w4, x0, y0, n, n, mi);
             PicInfo::fill4(&mut info.pred_mode, w4, x0, y0, n, n, 0);
         }

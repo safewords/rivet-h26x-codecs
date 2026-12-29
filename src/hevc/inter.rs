@@ -224,7 +224,7 @@ fn copy_block<S: Sample>(
                     src.as_ptr().add(r * src_stride),
                     dst.as_mut_ptr().add(r * dst_stride),
                     W,
-                )
+                );
             };
         }
     }
@@ -311,16 +311,16 @@ fn interp_wide<S: Sample>(
     let mut fh = [0i32; 8];
     let mut fv = [0i32; 8];
     for k in 0..taps {
-        fh[k] = if luma {
+        fh[k] = i32::from(if luma {
             QPEL_FILTERS[xf][k]
         } else {
             EPEL_FILTERS[xf][k]
-        } as i32;
-        fv[k] = if luma {
+        });
+        fv[k] = i32::from(if luma {
             QPEL_FILTERS[yf][k]
         } else {
             EPEL_FILTERS[yf][k]
-        } as i32;
+        });
     }
     let (src, stride) = source(window, plane, xi, yi, w, h, luma);
     // From the window origin to the block's own top-left.
@@ -383,11 +383,15 @@ fn interp_wide<S: Sample>(
 /// [`predict_block`] on the wide pipeline (bit depths above 12, extended
 /// precision — [`super::sps::Sps::wide_pipeline`]): `i32` intermediates
 /// from [`interp_wide`], and the weighted sample prediction with the
-/// depth-limited shifts of 8.5.3.3.4.2 / 8.5.3.3.4.3 — `shift1 = Max(2, 14
-/// - bitDepth)`, `shift2 = Max(3, 15 - bitDepth)`, `log2WD` already
-/// carrying the first. Scalar. The whole-sample copy shortcut is the same
+/// depth-limited shifts of 8.5.3.3.4.2 / 8.5.3.3.4.3 —
+/// `shift1 = Max(2, 14 - bitDepth)`, `shift2 = Max(3, 15 - bitDepth)`,
+/// `log2WD` already carrying the first. Scalar. The whole-sample copy shortcut is the same
 /// one as the `i16` path's: no arithmetic, so no range.
 #[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::verbose_bit_mask,
+    reason = "the mask is the fraction of a vector or a position"
+)]
 pub fn predict_block_wide<S: Sample>(
     scratch: &mut McScratch<S>,
     cur: &mut Frame<S>,
@@ -414,14 +418,14 @@ pub fn predict_block_wide<S: Sample>(
     let mvc = |mv: Mv| -> (i32, i32) {
         (
             if sw == 2 {
-                mv.x as i32
+                i32::from(mv.x)
             } else {
-                mv.x as i32 * 2
+                i32::from(mv.x) * 2
             },
             if sh == 2 {
-                mv.y as i32
+                i32::from(mv.y)
             } else {
-                mv.y as i32 * 2
+                i32::from(mv.y) * 2
             },
         )
     };
@@ -437,8 +441,8 @@ pub fn predict_block_wide<S: Sample>(
         let (rf, mv) = ref0.or(ref1).expect("one list");
         let plain = |c: usize| matches!(weighting[c], Weighting::Default);
         if mv.x & 3 == 0 && mv.y & 3 == 0 && plain(0) {
-            let xi = x as i32 + (mv.x as i32 >> 2);
-            let yi = y as i32 + (mv.y as i32 >> 2);
+            let xi = x as i32 + (i32::from(mv.x) >> 2);
+            let yi = y as i32 + (i32::from(mv.y) >> 2);
             direct[0] = copy_rows(&rf.y, &mut cur.y, xi, yi, x, y, w, h);
         }
         let (mcx, mcy) = mvc(mv);
@@ -459,8 +463,8 @@ pub fn predict_block_wide<S: Sample>(
             let (plane_ref, xi, yi, fx, fy, bw, bh) = if luma {
                 (
                     &rf.y,
-                    x as i32 + (mv.x as i32 >> 2),
-                    y as i32 + (mv.y as i32 >> 2),
+                    x as i32 + (i32::from(mv.x) >> 2),
+                    y as i32 + (i32::from(mv.y) >> 2),
                     (mv.x & 3) as usize,
                     (mv.y & 3) as usize,
                     w,
@@ -552,6 +556,10 @@ pub fn predict_block_wide<S: Sample>(
 
 /// Predict one prediction block of the picture (`w x h` luma at `(x, y)`).
 #[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::verbose_bit_mask,
+    reason = "the mask is the fraction of a vector or a position"
+)]
 pub fn predict_block<S: Sample>(
     dsp: &HevcDsp<S>,
     scratch: &mut McScratch<S>,
@@ -581,14 +589,14 @@ pub fn predict_block<S: Sample>(
     let mvc = |mv: Mv| -> (i32, i32) {
         (
             if sw == 2 {
-                mv.x as i32
+                i32::from(mv.x)
             } else {
-                mv.x as i32 * 2
+                i32::from(mv.x) * 2
             },
             if sh == 2 {
-                mv.y as i32
+                i32::from(mv.y)
             } else {
-                mv.y as i32 * 2
+                i32::from(mv.y) * 2
             },
         )
     };
@@ -605,8 +613,8 @@ pub fn predict_block<S: Sample>(
         let (rf, mv) = ref0.or(ref1).expect("one list");
         let plain = |c: usize| matches!(weighting[c], Weighting::Default);
         if mv.x & 3 == 0 && mv.y & 3 == 0 && plain(0) {
-            let xi = x as i32 + (mv.x as i32 >> 2);
-            let yi = y as i32 + (mv.y as i32 >> 2);
+            let xi = x as i32 + (i32::from(mv.x) >> 2);
+            let yi = y as i32 + (i32::from(mv.y) >> 2);
             direct[0] = copy_rows(&rf.y, &mut cur.y, xi, yi, x, y, w, h);
         }
         let (mcx, mcy) = mvc(mv);
@@ -631,8 +639,8 @@ pub fn predict_block<S: Sample>(
             let (plane_ref, xi, yi, fx, fy, bw, bh) = if luma {
                 (
                     &rf.y,
-                    x as i32 + (mv.x as i32 >> 2),
-                    y as i32 + (mv.y as i32 >> 2),
+                    x as i32 + (i32::from(mv.x) >> 2),
+                    y as i32 + (i32::from(mv.y) >> 2),
                     (mv.x & 3) as usize,
                     (mv.y & 3) as usize,
                     w,
@@ -728,7 +736,7 @@ pub fn predict_block<S: Sample>(
                 (dsp.uni)(dst, stride, src, pwid, phei, 14 - bd as i32, max);
             }
             (true, Weighting::Default) => {
-                (dsp.bi)(dst, stride, a, b, pwid, phei, 15 - bd as i32, max)
+                (dsp.bi)(dst, stride, a, b, pwid, phei, 15 - bd as i32, max);
             }
             (false, Weighting::Explicit { log2_wd, w: wt, o }) => {
                 let (src, l) = if ref0.is_some() { (a, 0) } else { (b, 1) };

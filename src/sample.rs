@@ -23,7 +23,7 @@ impl Sample for u8 {
     const BYTES: usize = 1;
     #[inline(always)]
     fn to_i32(self) -> i32 {
-        self as i32
+        i32::from(self)
     }
     #[inline(always)]
     fn from_i32(v: i32) -> Self {
@@ -41,7 +41,7 @@ impl Sample for u16 {
     const BYTES: usize = 2;
     #[inline(always)]
     fn to_i32(self) -> i32 {
-        self as i32
+        i32::from(self)
     }
     #[inline(always)]
     fn from_i32(v: i32) -> Self {

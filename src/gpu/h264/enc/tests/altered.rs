@@ -103,7 +103,7 @@ impl Altering {
             0 => out.iter_mut().for_each(|b| *b = r.next() as u8),
             1 => out.fill([0, 0xff, 1, 15][r.below(4) as usize]),
             2 => {
-                for _ in 0..1 + r.below(8) {
+                for _ in 0..=r.below(8) {
                     let v = r.next() as u16 & [0xffff, 15][r.below(2) as usize];
                     let at = r.below(units);
                     put(out, at, v);

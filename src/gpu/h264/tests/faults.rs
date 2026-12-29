@@ -75,14 +75,14 @@ fn run(mut d: H264Decoder, stream: &[u8]) -> (Vec<Vec<u8>>, Option<Error>) {
             error.get_or_insert(e);
         }
         while let Some(p) = d.try_next_picture() {
-            out.push(p.data.to_vec());
+            out.push(p.data.clone());
         }
     }
     if let Err(e) = d.flush() {
         error.get_or_insert(e);
     }
     while let Some(p) = d.next_picture() {
-        out.push(p.data.to_vec());
+        out.push(p.data.clone());
     }
     if let Err(e) = d.flush() {
         error.get_or_insert(e);

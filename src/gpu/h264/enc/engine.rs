@@ -7,6 +7,7 @@ use super::kernels::{
     Best, CODE, Coded, Enc, HAS_EDGE, HAS_LEFT, HAS_TOP, Head, IS_INTRA, Lambda, Launch, Motion,
     Mv, PARTS_ALL, PICTURES, ROUGH, SIDE, SUB_PAD, TILES, TRIALS, TRIED_ALL, Weighed,
 };
+#[allow(clippy::wildcard_imports, reason = "every kernel is here by its name")]
 use super::table::*;
 use crate::gpu::device::{Buf, Device, DeviceError, DeviceResult, Kernel, Read, bytes_of};
 use crate::gpu::h264::Geometry;
@@ -153,7 +154,7 @@ impl Order {
         let top = level.iter().copied().max().unwrap_or(0) as usize;
         let mut starts = vec![0u32; top + 2];
         for &l in level {
-            starts[l as usize + 1] += (l > 0) as u32;
+            starts[l as usize + 1] += u32::from(l > 0);
         }
         for i in 1..starts.len() {
             starts[i] += starts[i - 1];
@@ -363,8 +364,8 @@ impl Engine {
             luma_planes,
             mb_coefs,
             lists: 0,
-            narrow: (setup.bit_depth == 8) as u32,
-            t8x8: setup.transform_8x8 as u32,
+            narrow: u32::from(setup.bit_depth == 8),
+            t8x8: u32::from(setup.transform_8x8),
             // Beyond a picture's own height there is nothing to find.
             mv_y: 4 * setup.max_vmv_r.min(512),
             qp: 0,
@@ -627,7 +628,9 @@ impl Engine {
     /// Codes up to [`Engine::at_once`] pictures that [`Engine::can`] be:
     /// their records are on their way back when this returns, and others can
     /// predict from them.
-    pub fn encode(&mut self, pics: Vec<Picture>) -> DeviceResult<Vec<Flying>> {
+    pub fn encode(&mut self, pics: &[Picture]) -> DeviceResult<Vec<Flying>> {
+        const E: Block = Block::Encoder;
+
         let count = pics.len();
         while self.lanes.len() < count {
             self.add_lane()?;
@@ -640,7 +643,7 @@ impl Engine {
                 None => self.dev.alloc(self.words)?,
             });
         }
-        let block = self.parameters(&pics, &words);
+        let block = self.parameters(pics, &words);
         self.upload(self.params, 0, &block)?;
 
         // Every picture has the same planes.
@@ -649,7 +652,6 @@ impl Engine {
         let lists = |k: usize| pics[k].refs.len() as u32;
         // `count` items for each picture predicted from others.
         let inter = |k: usize, count: u32| (0, if lists(k) > 0 { count } else { 0 });
-        const E: Block = Block::Encoder;
 
         self.run(&h264_enc_load, E, count, |_| (0, n * planes));
         let adaptive = self.base.adapt > 0.0;
@@ -807,7 +809,7 @@ impl Engine {
         for (pic, words) in pics.iter().zip(words) {
             self.free_inputs.push(pic.input.0);
             let intra = pic.refs.is_empty();
-            let expected = self.expected[intra as usize];
+            let expected = self.expected[usize::from(intra)];
             flying.push(Flying {
                 first: self.read(words, 0, self.heads + expected)?,
                 words,
@@ -853,7 +855,7 @@ impl Engine {
                 f.recon = Some(self.read(b, 0, b.len)?);
             }
         }
-        for pic in &pics {
+        for pic in pics {
             self.stats.pictures += 1;
             self.frames[pic.frame.0].made = true;
             for &f in pic.refs.iter().chain([&pic.frame]) {
@@ -919,6 +921,10 @@ impl Engine {
             let start = k * ENC_BLOCK;
             let dec = Pic {
                 cur: ptr(frame.cur),
+                #[allow(
+                    clippy::cast_ptr_alignment,
+                    reason = "`Enc` holds addresses, so what comes after it is aligned for them"
+                )]
                 views: at::<u8>(self.params, start + size_of::<Enc>()) as *const View,
                 mc: e.mc,
                 weights: null(),
@@ -942,7 +948,7 @@ impl Engine {
                 planes: e.planes,
                 sub_x: sw / 2,
                 sub_y: sh / 2,
-                luma_style: (e.luma_planes == 3) as u32,
+                luma_style: u32::from(e.luma_planes == 3),
                 narrow: e.narrow,
             };
             let out = self.out.as_ref().map(|o| o[k]);
@@ -1013,7 +1019,7 @@ impl Engine {
         self.free_words.push(f.words);
         // The next will be about as long.
         let most = self.words - self.heads;
-        self.expected[f.intra as usize] = (len * 5 / 4 + 4096).next_multiple_of(64).min(most);
+        self.expected[usize::from(f.intra)] = (len * 5 / 4 + 4096).next_multiple_of(64).min(most);
         let words = bytes[self.heads..end].as_chunks::<2>().0;
         Ok((
             heads,
@@ -1072,7 +1078,7 @@ fn intra_levels(marks: &[u8], mbw: usize) -> Vec<u32> {
         let (x, y) = (mb % mbw, mb / mbw);
         let mut l = if x > 0 { level[mb - 1] } else { 0 };
         if y > 0 {
-            let up = &level[mb - mbw - (x > 0) as usize..=mb - mbw + (x + 1 < mbw) as usize];
+            let up = &level[mb - mbw - usize::from(x > 0)..=mb - mbw + usize::from(x + 1 < mbw)];
             l = up.iter().copied().fold(l, u32::max);
         }
         level[mb] = l + 1;

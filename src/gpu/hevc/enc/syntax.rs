@@ -5,7 +5,9 @@ use std::sync::{Arc, OnceLock};
 
 use super::check;
 use super::gpu::{Tail, cell_of, chroma_mode};
-use super::kernels::*;
+use super::kernels::{
+    HevcEncUnit, HevcEncVector, INTER, INTRA, NO_REF, NXN, PACKED_QUARTERS, QUARTERS, group_words,
+};
 use crate::bitwriter::BitWriter;
 use crate::cabac_enc::BinEnc;
 use crate::encode::gop::Kind;
@@ -141,11 +143,11 @@ impl CodedUnit for Unit {
 /// far apart they are.
 pub(super) fn transform_log2(u: &HevcEncUnit, head: u16, comp: usize) -> u32 {
     let split = head & PACKED_QUARTERS != 0 || u.shape == NXN;
-    let log2 = u.log2 as u32;
+    let log2 = u32::from(u.log2);
     if comp == 0 {
-        log2 - split as u32
+        log2 - u32::from(split)
     } else {
-        log2 - 1 - (split && log2 > 3) as u32
+        log2 - 1 - u32::from(split && log2 > 3)
     }
 }
 
@@ -262,8 +264,8 @@ impl Prediction<'_> {
             });
             let size = |d: Mv| difference_bits(d.x) + difference_bits(d.y);
             let second = size(from[1]) < size(from[0]);
-            mvp_flag[list] = second as u8;
-            mvd[list] = from[second as usize];
+            mvp_flag[list] = u8::from(second);
+            mvd[list] = from[usize::from(second)];
         }
         if self.refs.is_b {
             InterCuKind::BAmvp {
@@ -372,7 +374,7 @@ fn write_checked(job: Job) -> Vec<u8> {
     {
         for row in rows.chunks_exact_mut(w4) {
             for (u, pair) in cells.iter().zip(row.as_chunks_mut::<2>().0) {
-                *pair = [(u.kind == INTRA) as u8; 2];
+                *pair = [u8::from(u.kind == INTRA); 2];
             }
         }
     }
@@ -464,8 +466,8 @@ fn write_checked(job: Job) -> Vec<u8> {
                 ctu.push(TreeCu {
                     x0: 8 * x,
                     y0: 8 * y,
-                    log2: u.log2 as u32,
-                    depth: g.log2_ctb - u.log2 as u32,
+                    log2: u32::from(u.log2),
+                    depth: g.log2_ctb - u32::from(u.log2),
                     bits: 0.0,
                     d,
                 });
@@ -486,7 +488,7 @@ fn write_checked(job: Job) -> Vec<u8> {
                     let quarters = [0, 1, 2, 3];
                     if u.kind == INTRA {
                         let d = &mut *intra;
-                        d.log2_cu = u.log2 as u32;
+                        d.log2_cu = u32::from(u.log2);
                         d.sign_hiding = true;
                         d.nxn = u.shape == NXN;
                         d.split_tu = u.shape == QUARTERS;
@@ -516,7 +518,7 @@ fn write_checked(job: Job) -> Vec<u8> {
                             let (x, y) = (cu.x0 + (i & 1) * size, cu.y0 + (i >> 1) * size);
                             let near = |there: bool, x: usize, y: usize| {
                                 if there {
-                                    modes[(y >> 2) * w4 + (x >> 2)] as u32
+                                    u32::from(modes[(y >> 2) * w4 + (x >> 2)])
                                 } else {
                                     1
                                 }
@@ -534,7 +536,7 @@ fn write_checked(job: Job) -> Vec<u8> {
                         }
                     } else {
                         let d = &mut *moved;
-                        d.log2_cu = u.log2 as u32;
+                        d.log2_cu = u32::from(u.log2);
                         d.sign_hiding = true;
                         d.qp_y = qp;
                         d.kind = cu.d.kind;

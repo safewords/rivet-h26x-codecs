@@ -12,7 +12,7 @@
 //! a same-rung control row reading 1.000 [0.993, 1.014]. As a share of
 //! whole-decode time:
 //!
-//! | | cabac3 | bbb_720p_cabac |
+//! | | cabac3 | `bbb_720p_cabac` |
 //! |---|---|---|
 //! | the per-macroblock walk, thresholds, filter-call entry | ~3.6% | |
 //! | macroblock-edge strengths (of which motion ~1.5%) | ~2.9% | |
@@ -103,30 +103,32 @@ fn motion_bs<S: Sample>(
     mvy_limit: i16,
 ) -> u8 {
     use super::frame::{BlockMotion, Mv};
+
+    #[inline(always)]
+    fn same_pic(a: &BlockMotion, b: &BlockMotion) -> bool {
+        a.same_ref(*b)
+    }
+
     let p0 = &frame.motion[0][pa * 16 + p_blk];
     let p1 = &frame.motion[1][pa * 16 + p_blk];
     let q0 = &frame.motion[0][qa * 16 + q_blk];
     let q1 = &frame.motion[1][qa * 16 + q_blk];
     let (pn, qn) = (
-        (p0.ref_idx >= 0) as u32 + (p1.ref_idx >= 0) as u32,
-        (q0.ref_idx >= 0) as u32 + (q1.ref_idx >= 0) as u32,
+        u32::from(p0.ref_idx >= 0) + u32::from(p1.ref_idx >= 0),
+        u32::from(q0.ref_idx >= 0) + u32::from(q1.ref_idx >= 0),
     );
     if pn != qn {
         return 1;
     }
     let mv_far =
         |a: Mv, b: Mv| -> bool { (a.x - b.x).abs() >= 4 || (a.y - b.y).abs() >= mvy_limit };
-    #[inline(always)]
-    fn same_pic(a: &BlockMotion, b: &BlockMotion) -> bool {
-        a.same_ref(b)
-    }
     if pn == 1 {
         let pp = if p0.ref_idx >= 0 { p0 } else { p1 };
         let qq = if q0.ref_idx >= 0 { q0 } else { q1 };
         if !same_pic(pp, qq) {
             return 1;
         }
-        return mv_far(pp.mv, qq.mv) as u8;
+        return u8::from(mv_far(pp.mv, qq.mv));
     }
     let straight = same_pic(p0, q0) && same_pic(p1, q1);
     let crossed = same_pic(p0, q1) && same_pic(p1, q0);
@@ -136,12 +138,12 @@ fn motion_bs<S: Sample>(
     if same_pic(p0, p1) {
         let pair_a = mv_far(p0.mv, q0.mv) || mv_far(p1.mv, q1.mv);
         let pair_b = mv_far(p0.mv, q1.mv) || mv_far(p1.mv, q0.mv);
-        return (pair_a && pair_b) as u8;
+        return u8::from(pair_a && pair_b);
     }
     if straight {
-        return (mv_far(p0.mv, q0.mv) || mv_far(p1.mv, q1.mv)) as u8;
+        return u8::from(mv_far(p0.mv, q0.mv) || mv_far(p1.mv, q1.mv));
     }
-    (mv_far(p0.mv, q1.mv) || mv_far(p1.mv, q0.mv)) as u8
+    u8::from(mv_far(p0.mv, q1.mv) || mv_far(p1.mv, q0.mv))
 }
 
 #[inline(always)]
@@ -158,9 +160,9 @@ fn tc_lut(index_a: i32, bd_shift: u32) -> [i16; 4] {
     let t = &TC0[index_a as usize];
     [
         -1,
-        (t[0] as i16) << bd_shift,
-        (t[1] as i16) << bd_shift,
-        (t[2] as i16) << bd_shift,
+        i16::from(t[0]) << bd_shift,
+        i16::from(t[1]) << bd_shift,
+        i16::from(t[2]) << bd_shift,
     ]
 }
 
@@ -218,7 +220,7 @@ static BS2_SPREAD: [u32; 16] = [
 /// reads. (A horizontal edge reads a row, already a nibble.)
 #[inline(always)]
 fn gather_col(x: u16, s: u32) -> u32 {
-    let x = ((x >> s) as u32) & 0x1111;
+    let x = u32::from(x >> s) & 0x1111;
     (x | (x >> 3) | (x >> 6) | (x >> 9)) & 0xF
 }
 
@@ -228,7 +230,7 @@ fn gather_col(x: u16, s: u32) -> u32 {
 /// it the same way: a coefficient on either side settles a segment at
 /// bS 2, and otherwise motion can differ only where a partition boundary
 /// runs, which `MbInfo::part_edges` already records. `coef` is the
-/// nonzero mask ORed with itself shifted to the neighbour in the edge's
+/// nonzero mask OR-ed with itself shifted to the neighbour in the edge's
 /// direction, `part` the partition edges for that direction.
 #[inline]
 pub(crate) fn internal_edge<S: Sample>(
@@ -243,12 +245,12 @@ pub(crate) fn internal_edge<S: Sample>(
     let c = if vertical {
         gather_col(coef, e as u32 - 1)
     } else {
-        (coef >> ((e - 1) * 4)) as u32 & 0xF
+        u32::from(coef >> ((e - 1) * 4)) & 0xF
     };
     let mut bs = BS2_SPREAD[c as usize];
     // Motion only where a partition boundary runs and no coefficient
     // decided the segment already.
-    let mut rest = ((part >> (e * 4)) as u32 & 0xF) & !c;
+    let mut rest = (u32::from(part >> (e * 4)) & 0xF) & !c;
     while rest != 0 {
         let k = rest.trailing_zeros() as usize;
         let (pb, qb) = if vertical {
@@ -256,7 +258,7 @@ pub(crate) fn internal_edge<S: Sample>(
         } else {
             ((e - 1) * 4 + k, e * 4 + k)
         };
-        bs |= (motion_bs(frame, addr, pb, addr, qb, mvy_limit) as u32) << (k * 8);
+        bs |= u32::from(motion_bs(frame, addr, pb, addr, qb, mvy_limit)) << (k * 8);
         rest &= rest - 1;
     }
     bs
@@ -283,7 +285,7 @@ fn edge_motion(rest: u32, chg: u32, mut bs_of: impl FnMut(usize) -> u8) -> u32 {
             continue;
         }
         if !known {
-            held = bs_of(k) as u32;
+            held = u32::from(bs_of(k));
             known = true;
         }
         packed |= held << (k * 8);
@@ -305,7 +307,7 @@ struct Thr {
 /// offsets. 8.7.2.2 is a pure function of the average and of those
 /// offsets, and a macroblock asks for up to nine of them across its
 /// planes and edge groups, so they are derived once per slice and looked
-/// up. QP_Y runs from -QpBdOffset_Y to 51 and so does the average, which
+/// up. `QP_Y` runs from -`QpBdOffset_Y` to 51 and so does the average, which
 /// the table is biased by; a 14-bit picture, the deepest H.264 allows,
 /// needs all 88 entries.
 struct ThrTable {
@@ -327,8 +329,8 @@ impl ThrTable {
             let index_a = clip3(0, 51, qp_av + par.offset_a) as usize;
             let index_b = clip3(0, 51, qp_av + par.offset_b) as usize;
             *e = Thr {
-                alpha: (ALPHA[index_a] as i32) << bd_shift,
-                beta: (BETA[index_b] as i32) << bd_shift,
+                alpha: i32::from(ALPHA[index_a]) << bd_shift,
+                beta: i32::from(BETA[index_b]) << bd_shift,
                 lut: tc_lut(index_a as i32, bd_shift),
             };
         }
@@ -700,7 +702,7 @@ pub(crate) fn mb_strengths<S: Sample>(
             if ma.kind.is_intra() || params[ma.slice as usize].sp_si {
                 bs_h[0] = intra_top;
             } else {
-                let c = ((ma.nz_mask >> 12) | nz) as u32 & 0xF;
+                let c = u32::from((ma.nz_mask >> 12) | nz) & 0xF;
                 let rest = !c & 0xF;
                 let chg = gather_col(ma.part_edges[0], 3) | gather_col(pe_v, 0);
                 bs_h[0] = BS2_SPREAD[c as usize]
@@ -806,9 +808,9 @@ pub fn deblock_mb_rows<S: Sample>(
                 &mut frame.y,
                 &bs_v,
                 &bs_h,
-                m.qp as i32,
-                ml.qp as i32,
-                ma.qp as i32,
+                i32::from(m.qp),
+                i32::from(ml.qp),
+                i32::from(ma.qp),
                 internal_odd,
                 x0,
                 y0,
@@ -827,9 +829,9 @@ pub fn deblock_mb_rows<S: Sample>(
                         plane,
                         &bs_v,
                         &bs_h,
-                        m.qpc[comp] as i32,
-                        ml.qpc[comp] as i32,
-                        ma.qpc[comp] as i32,
+                        i32::from(m.qpc[comp]),
+                        i32::from(ml.qpc[comp]),
+                        i32::from(ma.qpc[comp]),
                         internal_odd,
                         x0,
                         y0,
@@ -844,9 +846,9 @@ pub fn deblock_mb_rows<S: Sample>(
                     &mut frame.cr,
                     &bs_v,
                     &bs_h,
-                    [m.qpc[0] as i32, m.qpc[1] as i32],
-                    [ml.qpc[0] as i32, ml.qpc[1] as i32],
-                    [ma.qpc[0] as i32, ma.qpc[1] as i32],
+                    [i32::from(m.qpc[0]), i32::from(m.qpc[1])],
+                    [i32::from(ml.qpc[0]), i32::from(ml.qpc[1])],
+                    [i32::from(ma.qpc[0]), i32::from(ma.qpc[1])],
                     c422,
                     mbx * 8,
                     mby * mbh_c,
@@ -914,11 +916,15 @@ pub(crate) fn bs_mbaff<S: Sample>(
 
 /// tC0 for one line of a bS < 4 edge (bS 0: no filtering, `None`).
 #[inline]
-fn tc0_line(bs: u8, lut: &[i16; 4]) -> Option<Option<i32>> {
+#[allow(
+    clippy::option_option,
+    reason = "no filtering, the strong filter, or the normal one with its limit"
+)]
+fn tc0_line(bs: u8, lut: [i16; 4]) -> Option<Option<i32>> {
     match bs {
         0 => None,
         4 => Some(None),
-        _ => Some(Some(lut[(bs & 3) as usize] as i32)),
+        _ => Some(Some(i32::from(lut[(bs & 3) as usize]))),
     }
 }
 
@@ -1074,7 +1080,7 @@ fn deblock_mbaff_pairs<S: Sample>(
                                 nz_q,
                             );
                         }
-                        let t = thr.get(info.mbs[pa].qp as i32, m.qp as i32);
+                        let t = thr.get(i32::from(info.mbs[pa].qp), i32::from(m.qp));
                         let (alpha, beta) = (t.alpha, t.beta);
                         let off = frame.y.offset(x0 as isize, y_p as isize);
                         let any = u32::from_le_bytes(bs) != 0;
@@ -1104,7 +1110,8 @@ fn deblock_mbaff_pairs<S: Sample>(
                             // Chroma at its own depth: thresholds and clipping (8.7.2).
                             let (thr, max) = (thr_c, max_c);
                             for comp in 0..2 {
-                                let t = thr.get(info.mbs[pa].qpc[comp] as i32, m.qpc[comp] as i32);
+                                let t = thr
+                                    .get(i32::from(info.mbs[pa].qpc[comp]), i32::from(m.qpc[comp]));
                                 let plane = if comp == 0 {
                                     &mut frame.cb
                                 } else {
@@ -1132,17 +1139,17 @@ fn deblock_mbaff_pairs<S: Sample>(
                         for k in 0..16 {
                             // The pair line of this current line and the p
                             // macroblock / block row holding it.
-                            let (pa, prow) = if !mf {
+                            let (pa, prow) = if mf {
+                                // Field MB, frame left pair: pair line 2k+bottom
+                                // is line (2k+bottom) % 16 of frame MB (2k+bottom)/16.
+                                let pl = 2 * k + bottom;
+                                (if pl < 16 { lt } else { lt + mbw }, pl % 16)
+                            } else {
                                 // Frame MB, field left pair: pair line 16*bottom+k
                                 // is field line (16*bottom+k)/2 of the field MB of
                                 // that parity.
                                 let pl = 16 * bottom + k;
                                 (if pl % 2 == 0 { lt } else { lt + mbw }, pl / 2)
-                            } else {
-                                // Field MB, frame left pair: pair line 2k+bottom
-                                // is line (2k+bottom) % 16 of frame MB (2k+bottom)/16.
-                                let pl = 2 * k + bottom;
-                                (if pl < 16 { lt } else { lt + mbw }, pl % 16)
                             };
                             let nz_p = nz_mask(info, pa);
                             line_bs[k] = bs_mbaff(
@@ -1170,15 +1177,16 @@ fn deblock_mbaff_pairs<S: Sample>(
                         // one QP, one pair of thresholds, and a strength
                         // that changes every two lines (`LumaDeblock8Fn`).
                         for g in 0..2usize {
-                            let (first, span) = if !mf { (g, 2) } else { (g * 8, 1) };
+                            let (first, span) = if mf { (g * 8, 1) } else { (g, 2) };
                             let mut bs = 0u32;
                             for j in 0..4 {
-                                bs |= (line_bs[first + span * 2 * j] as u32) << (j * 8);
+                                bs |= u32::from(line_bs[first + span * 2 * j]) << (j * 8);
                             }
                             if bs == 0 {
                                 continue;
                             }
-                            let t = thr.get(info.mbs[line_pa[first]].qp as i32, m.qp as i32);
+                            let t =
+                                thr.get(i32::from(info.mbs[line_pa[first]].qp), i32::from(m.qp));
                             let off = frame.y.offset(x0 as isize, (y_p + dy * first) as isize);
                             filter_edge(
                                 dsp.deblock_luma8_v,
@@ -1248,10 +1256,12 @@ fn deblock_mbaff_pairs<S: Sample>(
                                 }
                                 let pa = line_pa[l];
                                 for comp in 0..2 {
-                                    let t =
-                                        thr.get(info.mbs[pa].qpc[comp] as i32, m.qpc[comp] as i32);
+                                    let t = thr.get(
+                                        i32::from(info.mbs[pa].qpc[comp]),
+                                        i32::from(m.qpc[comp]),
+                                    );
                                     let (alpha, beta) = (t.alpha, t.beta);
-                                    let Some(tc) = tc0_line(line_bs[l], &t.lut) else {
+                                    let Some(tc) = tc0_line(line_bs[l], t.lut) else {
                                         continue;
                                     };
                                     let plane = if comp == 0 {
@@ -1290,7 +1300,7 @@ fn deblock_mbaff_pairs<S: Sample>(
                     if bs == 0 {
                         continue;
                     }
-                    let t = thr.get(m.qp as i32, m.qp as i32);
+                    let t = thr.get(i32::from(m.qp), i32::from(m.qp));
                     let (alpha, beta) = (t.alpha, t.beta);
                     let off = frame.y.offset((x0 + e * 4) as isize, y_p as isize);
                     if bs as u8 == 4 {
@@ -1317,7 +1327,7 @@ fn deblock_mbaff_pairs<S: Sample>(
                         // Chroma at its own depth: thresholds and clipping (8.7.2).
                         let (thr, max) = (thr_c, max_c);
                         for comp in 0..2 {
-                            let t = thr.get(m.qpc[comp] as i32, m.qpc[comp] as i32);
+                            let t = thr.get(i32::from(m.qpc[comp]), i32::from(m.qpc[comp]));
                             let plane = if comp == 0 {
                                 &mut frame.cb
                             } else {
@@ -1362,7 +1372,7 @@ fn deblock_mbaff_pairs<S: Sample>(
                             [&thr, thr_c],
                             sa,
                             pa,
-                            &bs,
+                            bs,
                             x0,
                             y_p,
                             xc0,
@@ -1402,7 +1412,7 @@ fn deblock_mbaff_pairs<S: Sample>(
                                 if u32::from_le_bytes(bs) == 0 {
                                     continue;
                                 }
-                                let t = thr.get(info.mbs[pa].qp as i32, m.qp as i32);
+                                let t = thr.get(i32::from(info.mbs[pa].qp), i32::from(m.qp));
                                 let (alpha, beta) = (t.alpha, t.beta);
                                 // q0 at row y_p + pass, step 2 across the edge.
                                 let off = frame.y.offset(x0 as isize, (y_p + pass) as isize);
@@ -1430,8 +1440,10 @@ fn deblock_mbaff_pairs<S: Sample>(
                                     // Chroma at its own depth: thresholds and clipping (8.7.2).
                                     let (thr, max) = (thr_c, max_c);
                                     for comp in 0..2 {
-                                        let t = thr
-                                            .get(info.mbs[pa].qpc[comp] as i32, m.qpc[comp] as i32);
+                                        let t = thr.get(
+                                            i32::from(info.mbs[pa].qpc[comp]),
+                                            i32::from(m.qpc[comp]),
+                                        );
                                         let (alpha, beta) = (t.alpha, t.beta);
                                         let plane = if comp == 0 {
                                             &mut frame.cb
@@ -1492,7 +1504,7 @@ fn deblock_mbaff_pairs<S: Sample>(
                                 [&thr, thr_c],
                                 sa,
                                 pa,
-                                &bs,
+                                bs,
                                 x0,
                                 y_p,
                                 xc0,
@@ -1540,7 +1552,7 @@ fn deblock_mbaff_pairs<S: Sample>(
                             [&thr, thr_c],
                             sa,
                             pa,
-                            &bs,
+                            bs,
                             x0,
                             y_p,
                             xc0,
@@ -1569,7 +1581,7 @@ fn deblock_mbaff_pairs<S: Sample>(
                         continue;
                     }
                     if luma_edge {
-                        let t = thr.get(m.qp as i32, m.qp as i32);
+                        let t = thr.get(i32::from(m.qp), i32::from(m.qp));
                         let (alpha, beta) = (t.alpha, t.beta);
                         let off = frame.y.offset(x0 as isize, (y_p + dy * e * 4) as isize);
                         if bs as u8 == 4 {
@@ -1599,7 +1611,7 @@ fn deblock_mbaff_pairs<S: Sample>(
                         // Chroma row of the edge: 4:2:0 only e = 2 (row 4), 4:2:2 e * 4.
                         let cy = if chroma422 { e * 4 } else { 4 };
                         for comp in 0..2 {
-                            let t = thr.get(m.qpc[comp] as i32, m.qpc[comp] as i32);
+                            let t = thr.get(i32::from(m.qpc[comp]), i32::from(m.qpc[comp]));
                             let (alpha, beta) = (t.alpha, t.beta);
                             let plane = if comp == 0 {
                                 &mut frame.cb
@@ -1700,7 +1712,7 @@ fn top_edge_plain<S: Sample>(
     [thr, thr_c]: [&ThrTable; 2],
     sa: usize,
     pa: usize,
-    bs: &[u8; 4],
+    bs: [u8; 4],
     x0: usize,
     y_p: usize,
     xc0: usize,
@@ -1709,12 +1721,12 @@ fn top_edge_plain<S: Sample>(
     do_chroma: bool,
     [max, max_c]: [i32; 2],
 ) {
-    let bsw = u32::from_le_bytes(*bs);
+    let bsw = u32::from_le_bytes(bs);
     if bsw == 0 {
         return;
     }
     let m = &info.mbs[sa];
-    let t = thr.get(info.mbs[pa].qp as i32, m.qp as i32);
+    let t = thr.get(i32::from(info.mbs[pa].qp), i32::from(m.qp));
     let (alpha, beta) = (t.alpha, t.beta);
     let ystride = frame.y.stride;
     let off = frame.y.offset(x0 as isize, y_p as isize);
@@ -1736,7 +1748,7 @@ fn top_edge_plain<S: Sample>(
         let (thr, max) = (thr_c, max_c);
         let cstride = frame.cb.stride;
         for comp in 0..2 {
-            let t = thr.get(info.mbs[pa].qpc[comp] as i32, m.qpc[comp] as i32);
+            let t = thr.get(i32::from(info.mbs[pa].qpc[comp]), i32::from(m.qpc[comp]));
             let (alpha, beta) = (t.alpha, t.beta);
             let plane = if comp == 0 {
                 &mut frame.cb

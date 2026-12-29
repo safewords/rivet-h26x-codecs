@@ -82,6 +82,7 @@ pub(crate) fn filler_payload(
 /// The header is `forbidden_zero`, six bits of type, six of layer id, three
 /// of temporal id plus one — the last stored as `temporal_id + 1`, which is
 /// the field people most often write as the raw value by mistake.
+#[must_use]
 pub fn annexb(nal_type: u8, payload: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(payload.len() + 6);
     out.extend_from_slice(&[0, 0, 0, 1]);
@@ -159,6 +160,11 @@ impl Geometry {
     /// crate's own SPS parser rejects it, which is how that constraint was
     /// rediscovered), and the decision machinery's ceiling is 32; 64x64
     /// CTBs are not produced.
+    #[must_use]
+    #[allow(
+        clippy::missing_panics_doc,
+        reason = "the filter always keeps the CTB of 32, so there is a smallest"
+    )]
     pub fn new(cfg: &Config) -> Self {
         let log2_min_cb = 3;
         let tree = cfg
@@ -227,7 +233,7 @@ fn chroma_idc(c: ChromaFormat) -> u32 {
 /// declared a reorder depth of `bframes` against a buffer sized for
 /// references alone. Nothing noticed while H.265 refused B pictures, and
 /// libavcodec refused the first stream that had them
-/// ("sps_max_num_reorder_pics out of range"). Our own decoder was more
+/// (`sps_max_num_reorder_pics out of range`). Our own decoder was more
 /// forgiving, which is exactly why CROSS exists.
 pub(crate) fn dpb(cfg: &Config) -> (u32, u32) {
     let reorder = cfg.bframes;
@@ -325,18 +331,19 @@ impl Cpb {
     /// The buffer for `bps` bits per second held for `cpb_ms` milliseconds,
     /// snapped down to what the syntax can carry. `None` when the request
     /// cannot be represented at the fixed scales above.
+    #[must_use]
     pub fn new(bps: u32, cpb_ms: u32) -> Option<Cpb> {
         let br_unit = 1u64 << (6 + BIT_RATE_SCALE);
         let cs_unit = 1u64 << (4 + CPB_SIZE_SCALE);
-        let bit_rate = (bps as u64 / br_unit) * br_unit;
-        let want = (bps as u64) * (cpb_ms as u64) / 1000;
+        let bit_rate = (u64::from(bps) / br_unit) * br_unit;
+        let want = u64::from(bps) * u64::from(cpb_ms) / 1000;
         let size = (want / cs_unit) * cs_unit;
         if bit_rate == 0 || size == 0 {
             return None;
         }
         // ue(v) in this writer is 32-bit; anything needing a scale is
         // refused by the caller rather than rescaled here.
-        if bit_rate / br_unit > u32::MAX as u64 || size / cs_unit > u32::MAX as u64 {
+        if bit_rate / br_unit > u64::from(u32::MAX) || size / cs_unit > u64::from(u32::MAX) {
             return None;
         }
         Some(Cpb {
@@ -349,6 +356,7 @@ impl Cpb {
     }
 
     /// The same buffer, declared at a constant bit rate when `cbr` is set.
+    #[must_use]
     pub fn with_cbr(self, cbr: bool) -> Cpb {
         Cpb { cbr, ..self }
     }
@@ -359,6 +367,7 @@ impl Cpb {
     /// is the largest initial delay the declared buffer allows and the most
     /// forgiving start; a smaller one is legal and only makes conformance
     /// harder.
+    #[must_use]
     pub fn initial_removal_delay_90k(&self) -> u32 {
         ((self.size * 90_000) / self.bit_rate).min((1u64 << DELAY_LENGTH) - 1) as u32
     }
@@ -461,6 +470,7 @@ pub use crate::encode::h264_syntax::{write_content_light_level_sei, write_master
 ///
 /// Written for every IRAP access unit, which is where a buffering period
 /// may begin.
+#[must_use]
 pub fn write_buffering_period_sei(cpb: &Cpb) -> Vec<u8> {
     write_buffering_period_sei_at(cpb, cpb.initial_removal_delay_90k())
 }
@@ -471,6 +481,7 @@ pub fn write_buffering_period_sei(cpb: &Cpb) -> Vec<u8> {
 /// never pauses, so the delay is fixed by how full the buffer actually is
 /// when the period begins (C.4: between the floor and the ceiling of
 /// `90000 * (t_r,n(n) - t_af(n - 1))`), not chosen.
+#[must_use]
 pub fn write_buffering_period_sei_at(cpb: &Cpb, initial_delay_90k: u32) -> Vec<u8> {
     let mut p = BitWriter::with_capacity(16);
     p.ue(0); // bp_seq_parameter_set_id
@@ -492,6 +503,7 @@ pub fn write_buffering_period_sei_at(cpb: &Cpb, initial_delay_90k: u32) -> Vec<u
 }
 
 /// Video parameter set.
+#[must_use]
 pub fn write_vps(cfg: &Config, g: &Geometry) -> Vec<u8> {
     let mut w = BitWriter::with_capacity(32);
     w.bits(4, 0); // vps_video_parameter_set_id
@@ -516,6 +528,7 @@ pub fn write_vps(cfg: &Config, g: &Geometry) -> Vec<u8> {
 }
 
 /// Sequence parameter set.
+#[must_use]
 pub fn write_sps(cfg: &Config, g: &Geometry, log2_max_poc_lsb: u32, cpb: Option<&Cpb>) -> Vec<u8> {
     let mut w = BitWriter::with_capacity(64);
     w.bits(4, 0); // sps_video_parameter_set_id
@@ -619,6 +632,7 @@ pub fn write_sps(cfg: &Config, g: &Geometry, log2_max_poc_lsb: u32, cpb: Option<
 /// Everything else is [`PpsOptions::default`]: the stream every caller
 /// before the per-CU quantiser and weighted prediction existed asked
 /// for, byte for byte. Those go through [`write_pps_opts`].
+#[must_use]
 pub fn write_pps(qp: i32, bypass: bool, deblock: bool) -> Vec<u8> {
     write_pps_opts(qp, bypass, deblock, &PpsOptions::default())
 }
@@ -647,6 +661,7 @@ pub struct PpsOptions {
 }
 
 /// [`write_pps`] with the optional switches spelled out.
+#[must_use]
 pub fn write_pps_opts(qp: i32, bypass: bool, deblock: bool, opts: &PpsOptions) -> Vec<u8> {
     let mut w = BitWriter::with_capacity(32);
     w.ue(0); // pps_pic_parameter_set_id
@@ -788,6 +803,7 @@ pub struct Tmvp {
 /// 0.83x and 1.29x of target) while the whole-stream rate stayed within
 /// 0.2%: the controller's per-picture model is tuned to streams without
 /// the temporal candidate, and is left as it was.
+#[must_use]
 pub fn tmvp_enabled(cfg: &Config) -> bool {
     super::h265_tune::Tune::of(cfg).tmvp
         && matches!(
@@ -1361,11 +1377,11 @@ mod tests {
                     continue;
                 };
                 assert!(
-                    cpb.bit_rate <= bps as u64,
+                    cpb.bit_rate <= u64::from(bps),
                     "{bps}bps: declared {} above the request",
                     cpb.bit_rate
                 );
-                let want = (bps as u64) * (ms as u64) / 1000;
+                let want = u64::from(bps) * u64::from(ms) / 1000;
                 assert!(
                     cpb.size <= want,
                     "{bps}bps/{ms}ms: declared buffer {} above the request {want}",
@@ -1388,7 +1404,7 @@ mod tests {
         ] {
             let (cfg, g) = geom(w, h, c);
             let vps = write_vps(&cfg, &g);
-            assert!(!vps.is_empty());
+            assert_ne!(vps, [] as [u8; 0]);
             let sps = write_sps(&cfg, &g, 8, None);
             let parsed = crate::hevc::sps::Sps::parse(&crate::nal::unescape_rbsp(&sps))
                 .unwrap_or_else(|e| panic!("{w}x{h} {c:?}: SPS rejected: {e}"));
@@ -1450,7 +1466,7 @@ mod tests {
                 "{tag}: general_profile_idc"
             );
             // The VPS carries the same PTL; it must at least be a legal one.
-            assert!(!write_vps(&cfg, &g).is_empty());
+            assert_ne!(write_vps(&cfg, &g), [] as [u8; 0]);
 
             let mut pps =
                 Pps::parse(&crate::nal::unescape_rbsp(&write_pps(26, false, true))).expect("PPS");
@@ -1462,7 +1478,7 @@ mod tests {
             let qp_bd_offset = 6 * (depth as i32 - 8);
             let parse_at = |slice_qp: i32| -> Result<i32, crate::Error> {
                 let mut w = BitWriter::with_capacity(64);
-                w.bits(8, ((NAL_TRAIL_R as u32) & 0x3f) << 1);
+                w.bits(8, (u32::from(NAL_TRAIL_R) & 0x3f) << 1);
                 w.bits(8, 1);
                 let h = SliceHeader {
                     kind: Kind::P,
@@ -1703,7 +1719,7 @@ mod tests {
                 }),
             };
             let mut w = BitWriter::with_capacity(64);
-            w.bits(8, ((NAL_TRAIL_R as u32) & 0x3f) << 1);
+            w.bits(8, (u32::from(NAL_TRAIL_R) & 0x3f) << 1);
             w.bits(8, 1);
             write_slice_header(&h, 26, NAL_TRAIL_R, true, &mut w);
             w.flag(true); // byte_alignment()
@@ -1980,7 +1996,7 @@ mod tests {
                 }),
             };
             let mut w = BitWriter::with_capacity(64);
-            w.bits(8, ((NAL_TRAIL_R as u32) & 0x3f) << 1);
+            w.bits(8, (u32::from(NAL_TRAIL_R) & 0x3f) << 1);
             w.bits(8, 1);
             write_slice_header(&h, 26, NAL_TRAIL_R, true, &mut w);
             w.flag(true); // byte_alignment()
@@ -1997,7 +2013,7 @@ mod tests {
             .unwrap_or_else(|e| panic!("{tag}: the header must parse: {e}"));
             assert_eq!(
                 parsed.num_ref_idx,
-                [l0.len() as u32, if kind == Kind::B { 1 } else { 0 }],
+                [l0.len() as u32, u32::from(kind == Kind::B)],
                 "{tag}: the active counts the header declares"
             );
             assert_eq!(

@@ -42,7 +42,7 @@ pub struct Contexts {
 }
 
 impl Contexts {
-    /// Initialise for `init_type` (0: I, 1: P, 2: B after cabac_init_flag
+    /// Initialise for `init_type` (0: I, 1: P, 2: B after `cabac_init_flag`
     /// swap) at `SliceQpY`.
     pub fn new(init_type: usize, qp: i32) -> Self {
         let mut c = [0u8; NUM_CONTEXTS_ALL];

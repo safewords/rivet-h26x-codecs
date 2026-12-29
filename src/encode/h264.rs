@@ -605,6 +605,10 @@ pub struct ShapeCensus {
 impl ShapeCensus {
     /// Every macroblock kind, in the order `counts` is indexed.
     pub const KINDS: [crate::h264::mb::MbKind; 11] = {
+        #[allow(
+            clippy::enum_glob_use,
+            reason = "only for this list, which names every kind"
+        )]
         use crate::h264::mb::MbKind::*;
         [
             I4x4,
@@ -659,6 +663,7 @@ impl ShapeCensus {
 
     /// The kinds that occurred in pictures of type `pic` (0 intra, 1 P,
     /// 2 B), as `(name, count)`, for reporting.
+    #[must_use]
     pub fn taken(&self, pic: usize) -> Vec<(String, u64)> {
         Self::KINDS
             .iter()
@@ -684,6 +689,12 @@ impl H264Encoder {
     /// `u8`, anything deeper in `u16`, exactly as [`crate::h264::H264Decoder`]
     /// chooses on reading the SPS. `Config::validate` bounds the depth to
     /// the 8..=14 both decoders admit.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Unsupported`], naming the setting, if the configuration cannot be
+    /// coded: one that [`Config::validate`] refuses, one that this encoder does
+    /// not have, or a stream that no level admits.
     pub fn new(cfg: Config) -> Result<Self> {
         cfg.validate()?;
         let inner = if cfg.bit_depth > 8 {
@@ -728,6 +739,11 @@ impl H264Encoder {
     /// On without being asked for, except on a device, where each is a copy
     /// out of the device's memory; there it is to be called before the first
     /// picture, and can fail.
+    ///
+    /// # Errors
+    ///
+    /// `Error::Device` if the device has failed or has no memory for the copies;
+    /// never without a device.
     pub fn keep_reconstructions(&mut self, keep: bool) -> Result<()> {
         with_core!(&mut self.inner, e => e.keep_recon = keep);
         #[cfg(feature = "gpu")]
@@ -745,6 +761,13 @@ impl H264Encoder {
     /// Offer the next picture in display order. Returns whatever became
     /// codable — nothing when the picture is a B held for its anchor, several
     /// when an anchor releases the Bs behind it.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Bitstream`] if `picture` is not [`H264Encoder::frame_bytes`] long
+    /// or has a sample above the declared bit depth; [`Error::Unsupported`] if a
+    /// picture cannot be made to fit the declared buffer.
+    /// With a device, `Error::Device` once that has failed.
     pub fn push(&mut self, picture: &[u8]) -> Result<Vec<Access>> {
         #[cfg(feature = "gpu")]
         if let Some(d) = self.device.as_mut() {
@@ -754,6 +777,12 @@ impl H264Encoder {
     }
 
     /// Code everything still held back.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Unsupported`] if a picture cannot be made to fit the declared
+    /// buffer.
+    /// With a device, `Error::Device` once that has failed.
     pub fn flush(&mut self) -> Result<Vec<Access>> {
         #[cfg(feature = "gpu")]
         if let Some(d) = self.device.as_mut() {
@@ -775,7 +804,7 @@ impl H264Encoder {
             if e.forced_idr.back() != Some(&e.next_display) {
                 e.forced_idr.push_back(e.next_display);
             }
-        })
+        });
     }
 
     /// What the rate controller achieved against what it was asked for,
@@ -1143,7 +1172,7 @@ impl<S: Sample> Core<S> {
             self.offer_forced_idr(self.next_display - self.la_queued as u64);
             self.la_queued -= 1;
             let ready = self.sched.push();
-            out.extend(self.code(ready)?);
+            out.extend(self.code(&ready)?);
         }
         Ok(out)
     }
@@ -1164,14 +1193,14 @@ impl<S: Sample> Core<S> {
             self.offer_forced_idr(self.next_display - self.la_queued as u64);
             self.la_queued -= 1;
             let ready = self.sched.push();
-            out.extend(self.code(ready)?);
+            out.extend(self.code(&ready)?);
         }
         let ready = self.sched.flush();
-        out.extend(self.code(ready)?);
+        out.extend(self.code(&ready)?);
         Ok(out)
     }
 
-    fn code(&mut self, ready: Vec<Coded>) -> Result<Vec<Access>> {
+    fn code(&mut self, ready: &[Coded]) -> Result<Vec<Access>> {
         let mut out = Vec::with_capacity(ready.len());
         let future = if self.la.is_some() {
             self.sched.preview(self.la_queued as u64)
@@ -1373,7 +1402,7 @@ impl<S: Sample> Core<S> {
             _ if c.kind == Kind::B && c.reference => {
                 // A B reference sits between its anchor and the B
                 // pictures that predict from it.
-                let q = self.picture_qp(Kind::P) as i32;
+                let q = i32::from(self.picture_qp(Kind::P));
                 (q + self.qp_offsets()[3]).clamp(0, 51) as u8
             }
             _ => self.picture_qp(c.kind),
@@ -1779,9 +1808,9 @@ impl<S: Sample> Core<S> {
                 };
                 out.extend_from_slice(&syn::annexb(syn::NAL_SEI, 0, &bp));
             }
-            let removal = syn::TICKS_PER_FRAME as u64 * (c.encode - self.last_bp_encode);
-            let output = syn::TICKS_PER_FRAME as i64
-                * (c.display as i64 + self.cfg.bframes as i64 - c.encode as i64);
+            let removal = u64::from(syn::TICKS_PER_FRAME) * (c.encode - self.last_bp_encode);
+            let output = i64::from(syn::TICKS_PER_FRAME)
+                * (c.display as i64 + i64::from(self.cfg.bframes) - c.encode as i64);
             out.extend_from_slice(&syn::annexb(
                 syn::NAL_SEI,
                 0,
@@ -1966,7 +1995,7 @@ impl<S: Sample> Core<S> {
             // The chroma QP as the decoder stores it beside `QP_Y`: the
             // 8.5.8 map, clipping at `-QpBdOffset_C` below at depth.
             let bd_off = 6 * (g.bit_depth as i32 - 8);
-            let qpc = crate::h264::mb::chroma_qp(qp as i32, 0, bd_off) as i8;
+            let qpc = crate::h264::mb::chroma_qp(i32::from(qp), 0, bd_off) as i8;
             for addr in 0..(g.mbs_wide * g.mbs_high) as usize {
                 pm.commit(
                     addr,
@@ -2887,8 +2916,8 @@ impl<S: Sample> Core<S> {
         let mut col = Frame::<u8>::empty();
         col.mb_width = g.mbs_wide as usize;
         col.mb_height = g.mbs_high as usize;
-        col.motion = motion.frame.motion.clone();
-        col.mb_intra = motion.frame.mb_intra.clone();
+        col.motion.clone_from(&motion.frame.motion);
+        col.mb_intra.clone_from(&motion.frame.mb_intra);
         col.mb_field = if g.mbaff {
             motion.frame.mb_field.clone()
         } else {
@@ -2974,7 +3003,7 @@ impl<S: Sample> Core<S> {
     }
 
     /// Component `p` of reference `rf` as the fit reads it.
-    fn fit_ref<'r>(rf: &'r [syn::Recon<S>], p: usize) -> h265_wp::RefSamples<'r, S> {
+    fn fit_ref(rf: &[syn::Recon<S>], p: usize) -> h265_wp::RefSamples<'_, S> {
         h265_wp::RefSamples {
             data: &rf[p].data,
             origin: rf[p].origin(),
@@ -3232,7 +3261,7 @@ impl<S: Sample> Core<S> {
     fn rate_report(&self) -> Option<(f64, f64)> {
         let rc = self.rc.as_ref()?;
         let target = match self.cfg.rate {
-            RateControl::Bitrate { bps } => bps as f64,
+            RateControl::Bitrate { bps } => f64::from(bps),
             _ => return None,
         };
         Some((rc.achieved_bps(self.cfg.frame_rate_f64()), target))
@@ -3277,7 +3306,7 @@ impl<S: Sample> Core<S> {
                     Kind::P => 1,
                     Kind::B => 2,
                 }];
-                (q as i32 + k).clamp(0, 51) as u8
+                (i32::from(q) + k).clamp(0, 51) as u8
             }
         }
     }
@@ -3464,7 +3493,9 @@ mod tests {
                     .map(|n| n[0] & 0x1f)
                     .collect();
                 let sets = (
+                    #[allow(clippy::naive_bytecount, reason = "a handful of NAL unit types")]
                     kinds.iter().filter(|&&t| t == 7).count(),
+                    #[allow(clippy::naive_bytecount, reason = "a handful of NAL unit types")]
                     kinds.iter().filter(|&&t| t == 8).count(),
                 );
                 let want = if u.keyframe { (1, 1) } else { (0, 0) };
@@ -4140,19 +4171,19 @@ mod tests {
                 );
                 for rec in e.reconstructions() {
                     let got: Vec<i64> = if shift == 0 {
-                        rec.iter().map(|&v| v as i64).collect()
+                        rec.iter().map(|&v| i64::from(v)).collect()
                     } else {
                         rec.as_chunks::<2>()
                             .0
                             .iter()
-                            .map(|p| u16::from_le_bytes([p[0], p[1]]) as i64)
+                            .map(|p| i64::from(u16::from_le_bytes([p[0], p[1]])))
                             .collect()
                     };
                     let mut start = 0;
                     for (plane, &n) in planes.iter().enumerate() {
                         let err: i64 = got[start..start + n]
                             .iter()
-                            .map(|&v| (v - (level << shift) as i64).abs())
+                            .map(|&v| (v - i64::from(level << shift)).abs())
                             .sum();
                         let mean = err as f64 / n as f64 / f64::from(1u32 << shift);
                         assert!(
@@ -5434,10 +5465,7 @@ mod tests {
                 field_coding: FieldCoding::Field,
                 ..cfg(64, height, chroma, 8)
             };
-            let err = H264Encoder::new(c)
-                .err()
-                .map(|e| format!("{e}"))
-                .unwrap_or_default();
+            let err = H264Encoder::new(c).err().map_or_default(|e| format!("{e}"));
             assert_eq!(
                 !err.contains("crops in units of"),
                 ok,

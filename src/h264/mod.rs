@@ -7,13 +7,13 @@
 //! planes, lossless transform bypass; slice data partitioning (partitions
 //! A / B / C, the Extended profile's); CAVLC
 //! and CABAC entropy coding, I/P/B slices, every macroblock and
-//! sub-macroblock type including P_Skip, B_Skip and the spatial and temporal
+//! sub-macroblock type including `P_Skip`, `B_Skip` and the spatial and temporal
 //! direct modes, multiple reference frames and fields with reordering,
 //! long-term references and adaptive marking (MMCO 1–6), weighted prediction
-//! (explicit and implicit), the 8x8 transform and Intra_8x8, scaling
-//! matrices, I_PCM, constrained intra prediction, multiple slices per
+//! (explicit and implicit), the 8x8 transform and `Intra_8x8`, scaling
+//! matrices, `I_PCM`, constrained intra prediction, multiple slices per
 //! picture in any order (ASO), slice groups (FMO, all seven map types),
-//! SP and SI slices (the Extended profile's switching pictures), frame_num
+//! SP and SI slices (the Extended profile's switching pictures), `frame_num`
 //! gaps, POC types 0/1/2, cropping, and the deblocking filter.
 //!
 //! What is refused with [`Error::Unsupported`](crate::Error::Unsupported)

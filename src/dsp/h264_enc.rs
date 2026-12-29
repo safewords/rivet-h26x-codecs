@@ -59,7 +59,7 @@ pub fn sub_fdct4_scalar(src: &[u8], ss: usize, pred: &[u8], ps: usize, coeffs: &
     let mut r = [0i16; 16];
     for y in 0..4 {
         for x in 0..4 {
-            r[y * 4 + x] = src[y * ss + x] as i16 - pred[y * ps + x] as i16;
+            r[y * 4 + x] = i16::from(src[y * ss + x]) - i16::from(pred[y * ps + x]);
         }
     }
     fdct4_scalar(&r, coeffs);
@@ -70,12 +70,12 @@ pub fn sub_fdct8_scalar(src: &[u8], ss: usize, pred: &[u8], ps: usize, coeffs: &
     let mut r = [0i16; 64];
     for y in 0..8 {
         for x in 0..8 {
-            r[y * 8 + x] = src[y * ss + x] as i16 - pred[y * ps + x] as i16;
+            r[y * 8 + x] = i16::from(src[y * ss + x]) - i16::from(pred[y * ps + x]);
         }
     }
     fdct8_scalar(&r, coeffs);
 }
-/// Forward 4x4 Hadamard over the Intra_16x16 luma DC coefficients (8.5.10
+/// Forward 4x4 Hadamard over the `Intra_16x16` luma DC coefficients (8.5.10
 /// run forwards), in raster order.
 pub type Hadamard4Fn = fn(dc: &mut [i32; 16]);
 /// Forward 2x2 Hadamard over the 4:2:0 chroma DC coefficients (8.5.11.1).
@@ -147,6 +147,7 @@ pub type SatdX4Fn = fn(
 ) -> [u32; 4];
 
 /// The definition [`SatdX4Fn`] kernels are held to: four scalar SATDs.
+#[must_use]
 pub fn satd_x4_scalar(
     src: &[u8],
     src_stride: usize,
@@ -160,6 +161,7 @@ pub fn satd_x4_scalar(
 
 /// The definition [`SatdAvgX4Fn`] kernels are held to: four
 /// [`satd_avg_scalar`]s.
+#[must_use]
 pub fn satd_avg_x4_scalar(
     src: &[u8],
     src_stride: usize,
@@ -191,6 +193,7 @@ pub type SatdBiX4Fn = fn(
 /// The definition [`SatdBiX4Fn`] kernels are held to: each pair averaged
 /// into a buffer, then [`satd_avg_scalar`] of it and `held`.
 #[allow(clippy::too_many_arguments)]
+#[must_use]
 pub fn satd_bi_x4_scalar(
     src: &[u8],
     src_stride: usize,
@@ -205,8 +208,10 @@ pub fn satd_bi_x4_scalar(
         let mut p = [0u8; 256];
         for y in 0..h {
             for x in 0..w {
-                p[y * 16 + x] =
-                    ((a[y * ref_stride + x] as u16 + b[y * ref_stride + x] as u16 + 1) >> 1) as u8;
+                p[y * 16 + x] = ((u16::from(a[y * ref_stride + x])
+                    + u16::from(b[y * ref_stride + x])
+                    + 1)
+                    >> 1) as u8;
             }
         }
         satd_avg_scalar(src, src_stride, &p, 16, held, held_stride, w, h)
@@ -223,10 +228,11 @@ pub type HpelPlanesFn = fn(src: &[u8], stride: usize, h: &mut [u8], v: &mut [u8]
 /// The definition [`HpelPlanesFn`] kernels are held to: the search's own
 /// plane builder at eight bits.
 pub fn hpel_planes_scalar(src: &[u8], stride: usize, h: &mut [u8], v: &mut [u8], c: &mut [u8]) {
-    crate::encode::h264_hpel::hpel_planes(src, stride, 255, h, v, c)
+    crate::encode::h264_hpel::hpel_planes(src, stride, 255, h, v, c);
 }
 
 /// The definition [`SadX4Fn`] kernels are held to: four scalar SADs.
+#[must_use]
 pub fn sad_x4_scalar(
     src: &[u8],
     src_stride: usize,
@@ -249,7 +255,7 @@ pub struct H264EncDsp {
     pub fdct4: Fdct4Fn,
     /// Forward 8x8 transform.
     pub fdct8: Fdct8Fn,
-    /// Intra_16x16 luma DC forward Hadamard.
+    /// `Intra_16x16` luma DC forward Hadamard.
     pub hadamard4: Hadamard4Fn,
     /// 4:2:0 chroma DC forward Hadamard.
     pub hadamard2x2: Hadamard2x2Fn,
@@ -318,6 +324,7 @@ impl H264EncDsp {
     /// the ladder replacing the entries it has a kernel for (x86, NEON and
     /// wasm `simd128`); the chroma DC Hadamards stay scalar everywhere (see
     /// `super::h264_enc_x86`).
+    #[must_use]
     pub fn new(cpu: Cpu) -> Self {
         let mut d = Self::SCALAR;
         d.cpu = cpu;
@@ -345,6 +352,7 @@ impl Default for H264EncDsp {
 /// The definition [`SatdAvgFn`] kernels are held to: the average into a
 /// buffer, then the scalar SATD.
 #[allow(clippy::too_many_arguments)]
+#[must_use]
 pub fn satd_avg_scalar(
     src: &[u8],
     src_stride: usize,
@@ -359,7 +367,7 @@ pub fn satd_avg_scalar(
     for y in 0..h {
         for x in 0..w {
             p[y * 16 + x] =
-                ((a[y * a_stride + x] as u16 + b[y * b_stride + x] as u16 + 1) >> 1) as u8;
+                ((u16::from(a[y * a_stride + x]) + u16::from(b[y * b_stride + x]) + 1) >> 1) as u8;
         }
     }
     super::distortion::satd_scalar(src, src_stride, &p, 16, w, h)
@@ -383,10 +391,10 @@ fn fdct4_scalar(residual: &[i16; 16], coeffs: &mut [i32; 16]) {
     let mut tmp = [0i32; 16];
     for i in 0..4 {
         let r = [
-            residual[i * 4] as i32,
-            residual[i * 4 + 1] as i32,
-            residual[i * 4 + 2] as i32,
-            residual[i * 4 + 3] as i32,
+            i32::from(residual[i * 4]),
+            i32::from(residual[i * 4 + 1]),
+            i32::from(residual[i * 4 + 2]),
+            i32::from(residual[i * 4 + 3]),
         ];
         let o = fdct4_1d(r);
         tmp[i * 4..i * 4 + 4].copy_from_slice(&o);
@@ -438,7 +446,7 @@ fn fdct8_scalar(residual: &[i16; 64], coeffs: &mut [i32; 64]) {
     for i in 0..8 {
         let mut r = [0i32; 8];
         for (k, v) in r.iter_mut().enumerate() {
-            *v = residual[i * 8 + k] as i32;
+            *v = i32::from(residual[i * 8 + k]);
         }
         tmp[i * 8..i * 8 + 8].copy_from_slice(&fdct8_1d(r));
     }
@@ -455,7 +463,7 @@ fn fdct8_scalar(residual: &[i16; 64], coeffs: &mut [i32; 64]) {
 }
 
 /// The Hadamard butterfly is its own inverse up to scale, so the forward
-/// pass over the Intra_16x16 DC coefficients is the same four adds the
+/// pass over the `Intra_16x16` DC coefficients is the same four adds the
 /// decoder runs.
 #[inline(always)]
 fn had4_1d(x: [i32; 4]) -> [i32; 4] {
@@ -519,10 +527,10 @@ pub(crate) fn quant4_scalar(
     let mut nz = 0;
     for i in 0..16 {
         let c = coeffs[i];
-        let m = (c.unsigned_abs() as i64 * mf[i] as i64 + offset as i64) >> qbits;
+        let m = (i64::from(c.unsigned_abs()) * i64::from(mf[i]) + i64::from(offset)) >> qbits;
         let v = if c < 0 { -(m as i32) } else { m as i32 };
         levels[i] = v as i16;
-        nz += (v != 0) as u32;
+        nz += u32::from(v != 0);
     }
     nz
 }
@@ -537,16 +545,17 @@ pub(crate) fn quant8_scalar(
     let mut nz = 0;
     for i in 0..64 {
         let c = coeffs[i];
-        let m = (c.unsigned_abs() as i64 * mf[i] as i64 + offset as i64) >> qbits;
+        let m = (i64::from(c.unsigned_abs()) * i64::from(mf[i]) + i64::from(offset)) >> qbits;
         let v = if c < 0 { -(m as i32) } else { m as i32 };
         levels[i] = v as i16;
-        nz += (v != 0) as u32;
+        nz += u32::from(v != 0);
     }
     nz
 }
 
 /// The shift a 4x4 block's quantisation uses at `qp`: `15 + qP / 6`.
 #[inline]
+#[must_use]
 pub fn qbits4(qp: i32) -> u32 {
     (15 + qp / 6) as u32
 }
@@ -555,6 +564,7 @@ pub fn qbits4(qp: i32) -> u32 {
 /// less than the multipliers' scale, because 8.5.13.1 dequantises an 8x8
 /// block by `qP / 6 - 6` where 8.5.12.1 uses `qP / 6 - 4`.
 #[inline]
+#[must_use]
 pub fn qbits8(qp: i32) -> u32 {
     (16 + qp / 6) as u32
 }
@@ -563,6 +573,7 @@ pub fn qbits8(qp: i32) -> u32 {
 /// step for intra, a sixth for inter, which is what every encoder since JM
 /// has used and what the round-trip tests here assume.
 #[inline]
+#[must_use]
 pub fn quant_offset(qbits: u32, intra: bool) -> i32 {
     let denom = if intra { 3 } else { 6 };
     (1i32 << qbits) / denom
@@ -589,6 +600,7 @@ fn mf_entry(shift: u32, num: i64, den: i64, scale: i64) -> i32 {
 
 impl Quant {
     /// Build from the effective scaling lists.
+    #[must_use]
     pub fn new(lists: &ScalingLists) -> Self {
         let mut mf4 = [[[0i32; 16]; 6]; 6];
         let mut mf8 = [[[0i32; 64]; 6]; 6];
@@ -600,7 +612,8 @@ impl Quant {
                     let (i, j) = (pos / 4, pos % 4);
                     let c = (i % 2) + (j % 2);
                     let (num, den) = (4i64.pow(c as u32), 5i64.pow(c as u32));
-                    let scale = lists.list4x4[list][pos] as i64 * DEQUANT4_INIT[m][c] as i64;
+                    let scale =
+                        i64::from(lists.list4x4[list][pos]) * i64::from(DEQUANT4_INIT[m][c]);
                     mf4[list][m][pos] = mf_entry(21, num, den, scale);
                 }
                 for pos in 0..64 {
@@ -617,7 +630,8 @@ impl Quant {
                     };
                     let (n0, d0) = s(i);
                     let (n1, d1) = s(j);
-                    let scale = lists.list8x8[list][pos] as i64 * DEQUANT8_INIT[m][c] as i64;
+                    let scale =
+                        i64::from(lists.list8x8[list][pos]) * i64::from(DEQUANT8_INIT[m][c]);
                     mf8[list][m][pos] = mf_entry(22, n0 * n1, d0 * d1, scale);
                 }
             }
@@ -697,7 +711,7 @@ mod tests {
             let mut worst = 0;
             for _ in 0..64 {
                 let mut res = [0i16; 16];
-                for r in res.iter_mut() {
+                for r in &mut res {
                     *r = lcg(&mut seed) as i16;
                 }
                 let mut co = [0i32; 16];
@@ -706,12 +720,12 @@ mod tests {
                 quant4_scalar(&co, &mut lv, &q.mf4[0][m], qbits, offset);
                 let mut d = [0i32; 16];
                 for i in 0..16 {
-                    d[i] = lv[i] as i32;
+                    d[i] = i32::from(lv[i]);
                 }
                 dequant4x4(&mut d, &dq.scale4[0][m], qp, false);
                 idct4x4(&mut d);
                 for i in 0..16 {
-                    worst = worst.max((d[i] - res[i] as i32).abs());
+                    worst = worst.max((d[i] - i32::from(res[i])).abs());
                 }
             }
             // A dead-zone quantiser at this step cannot be tighter than the
@@ -733,7 +747,7 @@ mod tests {
             let mut worst = 0;
             for _ in 0..32 {
                 let mut res = [0i16; 64];
-                for r in res.iter_mut() {
+                for r in &mut res {
                     *r = lcg(&mut seed) as i16;
                 }
                 let mut co = [0i32; 64];
@@ -742,7 +756,7 @@ mod tests {
                 quant8_scalar(&co, &mut lv, &q.mf8[0][m], qbits, offset);
                 let mut d = [0i32; 64];
                 for i in 0..64 {
-                    d[i] = lv[i] as i32 * dq.scale8[0][m][i];
+                    d[i] = i32::from(lv[i]) * dq.scale8[0][m][i];
                     d[i] = if qp >= 36 {
                         d[i] << (q6 - 6)
                     } else {
@@ -751,7 +765,7 @@ mod tests {
                 }
                 idct8x8(&mut d);
                 for i in 0..64 {
-                    worst = worst.max((d[i] - res[i] as i32).abs());
+                    worst = worst.max((d[i] - i32::from(res[i])).abs());
                 }
             }
             assert!(worst <= 12 * step + 24, "qp={qp} worst={worst} step={step}");

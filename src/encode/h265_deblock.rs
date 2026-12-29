@@ -31,7 +31,7 @@
 //! all-intra picture every flagged edge has bS 2 — the intra case
 //! short-circuits *before* `cbf_luma` or motion is consulted — so the
 //! live inputs of [`deblock_picture`] are the edge flags, the intra
-//! pred_mode, the QP and the bypass exemption, and no all-intra test can
+//! `pred_mode`, the QP and the bypass exemption, and no all-intra test can
 //! catch dropping the cbf mirror. P pictures changed that:
 //! [`deblock_inter_picture`]'s edges live on the full ladder — bS 2
 //! against an intra neighbour, bS 1 where a flagged edge has coded
@@ -92,13 +92,13 @@ pub fn deblock_picture<S: Sample>(
 /// The same once-per-picture, after-the-last-CTU contract as
 /// [`deblock_picture`] — and a thinner state derivation, because
 /// [`InterPicture`] already *is* decoder-grade state: the walk maintains
-/// the motion grid, the intra/inter pred_mode and the slice marks
+/// the motion grid, the intra/inter `pred_mode` and the slice marks
 /// exactly as `prediction_unit` and the CTB loop do, so this entry point
 /// only completes what the walk had no reason to keep — the QP fill, the
 /// prediction- and coding-block edge flags, and the per-4x4 cbf — by the
 /// same `coding_unit` bookkeeping the intra builder mirrors. Filling them
 /// into `pic.info` is not pollution: it is state the decoder's own
-/// PicInfo would hold, added after the last read the candidate
+/// `PicInfo` would hold, added after the last read the candidate
 /// derivation makes.
 ///
 /// A P slice may hold intra CUs, so the decisions arrive as
@@ -283,8 +283,8 @@ fn run_filter<S: Sample>(ctx: &IntraCtx<'_, S>, recon: &mut Frame<S>, info: &Pic
 ///   edge bits are inter machinery; an intra CU's prediction blocks are
 ///   never finer than its transform blocks, so TB flags are the complete
 ///   set here.
-/// - **cbf_luma** filled over each TB that carries levels, **pred_mode**
-///   1 (intra) and **qp_y** over each CU, **filter_exempt** 3 over
+/// - **`cbf_luma`** filled over each TB that carries levels, **`pred_mode`**
+///   1 (intra) and **`qp_y`** over each CU, **`filter_exempt`** 3 over
 ///   bypass CUs — the value `coding_unit` records, and what keeps the
 ///   filter off lossless samples.
 /// - **One slice, one tile**: every CTB assigned slice 0 with default
@@ -572,7 +572,7 @@ mod tests {
     /// untouchable while the CU is one TU (no edge exists there) and
     /// filtered the moment the decision splits — nothing changed but the
     /// *state*, which is precisely what this module derives. Dropping the
-    /// edge bookkeeping, the pred_mode fill or the QP fill all fail here
+    /// edge bookkeeping, the `pred_mode` fill or the QP fill all fail here
     /// (bS gate, bS value, and beta/tc respectively).
     #[test]
     fn the_transform_tree_gates_interior_edges() {
@@ -684,7 +684,7 @@ mod tests {
 
     /// A synthetic P-picture state: reconstruction planes written by
     /// hand, and the walk-maintained side data — slice marks, inter
-    /// pred_mode, one uniform motion grid with `ref_delta` 1 — filled
+    /// `pred_mode`, one uniform motion grid with `ref_delta` 1 — filled
     /// exactly as `InterPicture::code_ctu` fills it, so a test can dial
     /// each CU's motion and cbf and read the boundary strength off the
     /// filter's behaviour. Decisions default to `Skip` (no residual).
@@ -750,7 +750,7 @@ mod tests {
     }
 
     /// bS 0, live at last: two skipped CUs with identical motion and no
-    /// residual carry flagged edges — coding_unit marks a skipped CU's
+    /// residual carry flagged edges — `coding_unit` marks a skipped CU's
     /// boundary — but nothing on the strength ladder fires, so the step
     /// between them must survive. In an all-intra picture this case
     /// cannot exist (everything is bS 2); a P picture is where "an edge
@@ -770,7 +770,7 @@ mod tests {
                     pic.log2_ctb,
                     pic.recon.width >> pic.log2_ctb,
                 );
-                deblock_inter_picture(&ctx, &mut pic, &cus)
+                deblock_inter_picture(&ctx, &mut pic, &cus);
             };
             assert_eq!(
                 before,
@@ -811,7 +811,7 @@ mod tests {
                     pic.log2_ctb,
                     pic.recon.width >> pic.log2_ctb,
                 );
-                deblock_inter_picture(&ctx, &mut pic, &cus)
+                deblock_inter_picture(&ctx, &mut pic, &cus);
             };
             let after = luma_snapshot_p(&pic);
             assert_ne!(before, after, "{w}x{h}: a bS-1 edge was not filtered");
@@ -872,7 +872,7 @@ mod tests {
                     pic.log2_ctb,
                     pic.recon.width >> pic.log2_ctb,
                 );
-                deblock_inter_picture(&ctx, &mut pic, &cus)
+                deblock_inter_picture(&ctx, &mut pic, &cus);
             };
             let changed = before != luma_snapshot_p(&pic);
             assert_eq!(
@@ -956,7 +956,7 @@ mod tests {
                 pic.log2_ctb,
                 pic.recon.width >> pic.log2_ctb,
             );
-            deblock_inter_picture(&ctx, &mut pic, &cus)
+            deblock_inter_picture(&ctx, &mut pic, &cus);
         };
         assert_eq!(
             before,
@@ -985,7 +985,7 @@ mod tests {
             let mut src = vec![0u8; w * h];
             for y in 0..h {
                 for x in 0..w {
-                    src[y * w + x] = (60 + (x + y) / 2).min(230) as u8;
+                    src[y * w + x] = (60 + usize::midpoint(x, y)).min(230) as u8;
                 }
             }
             let cbs = vec![128u8; w * h / 4];

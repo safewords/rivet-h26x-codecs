@@ -221,6 +221,10 @@ fn pick<T: Copy>(c: bool, a: T, b: T) -> T {
 
 /// The bits of a level's magnitude and sign, about what CABAC spends.
 #[inline(always)]
+#[allow(
+    clippy::manual_ilog2,
+    reason = "the PTX is made without `core`, and `ilog2` has a panic for 0"
+)]
 fn level_bits(l: i32) -> f32 {
     if l > 14 {
         // An escape: an Exp-Golomb code of what is left.
@@ -288,7 +292,7 @@ impl Walk {
             let mut least = e * e + f.bit * level_bits(nearest);
             if nearest > 1 {
                 let less = (e + 1.0) * (e + 1.0) + f.bit * level_bits(nearest - 1);
-                l -= (less < least) as i32;
+                l -= i32::from(less < least);
                 least = pick(less < least, less, least);
             }
             let on = least + f.more;
@@ -299,6 +303,10 @@ impl Walk {
         }
         // `best` already has the cost of what follows, if anything does.
         let (ended, ending, going) = (self.end != 0, c_last + self.rest, self.best + c);
+        #[allow(
+            clippy::needless_bitwise_bool,
+            reason = "both sides are at hand, and a branch costs a device more"
+        )]
         let ends = (last_level > 0) & (!ended | (ending < going));
         self.best = pick(ends, ending, pick(ended, going, self.best));
         self.end = pick(ends, k + 1, self.end);
@@ -354,8 +362,12 @@ pub(super) fn quantise4(d: &mut [i32; 16], dc: bool, qp: i32, lambda: f32) -> Qu
     let m = &MF4[m as usize % 6];
     // The step is this over the multiplier.
     let unit = (1u32 << ((q6 + 15) & 31)) as f32;
-    let per = [m[0] as f32 / unit, m[1] as f32 / unit, m[2] as f32 / unit];
-    let square = step_square(unit / m[0] as f32, NORM4[0] * NORM4[0]);
+    let per = [
+        f32::from(m[0]) / unit,
+        f32::from(m[1]) / unit,
+        f32::from(m[2]) / unit,
+    ];
+    let square = step_square(unit / f32::from(m[0]), NORM4[0] * NORM4[0]);
     let bit = lambda / square;
     let flags = Flags::new(bit, FLAGS4);
     let mut w = START;
@@ -380,8 +392,8 @@ fn step8(qp: i32) -> ([f32; 6], f32) {
     let (q6, m) = split(qp as u32, 6);
     let m = &MF8[m as usize % 6];
     let unit = (1u32 << ((q6 + 16) & 31)) as f32;
-    let per = [m[0], m[1], m[2], m[3], m[4], m[5]].map(|m| m as f32 / unit);
-    let square = step_square(unit / m[0] as f32, NORM8[0] * NORM8[0]);
+    let per = [m[0], m[1], m[2], m[3], m[4], m[5]].map(|m| f32::from(m) / unit);
+    let square = step_square(unit / f32::from(m[0]), NORM8[0] * NORM8[0]);
     (per, square)
 }
 
@@ -550,7 +562,8 @@ pub(super) fn quantise_dc(v: i32, qp: i32, shift: u32, sixths: i64) -> i32 {
     let (q6, m) = split(qp as u32, 6);
     let bits = 15 + q6 + shift;
     let offset = ((1i64 << (bits & 63)) * sixths) / 12;
-    let l = ((abs(v) as i64 * MF4[m as usize % 6][0] as i64 + offset) >> (bits & 63)) as i32;
+    let l =
+        ((i64::from(abs(v)) * i64::from(MF4[m as usize % 6][0]) + offset) >> (bits & 63)) as i32;
     if v < 0 { -l } else { l }
 }
 
@@ -558,7 +571,7 @@ pub(super) fn quantise_dc(v: i32, qp: i32, shift: u32, sixths: i64) -> i32 {
 #[inline(always)]
 pub(super) fn dc_scale(qp: i32) -> (i32, u32) {
     let (q6, m) = split(qp as u32, 6);
-    (SCALE4[m as usize % 6][0] as i32 * 16, q6)
+    (i32::from(SCALE4[m as usize % 6][0]) * 16, q6)
 }
 
 /// The residual a 4x4 block's levels make, over them. `dc` replaces the
@@ -567,7 +580,7 @@ pub(super) fn dc_scale(qp: i32) -> (i32, u32) {
 pub(super) fn restore4(d: &mut [i32; 16], qp: i32, dc: Option<i32>, narrow: bool) {
     let (q6, m) = split(qp as u32, 6);
     let m = &SCALE4[m as usize % 6];
-    let scale = [m[0] as i32, m[1] as i32, m[2] as i32];
+    let scale = [i32::from(m[0]), i32::from(m[1]), i32::from(m[2])];
     each!(I in 16, {
         d[I] = d[I]
             .wrapping_mul(scale[((I >> 2) & 1) + (I & 1)])
@@ -592,7 +605,7 @@ pub(super) fn restore4(d: &mut [i32; 16], qp: i32, dc: Option<i32>, narrow: bool
 pub(super) fn restore8(d: &mut [i32; 64], qp: i32, narrow: bool) {
     let (q6, m) = split(qp as u32, 6);
     let m = &SCALE8[m as usize % 6];
-    let scale = [m[0], m[1], m[2], m[3], m[4], m[5]].map(|s| s as i32 * 16);
+    let scale = [m[0], m[1], m[2], m[3], m[4], m[5]].map(|s| i32::from(s) * 16);
     each!(I in 64, {
         let s = scale[const { CLASS8[((I >> 3) & 3) * 4 + (I & 3)] as usize }];
         // `(level * LevelScale << qp / 6 + 32) >> 6` (8.5.13.1). A 4x4 block
@@ -627,14 +640,14 @@ pub(super) unsafe fn restore8_alone(
 ) {
     let (q6, m) = split(qp as u32, 6);
     let m = &SCALE8[m as usize % 6];
-    let scale = [m[0], m[1], m[2], m[3], m[4], m[5]].map(|s| s as i32 * 16);
+    let scale = [m[0], m[1], m[2], m[3], m[4], m[5]].map(|s| i32::from(s) * 16);
     let mut d = [0i32; 64];
     let mut i = 0;
     while i < 8 {
         let mut v = [0; 8];
         each!(K in 8, {
             // SAFETY: the caller's.
-            v[K] = unsafe { *levels.add(i * 8 + K) as i32 };
+            v[K] = unsafe { i32::from(*levels.add(i * 8 + K)) };
         });
         let scale = by_row(&scale, i);
         each!(K in 8, {
@@ -768,7 +781,7 @@ pub(super) unsafe fn add4(p: &Enc, o: usize, stride: usize, d: &[i32; 16]) {
     each!(I in 16, {
         let k = o + (I / 4) * stride + I % 4;
         // SAFETY: the caller's.
-        unsafe { *p.cur.add(k) = clip(*p.cur.add(k) as i32 + d[I], 0, p.max) as u16 };
+        unsafe { *p.cur.add(k) = clip(i32::from(*p.cur.add(k)) + d[I], 0, p.max) as u16 };
     });
 }
 
@@ -778,7 +791,7 @@ pub(super) unsafe fn add8(p: &Enc, o: usize, stride: usize, d: &[i32; 64]) {
     each!(I in 64, {
         let k = o + (I / 8) * stride + I % 8;
         // SAFETY: the caller's.
-        unsafe { *p.cur.add(k) = clip(*p.cur.add(k) as i32 + d[I], 0, p.max) as u16 };
+        unsafe { *p.cur.add(k) = clip(i32::from(*p.cur.add(k)) + d[I], 0, p.max) as u16 };
     });
 }
 
@@ -794,7 +807,7 @@ pub(super) unsafe fn keep4(to: *mut i16, d: &[i32; 16]) {
 pub(super) unsafe fn fetch4(from: *const i16) -> [i32; 16] {
     let mut d = [0; 16];
     // SAFETY: the caller's.
-    each!(I in 16, { d[I] = unsafe { *from.add(I) as i32 } });
+    each!(I in 16, { d[I] = unsafe { i32::from(*from.add(I)) } });
     d
 }
 
@@ -803,7 +816,7 @@ pub(super) unsafe fn fetch4(from: *const i16) -> [i32; 16] {
 pub(super) unsafe fn fetch8(from: *const i16) -> [i32; 64] {
     let mut d = [0; 64];
     // SAFETY: the caller's.
-    each!(I in 64, { d[I] = unsafe { *from.add(I) as i32 } });
+    each!(I in 64, { d[I] = unsafe { i32::from(*from.add(I)) } });
     d
 }
 
@@ -813,7 +826,7 @@ pub(super) fn plane_qp(p: &Enc, qp: i32, plane: usize) -> i32 {
     let q = if plane == 0 {
         qp
     } else {
-        p.qpc[clip(qp, 0, 51) as usize % 52] as i32
+        i32::from(p.qpc[clip(qp, 0, 51) as usize % 52])
     };
     q + p.qp_bd
 }
@@ -837,7 +850,7 @@ pub unsafe fn h264_enc_luma(p: &Enc, item: u32) {
         if (*p.motion[2].add(item as usize)).dir[0] == 0 {
             return;
         }
-        let qp = (*coded).qp as i32;
+        let qp = i32::from((*coded).qp);
         let lam = lambda(p, qp);
         let coef = p.coef.add((item * p.mb_coefs) as usize);
         let mut costs = [0f32; 2];
@@ -903,7 +916,7 @@ pub unsafe fn h264_enc_luma(p: &Enc, item: u32) {
             } else {
                 (*coded).nz = nz as u16;
                 (*coded).cbp_luma = cbp;
-                (*coded).t8x8 = (big && cbp != 0) as u8;
+                (*coded).t8x8 = u8::from(big && cbp != 0);
                 (*p.gain.add(item as usize))[0] = cost - zero;
             }
             pass += 1;
@@ -987,7 +1000,7 @@ pub(super) unsafe fn chroma_add(p: &Enc, mb: u32, c: usize, qp: i32, cbp: u8) {
         let mut dc = [0i32; 8];
         let mut b = 0;
         while b < blocks {
-            dc[b & 7] = *coef.add(b * 16) as i32;
+            dc[b & 7] = i32::from(*coef.add(b * 16));
             b += 1;
         }
         hadamard_c(&mut dc, blocks / 2);
@@ -1020,7 +1033,7 @@ pub unsafe fn h264_enc_chroma(p: &Enc, item: u32) {
         if (*p.motion[2].add(item as usize)).dir[0] == 0 {
             return;
         }
-        let qp = (*coded).qp as i32;
+        let qp = i32::from((*coded).qp);
         let (a, gain_a) = chroma_levels(p, item, 0, qp, 3);
         let (b, gain_b) = chroma_levels(p, item, 1, qp, 3);
         (*coded).cbp_chroma = if a > b { a } else { b };
@@ -1063,7 +1076,7 @@ pub unsafe fn h264_enc_settle(p: &Enc, item: u32) {
             q += 1;
         }
         let gain = *p.gain.add(item as usize);
-        let worth = if free { 15.0 } else { 4.0 } * lambda(p, (*coded).qp as i32);
+        let worth = if free { 15.0 } else { 4.0 } * lambda(p, i32::from((*coded).qp));
         // A chroma DC counts for itself: its gain is not known here.
         if (*coded).cbp_chroma != 1 && gain[0] + gain[1] + worth > 0.0 {
             (*coded).cbp_luma = 0;
@@ -1099,7 +1112,13 @@ pub unsafe fn h264_enc_add(p: &Enc, item: u32) {
         unsafe {
             let c = p.coded.add(i as usize >> 1);
             if inter(p, i >> 1) {
-                chroma_add(p, i >> 1, i as usize & 1, (*c).qp as i32, (*c).cbp_chroma);
+                chroma_add(
+                    p,
+                    i >> 1,
+                    i as usize & 1,
+                    i32::from((*c).qp),
+                    (*c).cbp_chroma,
+                );
             }
         }
         return;
@@ -1114,7 +1133,7 @@ pub unsafe fn h264_enc_add(p: &Enc, item: u32) {
         if !inter(p, mb) || (*c).cbp_luma >> q & 1 == 0 {
             return;
         }
-        let qp = plane_qp(p, (*c).qp as i32, plane);
+        let qp = plane_qp(p, i32::from((*c).qp), plane);
         let coef = p.coef.add((mb * p.mb_coefs) as usize + plane * 256);
         let stride = p.stride[plane] as usize;
         let base = p.mb_off(plane, mx, my) + (q >> 1) * 8 * stride + (q & 1) * 8;

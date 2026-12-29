@@ -23,7 +23,7 @@ pub static FIELD_SCAN8X8: [u8; 64] = [
 /// (`row * 2 + col`) of coefficient `i`.
 pub static SCAN_CHROMA_DC_422: [u8; 8] = [0, 2, 1, 4, 6, 3, 5, 7];
 
-/// `coeff_token` for ChromaDCLevel with ChromaArrayType 2 (Table 9-5, the
+/// `coeff_token` for `ChromaDCLevel` with `ChromaArrayType` 2 (Table 9-5, the
 /// `nC == -2` column): `[TotalCoeff][TrailingOnes]` -> code length / bits.
 pub static CHROMA422_DC_COEFF_TOKEN_LEN: [[u8; 4]; 9] = [
     [1, 0, 0, 0],

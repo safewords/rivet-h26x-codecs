@@ -25,9 +25,9 @@ pub struct SliceGroupMap {
 /// `Ceil(Log2(PicSizeInMapUnits ÷ SliceGroupChangeRate + 1))`, the division
 /// exact — so the smallest `k` with `2^k * rate >= size + rate`.
 pub fn change_cycle_bits(pic_size_in_map_units: u32, change_rate: u32) -> u32 {
-    let need = pic_size_in_map_units as u64 + change_rate as u64;
+    let need = u64::from(pic_size_in_map_units) + u64::from(change_rate);
     let mut k = 0;
-    while (1u64 << k) * (change_rate as u64) < need {
+    while (1u64 << k) * u64::from(change_rate) < need {
         k += 1;
     }
     k
@@ -90,7 +90,7 @@ pub fn map_unit_to_slice_group(
             // change cycle, the rest group 1.
             let in_group0 = units_in_group0(sg, size, change_cycle);
             map.fill(2);
-            let dir = sg.change_direction as i32;
+            let dir = i32::from(sg.change_direction);
             let (mut x, mut y) = (((w as i32) - dir) / 2, ((h as i32) - dir) / 2);
             let (mut left, mut top, mut right, mut bottom) = (x, y, x, y);
             let (mut xdir, mut ydir) = (dir - 1, dir);
@@ -99,7 +99,7 @@ pub fn map_unit_to_slice_group(
                 let at = (y as u32 * w + x as u32) as usize;
                 let vacant = map[at] == 2;
                 if vacant {
-                    map[at] = (k >= in_group0) as u8;
+                    map[at] = u8::from(k >= in_group0);
                 }
                 if xdir == -1 && x == left {
                     left = (left - 1).max(0);
@@ -125,7 +125,7 @@ pub fn map_unit_to_slice_group(
                     x += xdir;
                     y += ydir;
                 }
-                k += vacant as usize;
+                k += usize::from(vacant);
             }
         }
         4 => {
@@ -133,9 +133,9 @@ pub fn map_unit_to_slice_group(
             let upper_left = upper_left_size(sg, size, change_cycle);
             for (i, m) in map.iter_mut().enumerate() {
                 *m = if i < upper_left {
-                    sg.change_direction as u8
+                    u8::from(sg.change_direction)
                 } else {
-                    1 - sg.change_direction as u8
+                    1 - u8::from(sg.change_direction)
                 };
             }
         }
@@ -146,9 +146,9 @@ pub fn map_unit_to_slice_group(
             for x in 0..w {
                 for y in 0..h {
                     map[(y * w + x) as usize] = if k < upper_left {
-                        sg.change_direction as u8
+                        u8::from(sg.change_direction)
                     } else {
-                        1 - sg.change_direction as u8
+                        1 - u8::from(sg.change_direction)
                     };
                     k += 1;
                 }
@@ -169,7 +169,7 @@ pub fn map_unit_to_slice_group(
             )));
         }
     }
-    if map.iter().any(|&g| g as u32 >= groups) {
+    if map.iter().any(|&g| u32::from(g) >= groups) {
         return Err(Error::bitstream(
             "PPS: slice_group_id beyond num_slice_groups",
         ));
@@ -179,7 +179,7 @@ pub fn map_unit_to_slice_group(
 
 /// `MapUnitsInSliceGroup0 = Min(slice_group_change_cycle * SliceGroupChangeRate, PicSizeInMapUnits)`.
 fn units_in_group0(sg: &SliceGroups, size: usize, change_cycle: u32) -> usize {
-    ((change_cycle as u64 * sg.change_rate as u64).min(size as u64)) as usize
+    ((u64::from(change_cycle) * u64::from(sg.change_rate)).min(size as u64)) as usize
 }
 
 /// `sizeOfUpperLeftGroup` (8.2.2.4 / 8.2.2.5).

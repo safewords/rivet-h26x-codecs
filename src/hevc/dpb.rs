@@ -14,6 +14,10 @@ use super::slice::SliceHeader;
 use super::sps::Sps;
 
 /// A picture held in the DPB.
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "independent marks of a picture"
+)]
 pub struct DpbPic<S: Sample = u16> {
     /// Samples and motion (possibly still being decoded).
     pub frame: Arc<SharedFrame<S>>,
@@ -71,7 +75,7 @@ impl<S: Sample> RefSets<S> {
         self.st_curr_before.len()
             + self.st_curr_after.len()
             + self.lt_curr.len()
-            + self.curr_pic.is_some() as usize
+            + usize::from(self.curr_pic.is_some())
     }
 
     /// 8.3.4: build `RefPicList0/1` for a slice.
@@ -306,7 +310,7 @@ impl<S: Sample> Dpb<S> {
         while self.num_needed_for_output() > self.max_num_reorder as usize
             || self.latency_exceeded()
             || self.pics.len()
-                >= (self.max_dec_pic_buffering as usize).saturating_sub(two_versions as usize)
+                >= (self.max_dec_pic_buffering as usize).saturating_sub(usize::from(two_versions))
         {
             if !self.bump_one() {
                 break;

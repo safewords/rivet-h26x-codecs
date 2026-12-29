@@ -64,35 +64,71 @@ pub struct Read {
 /// for them.
 pub trait Device: Send {
     /// Allocates `len` bytes, aligned to 256, contents undefined.
+    ///
+    /// # Errors
+    ///
+    /// If the device has not that much memory left, or has failed.
     fn alloc(&mut self, len: usize) -> DeviceResult<Buf>;
     /// Frees a buffer once the calls before this one are done with it.
     fn free(&mut self, buf: Buf);
     /// Copies `data` to `offset` bytes into `dst`. `data` may be reused as
     /// soon as this returns.
+    ///
+    /// # Errors
+    ///
+    /// If the range is not inside `dst`, or the device has failed.
     fn upload(&mut self, dst: Buf, offset: usize, data: &[u8]) -> DeviceResult<()>;
     /// Sets `len` bytes from `offset` to `value`.
+    ///
+    /// # Errors
+    ///
+    /// If the range is not inside `dst`, or the device has failed.
     fn fill(&mut self, dst: Buf, offset: usize, len: usize, value: u8) -> DeviceResult<()>;
     /// Copies from `offset` bytes into `src`, after everything before it.
+    ///
+    /// # Errors
+    ///
+    /// If the range is not inside `src`, or the device has failed.
     fn download(&mut self, src: Buf, offset: usize, out: &mut [u8]) -> DeviceResult<()>;
     /// Begins copying `len` bytes from `offset` bytes into `src`, as they are
     /// after everything before this call, and does not wait for them. Calls
     /// after it (another picture's launches) run on while the copy is
     /// waited for.
+    ///
+    /// # Errors
+    ///
+    /// If the range is not inside `src`, or the device has failed.
     fn read(&mut self, src: Buf, offset: usize, len: usize) -> DeviceResult<Read>;
     /// Whether [`Device::take`] would give `read` without waiting. A device
     /// that cannot tell says that it would.
+    ///
+    /// # Errors
+    ///
+    /// If the device has failed.
     fn arrived(&mut self, _read: &Read) -> DeviceResult<bool> {
         Ok(true)
     }
     /// Waits for a copy, and for no call made after its [`Device::read`], and
     /// gives its bytes to `out`, which is as long as it is. Copies may be
     /// taken in any order; one never taken is dropped with the device.
+    ///
+    /// # Errors
+    ///
+    /// If `out` is not as long as the copy, or the device has failed.
     fn take(&mut self, read: Read, out: &mut [u8]) -> DeviceResult<()>;
     /// Runs `kernel` for the items `first..first + count`, in no order. The
     /// parameter block is `params`, in device memory, a buffer or a part of
     /// one; a launch sees it as it was when the launch was made.
+    ///
+    /// # Errors
+    ///
+    /// If the device cannot launch `kernel`, or has failed.
     fn run(&mut self, kernel: &Kernel, params: Buf, first: u32, count: u32) -> DeviceResult<()>;
     /// Waits for everything, and reports what failed.
+    ///
+    /// # Errors
+    ///
+    /// If anything asked of the device before this failed.
     fn finish(&mut self) -> DeviceResult<()>;
 }
 
@@ -122,6 +158,7 @@ struct Block([u8; 256]);
 
 impl HostDevice {
     /// A device that runs its launches on `threads` threads.
+    #[must_use]
     pub fn new(threads: usize) -> Self {
         HostDevice {
             threads: threads.max(1),
@@ -134,6 +171,7 @@ impl HostDevice {
     }
 
     /// Launches made, and items run by them, so far.
+    #[must_use]
     pub fn counts(&self) -> (u64, u64) {
         (self.launches, self.items)
     }
@@ -234,11 +272,11 @@ impl Device for HostDevice {
         }
         let params = params.ptr as usize;
         self.launches += 1;
-        self.items += count as u64;
+        self.items += u64::from(count);
         if count == 0 {
             return Ok(());
         }
-        let (n, stride) = (count as u64, scramble(count as u64));
+        let (n, stride) = (u64::from(count), scramble(u64::from(count)));
         let body = kernel.host;
         let part = |range: std::ops::Range<u64>| {
             for i in range {
@@ -281,7 +319,11 @@ mod tests {
         }
         unsafe fn body(p: *const u8, item: u32) {
             unsafe {
-                let p = &*(p as *const P);
+                #[allow(
+                    clippy::cast_ptr_alignment,
+                    reason = "the parameter block is the kernel's own, passed by its address"
+                )]
+                let p = &*p.cast::<P>();
                 *(p.out as *mut u32).add(item as usize) += item + 1;
             }
         }

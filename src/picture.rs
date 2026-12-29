@@ -16,15 +16,16 @@ pub enum ChromaFormat {
 impl ChromaFormat {
     /// `(SubWidthC, SubHeightC)` — how many luma samples one chroma sample
     /// covers in each direction (1 for monochrome, which has no chroma).
+    #[must_use]
     pub fn subsampling(self) -> (u32, u32) {
         match self {
-            ChromaFormat::Monochrome => (1, 1),
+            ChromaFormat::Monochrome | ChromaFormat::Yuv444 => (1, 1),
             ChromaFormat::Yuv420 => (2, 2),
             ChromaFormat::Yuv422 => (2, 1),
-            ChromaFormat::Yuv444 => (1, 1),
         }
     }
     /// From `chroma_format_idc`.
+    #[must_use]
     pub fn from_idc(idc: u32) -> Option<Self> {
         Some(match idc {
             0 => ChromaFormat::Monochrome,
@@ -53,6 +54,7 @@ pub struct Plane {
 impl Plane {
     /// The plane's size in bytes for a picture whose widest component has
     /// `bit_depth` bits (see [`Picture::bytes_per_sample`]).
+    #[must_use]
     pub fn len(&self, bit_depth: u32) -> usize {
         self.width as usize * self.height as usize * if bit_depth > 8 { 2 } else { 1 }
     }
@@ -69,6 +71,11 @@ pub struct OutputPool(std::sync::Arc<std::sync::Mutex<Vec<Vec<u8>>>>);
 impl OutputPool {
     /// A pooled buffer of exactly `len` bytes (contents stale — every byte
     /// is overwritten by the caller), or a fresh zeroed one.
+    ///
+    /// # Panics
+    ///
+    /// If a thread panicked while it held the pool.
+    #[must_use]
     pub fn take(&self, len: usize) -> Vec<u8> {
         let mut g = self.0.lock().unwrap();
         // Buffers of another size (a resolution change) are let go.
@@ -136,6 +143,7 @@ impl Picture {
     /// the HM reference decoder writes for unequal depths too, so a
     /// `Bitdepth_B` picture (8-bit luma, 12-bit chroma) carries its luma as
     /// 16-bit words holding 8-bit values.
+    #[must_use]
     pub fn bytes_per_sample(&self) -> usize {
         if self.bit_depth > 8 || self.bit_depth_chroma > 8 {
             2
@@ -145,6 +153,7 @@ impl Picture {
     }
 
     /// The samples of plane `i` (0 Y, 1 Cb, 2 Cr).
+    #[must_use]
     pub fn plane(&self, i: usize) -> &[u8] {
         let p = &self.planes[i];
         &self.data[p.offset..p.offset + p.len(self.bit_depth.max(self.bit_depth_chroma))]
@@ -152,12 +161,14 @@ impl Picture {
 
     /// The planes concatenated: Y then Cb then Cr — the layout of a packed
     /// planar frame (and of libavcodec's `framemd5`).
+    #[must_use]
     pub fn packed(&self) -> &[u8] {
         &self.data
     }
 
     /// The packed planes, taking the buffer (it then belongs to the caller
     /// and does not return to the decoder's pool).
+    #[must_use]
     pub fn into_packed(mut self) -> Vec<u8> {
         std::mem::take(&mut self.data)
     }

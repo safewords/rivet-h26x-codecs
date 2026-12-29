@@ -1,6 +1,9 @@
 //! What the CTU decoder writes down instead of touching samples.
 
-use super::kernels::*;
+use super::kernels::{
+    BOUNDARY, CORNER, CROSS, HevcBlock, HevcInter, HevcIntra, HevcWeight, NO_BLOCK, NO_REF,
+    NOTHING, PCM, SMOOTH, STRONG,
+};
 use crate::hevc::inter::Weighting;
 
 /// Sample layout of a surface: planes one after the other, `u16`, unpadded.
@@ -94,6 +97,7 @@ pub(crate) struct Recorder {
 }
 
 /// One transform block's coefficients as the CTU decoder has them.
+#[derive(Clone, Copy)]
 pub(crate) struct Coefficients<'a> {
     /// `n` x `n`, scaled, only the first `cols` x `rows` nonzero.
     pub values: &'a [i16],
@@ -164,13 +168,12 @@ impl Recorder {
         if refs == [NO_REF; 2] {
             return;
         }
-        let weight = match self.weights_of.iter().find(|(k, _)| *k == ref_idx) {
-            Some((_, w)) => *w,
-            None => {
-                let w = self.push_weights(weighting());
-                self.weights_of.push((ref_idx, w));
-                w
-            }
+        let weight = if let Some((_, w)) = self.weights_of.iter().find(|(k, _)| *k == ref_idx) {
+            *w
+        } else {
+            let w = self.push_weights(weighting());
+            self.weights_of.push((ref_idx, w));
+            w
         };
         for dy in (0..h).step_by(16) {
             for dx in (0..w).step_by(16) {
@@ -341,7 +344,7 @@ fn bits(lo: u32, hi: u32) -> u128 {
 /// before it (8.4.4.2.2).
 pub(super) fn trim(c: &mut HevcIntra, shift: [u32; 2]) {
     let n = 1i32 << c.log2;
-    let mode = c.mode as i32;
+    let mode = i32::from(c.mode);
     let distance = (mode - 26).abs().min((mode - 10).abs());
     let smooth =
         c.flags & SMOOTH != 0 && mode != 1 && n != 4 && distance > [7, 1, 0][(c.log2 - 3) as usize];
@@ -352,6 +355,10 @@ pub(super) fn trim(c: &mut HevcIntra, shift: [u32; 2]) {
     let boundary = c.flags & BOUNDARY != 0 && n < 32;
     // How many samples from the corner on are read, on the main side (the
     // left for the horizontal modes) and on the other.
+    #[allow(
+        clippy::comparison_chain,
+        reason = "the three signs of an angle, as 8.4.4.2.6 has them"
+    )]
     let angular = |angle: i32| -> (i32, i32, bool) {
         if angle > 0 {
             ((n + ((n * angle) >> 5) + 1).min(2 * n), 0, false)
@@ -394,12 +401,12 @@ pub(super) fn trim(c: &mut HevcIntra, shift: [u32; 2]) {
     // column (bit 0) over the corner (bit `nl`) to the end of the top row.
     let (ul, ut) = (4u32 >> shift[1], 4u32 >> shift[0]);
     let nl = 2 * n as u32 / ul;
-    let have = ((c.left.reverse_bits() >> (32 - nl)) as u128)
-        | (((c.flags & CORNER) as u128) << nl)
-        | ((c.top as u128) << (nl + 1));
+    let have = u128::from(c.left.reverse_bits() >> (32 - nl))
+        | (u128::from(c.flags & CORNER) << nl)
+        | (u128::from(c.top) << (nl + 1));
     let left = (left as u32).div_ceil(ul);
     let top = (top as u32).div_ceil(ut);
-    let ranges = [(nl - left, nl + corner as u32), (nl + 1, nl + 1 + top)];
+    let ranges = [(nl - left, nl + u32::from(corner)), (nl + 1, nl + 1 + top)];
     let mut keep = 0u128;
     for (lo, hi) in ranges {
         if lo == hi {
@@ -409,7 +416,7 @@ pub(super) fn trim(c: &mut HevcIntra, shift: [u32; 2]) {
         if have & (1 << lo) == 0 {
             let before = have & bits(0, lo);
             if before != 0 {
-                keep |= 1 << (127 - before.leading_zeros());
+                keep |= 1 << before.ilog2();
             } else if have != 0 {
                 keep |= 1 << have.trailing_zeros();
             }

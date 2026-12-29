@@ -248,7 +248,7 @@ unsafe fn merges(p: &HevcEncPicture, cell: u32) -> Option<Merge> {
         if u.kind != INTER {
             return None;
         }
-        let log2 = u.log2 as u32;
+        let log2 = u32::from(u.log2);
         let b = block(
             p,
             log2,

@@ -350,7 +350,7 @@ fn bins_of(p: &SaoParams, cmax: u32, first_two: bool) -> u32 {
         return n;
     }
     for o in p.offsets {
-        let a = o.unsigned_abs() as u32;
+        let a = u32::from(o.unsigned_abs());
         n += a + u32::from(a < cmax);
         if p.type_idx == 1 && a != 0 {
             n += 1; // sao_offset_sign
@@ -399,7 +399,7 @@ impl<S: Sample> Comp<'_, S> {
     #[inline]
     fn err_at(&self, x: usize, y: usize) -> i64 {
         // src - rec: the direction an offset must move the sample.
-        self.src[y * self.src_stride + x].to_i32() as i64 - self.rec_at(x, y) as i64
+        i64::from(self.src[y * self.src_stride + x].to_i32()) - i64::from(self.rec_at(x, y))
     }
 
     /// SSD of leaving this CTB alone — the baseline every candidate must
@@ -536,7 +536,7 @@ impl<S: Sample> Comp<'_, S> {
                 c.all.sum += t[1];
             }
             for &(e, r, err) in near.iter() {
-                cats[e as usize].add_rail(r as i32, err as i64, self.max, self.reach);
+                cats[e as usize].add_rail(i32::from(r), i64::from(err), self.max, self.reach);
             }
         }
         for y in self.y0..self.y0 + self.h {
@@ -673,18 +673,18 @@ impl<S: Sample> Comp<'_, S> {
                 self.bands_of(stats);
                 let mut d = 0i64;
                 for (b, c) in stats.bands[ci].iter().enumerate() {
-                    d += c.delta(table[b] as i64);
+                    d += c.delta(i64::from(table[b]));
                 }
                 base + d
             }
             _ => {
                 self.edges_of(p.band_or_class, usable, stats);
                 let tab = [
-                    p.offsets[0] as i64,
-                    p.offsets[1] as i64,
+                    i64::from(p.offsets[0]),
+                    i64::from(p.offsets[1]),
                     0,
-                    p.offsets[2] as i64,
-                    p.offsets[3] as i64,
+                    i64::from(p.offsets[2]),
+                    i64::from(p.offsets[3]),
                 ];
                 let mut d = 0i64;
                 for (i, c) in stats.edge[ci][p.band_or_class as usize].iter().enumerate() {
@@ -911,7 +911,7 @@ pub fn sao_picture<S: Sample>(
             let row = &plane.data[plane.offset(0, y as isize)..][..pw];
             let src = &src[y * stride..][..pw];
             for (r, s) in row.iter().zip(src) {
-                let e = r.to_i32() as i64 - s.to_i32() as i64;
+                let e = i64::from(r.to_i32()) - i64::from(s.to_i32());
                 actual[c] += e * e;
             }
         }
@@ -1123,7 +1123,7 @@ mod tests {
         }
 
         let perturb = |plane: &mut Plane16<u8>, src: &[u8], pw: usize, ph: usize| {
-            let at = |x: usize, y: usize| src[y.min(ph - 1) * pw + x.min(pw - 1)] as i32;
+            let at = |x: usize, y: usize| i32::from(src[y.min(ph - 1) * pw + x.min(pw - 1)]);
             let (o, stride) = (plane.origin(), plane.stride);
             for y in 0..ph {
                 for x in 0..pw {
@@ -1221,7 +1221,8 @@ mod tests {
                 let mut d = 0i64;
                 for y in 0..h {
                     for x in 0..w {
-                        let e = plane.data[o + y * stride + x] as i64 - src[y * w + x] as i64;
+                        let e =
+                            i64::from(plane.data[o + y * stride + x]) - i64::from(src[y * w + x]);
                         d += e * e;
                     }
                 }
@@ -1262,15 +1263,15 @@ mod tests {
                     _ => next().rem_euclid(max + 1),
                 };
                 let s = (r + next().rem_euclid(81) - 40).clamp(0, max);
-                cat.add(r, (s - r) as i64, max, CLIP_REACH);
-                samples.push((r as i64, s as i64));
+                cat.add(r, i64::from(s - r), max, CLIP_REACH);
+                samples.push((i64::from(r), i64::from(s)));
             }
             let mut clipped = 0usize;
             for o in -(CLIP_REACH as i64)..=CLIP_REACH as i64 {
                 let slow: i64 = samples
                     .iter()
                     .map(|&(r, s)| {
-                        let f = (r + o).clamp(0, max as i64);
+                        let f = (r + o).clamp(0, i64::from(max));
                         clipped += usize::from(f != r + o);
                         (f - s) * (f - s) - (r - s) * (r - s)
                     })

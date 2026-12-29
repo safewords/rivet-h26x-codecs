@@ -9,7 +9,11 @@
 //! derive is the skip and direct motion, which the device sends as a mark
 //! and not as vectors.
 
-use super::*;
+use super::{
+    BDecision, BMb, BMbKind, BlockMotion, ChromaFormat, DecKind, Geometry, InterDecision,
+    InterMbKind, MbDecision, MbInfo, MbKind, MbMotionState, MbNeighbours, Mv, PMb, PicMotion,
+    QpChain, coded_info, edge_modes, filter_kind, has_residual, nz_mask_of, part_edges_of,
+};
 use crate::encode::h264_intra::{as_syntax, predicted_mode};
 use crate::gpu::h264::enc::kernels::{Head, K_DIRECT, K_I4, K_I8, K_I16, K_INTER, K_SKIP};
 use crate::h264::cavlc::{part_index_of, sub_block_counts_8x8_scan};
@@ -54,7 +58,7 @@ impl DevicePicture {
             let bad = match own {
                 Some((words, after)) => {
                     rest = after;
-                    check_head(h, place, g, l).or_else(|| check_payload(h, words, g, l))
+                    check_head(*h, place, g, l).or_else(|| check_payload(*h, words, g, l))
                 }
                 None => Some("length"),
             };
@@ -72,7 +76,7 @@ impl DevicePicture {
 /// What is wrong with a head, if anything. `left` and `top` are whether there
 /// are macroblocks there.
 fn check_head(
-    h: &Head,
+    h: Head,
     (left, top): (bool, bool),
     g: &Geometry,
     l: &Limits,
@@ -136,7 +140,7 @@ fn check_head(
 }
 
 /// The same of the payload `words` of a macroblock whose head is right.
-fn check_payload(h: &Head, words: &[u16], g: &Geometry, l: &Limits) -> Option<&'static str> {
+fn check_payload(h: Head, words: &[u16], g: &Geometry, l: &Limits) -> Option<&'static str> {
     let f = Fields::of(h);
     let mut w = Words { words, at: 0 };
     let mut fine = true;
@@ -266,7 +270,7 @@ struct Fields {
 }
 
 impl Fields {
-    fn of(h: &Head) -> Fields {
+    fn of(h: Head) -> Fields {
         let f = |shift: u32, bits: u32| (h.bits >> shift & ((1 << bits) - 1)) as u8;
         Fields {
             kind: f(0, 3),
@@ -282,12 +286,12 @@ impl Fields {
         }
     }
 
-    /// Reads the levels. `dc` takes an Intra_16x16 plane's.
+    /// Reads the levels. `dc` takes an `Intra_16x16` plane's.
     fn residual(
         &self,
         g: &Geometry,
         w: &mut Words<'_>,
-        r: Residual<'_>,
+        r: &mut Residual<'_>,
         dc16: Option<&mut [i16; 16]>,
     ) {
         let c444 = g.chroma == ChromaFormat::Yuv444;
@@ -380,7 +384,7 @@ impl<'a> Walk<'a> {
         if mb_x == 0 {
             self.left_modes = [None; 4];
         }
-        (addr, Fields::of(&self.pic.heads[addr]))
+        (addr, Fields::of(self.pic.heads[addr]))
     }
 
     fn intra(&mut self, addr: usize, mb_x: usize, f: &Fields, emit: impl FnOnce(&MbDecision)) {
@@ -421,7 +425,7 @@ impl<'a> Walk<'a> {
             }
         }
         let dc = (d.kind == MbKind::I16x16).then_some(&mut d.luma_dc);
-        f.residual(self.g, &mut self.w, residual!(d), dc);
+        f.residual(self.g, &mut self.w, &mut residual!(d), dc);
         let kind = filter_kind(d.kind);
         let q = self
             .chain
@@ -565,7 +569,7 @@ pub(super) fn walk_p(
                 }
                 st.commit_part(x, y, w, h, [Some(mv), None]);
             }
-            f.residual(g, &mut walk.w, residual!(d), None);
+            f.residual(g, &mut walk.w, &mut residual!(d), None);
             let kind = d.kind.dec_kind();
             let q = walk
                 .chain
@@ -685,7 +689,7 @@ pub(super) fn walk_b(
                 }
                 st.commit_part(x, y, w, h, [0, 1].map(|l| used[l].then_some(mv[part][l])));
             }
-            f.residual(g, &mut walk.w, residual!(d), None);
+            f.residual(g, &mut walk.w, &mut residual!(d), None);
             let kind = d.kind.dec_kind();
             let residual =
                 d.kind != BMbKind::BSkip && has_residual(kind, d.cbp_luma | (d.cbp_chroma << 4));
@@ -702,7 +706,7 @@ pub(super) fn walk_b(
                 false,
             );
             let sub_direct = if d.kind == BMbKind::B8x8 {
-                (0..4).map(|p| (d.is_direct_part(p) as u8) << p).sum()
+                (0..4).map(|p| u8::from(d.is_direct_part(p)) << p).sum()
             } else {
                 0
             };

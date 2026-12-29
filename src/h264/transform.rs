@@ -1,5 +1,5 @@
 //! Scaling and inverse transforms (H.264 clause 8.5): the 4x4 and 8x8
-//! integer inverse transforms, the Intra_16x16 luma DC and chroma DC
+//! integer inverse transforms, the `Intra_16x16` luma DC and chroma DC
 //! Hadamard transforms, and the dequantisation tables built from the
 //! scaling lists.
 
@@ -36,14 +36,14 @@ impl Dequant {
                     // i.e. by the number of odd indices.
                     let class = (i % 2) + (j % 2);
                     scale4[list][m][pos] =
-                        lists.list4x4[list][pos] as i32 * DEQUANT4_INIT[m][class] as i32;
+                        i32::from(lists.list4x4[list][pos]) * i32::from(DEQUANT4_INIT[m][class]);
                 }
                 for pos in 0..64 {
                     let (i, j) = (pos / 8, pos % 8);
                     // normAdjust8x8(m, i, j) by (i%4, j%4) class table.
                     let class = DEQUANT8_INIT_SCAN[(i % 4) * 4 + (j % 4)] as usize;
                     scale8[list][m][pos] =
-                        lists.list8x8[list][pos] as i32 * DEQUANT8_INIT[m][class] as i32;
+                        i32::from(lists.list8x8[list][pos]) * i32::from(DEQUANT8_INIT[m][class]);
                 }
             }
         }
@@ -63,12 +63,12 @@ impl Dequant {
 
 /// Dequantise a 4x4 block of coefficients in place (8.5.12.1), all
 /// positions (the caller zeroes position 0 or handles DC separately for
-/// Intra16x16/chroma). `qp` is qP for the block (luma QP_Y or chroma QP_C).
+/// Intra16x16/chroma). `qp` is qP for the block (luma `QP_Y` or chroma `QP_C`).
 #[cfg(test)]
 #[inline]
 pub fn dequant4x4(coeffs: &mut [i32; 16], scale: &[i32; 16], qp: i32, skip_dc: bool) {
     let q6 = qp / 6;
-    let start = if skip_dc { 1 } else { 0 };
+    let start = usize::from(skip_dc);
     if qp >= 24 {
         let sh = q6 - 4;
         for i in start..16 {
@@ -173,7 +173,7 @@ fn idct8_1d(d: &[i32], out: &mut [i32; 8]) {
     out[7] = b0 - b7;
 }
 
-/// Intra_16x16 luma DC: inverse Hadamard (8.5.10) then scaling; `dc` is
+/// `Intra_16x16` luma DC: inverse Hadamard (8.5.10) then scaling; `dc` is
 /// the 4x4 of DC coefficients in raster order, replaced by the dequantised
 /// DC values `dcY[i][j]`.
 pub fn luma_dc_transform(dc: &mut [i32; 16], scale00: i32, qp: i32) {
@@ -284,11 +284,11 @@ mod tests {
         c[0] = 3;
         dequant4x4(&mut c, &dq.scale4[0][28 % 6], 28, false);
         // 3 * (16*16) << (4-4) = 768
-        assert_eq!(c[0], 3 * 16 * DEQUANT4_INIT[4][0] as i32);
+        assert_eq!(c[0], 3 * 16 * i32::from(DEQUANT4_INIT[4][0]));
         let mut c = [0i32; 16];
         c[0] = 3;
         dequant4x4(&mut c, &dq.scale4[0][10 % 6], 10, false);
         // qP 10: q6 = 1, (3*16*v + 4) >> 3
-        assert_eq!(c[0], (3 * 16 * DEQUANT4_INIT[4][0] as i32 + 4) >> 3);
+        assert_eq!(c[0], (3 * 16 * i32::from(DEQUANT4_INIT[4][0]) + 4) >> 3);
     }
 }

@@ -36,12 +36,14 @@ pub(crate) struct Tu {
 unsafe fn basis(dst: bool, log2: u32, k: usize, i: usize) -> i32 {
     unsafe {
         if dst {
-            *DST4.as_ptr().cast::<i8>().add(k * 4 + i) as i32
+            i32::from(*DST4.as_ptr().cast::<i8>().add(k * 4 + i))
         } else {
-            *DCT32
-                .as_ptr()
-                .cast::<i8>()
-                .add(((k << (5 - log2)) << 5) + i) as i32
+            i32::from(
+                *DCT32
+                    .as_ptr()
+                    .cast::<i8>()
+                    .add(((k << (5 - log2)) << 5) + i),
+            )
         }
     }
 }
@@ -73,11 +75,15 @@ unsafe fn project(dst: bool, log2: u32, k: usize, at: impl Fn(usize) -> i32) -> 
 
 /// [`project`] of a row of a residual, read four samples at a time.
 #[inline(always)]
+#[allow(
+    clippy::cast_ptr_alignment,
+    reason = "a row begins at a multiple of four samples"
+)]
 unsafe fn project_row(dst: bool, log2: u32, k: usize, row: *const i16) -> i32 {
     unsafe {
         let four = |i: usize| {
             let v = u64::from_le(*row.add(4 * i).cast::<u64>());
-            let of = |i: u32| (v >> (16 * i)) as i16 as i32;
+            let of = |i: u32| i32::from((v >> (16 * i)) as i16);
             [of(0), of(1), of(2), of(3)]
         };
         if dst || log2 == 2 {
@@ -114,7 +120,7 @@ pub(crate) unsafe fn forward_column(p: &HevcEncPicture, t: &Tu, c: usize) {
         let mut r = 0;
         while r < n {
             let s = project_row(t.dst, log2, c, t.residual.add(r * n));
-            *line.add(r) = clip16((s + round) >> shift) as i32;
+            *line.add(r) = i32::from(clip16((s + round) >> shift));
             r += 1;
         }
         let shift = log2 as i32 + 6;
@@ -144,10 +150,8 @@ pub(crate) fn scan_of(comp: usize, log2: u32, mode: u8) -> u32 {
         0
     } else if (6..=14).contains(&mode) {
         2
-    } else if (22..=30).contains(&mode) {
-        1
     } else {
-        0
+        u32::from((22..=30).contains(&mode))
     }
 }
 
@@ -198,7 +202,7 @@ unsafe fn hide_sign(
                     best = (c, r, l - 1);
                 }
             }
-            if l < i16::MAX as i32 {
+            if l < i32::from(i16::MAX) {
                 let c = cost(a, l + 1) - now;
                 if c < best.0 {
                     best = (c, r, l + 1);
@@ -222,11 +226,11 @@ pub(crate) unsafe fn quantise_group(p: &HevcEncPicture, t: &Tu, g: usize, scan: 
         let depth = *p.pic.bit_depth.get_unchecked(comp) as i32;
         let (gx, gy) = ((g & (n / 4 - 1)) * 4, (g >> (log2 - 2)) * 4);
         let work = t.work.add(gy * n + gx);
-        let work = |i: usize| *work.add((i >> 2) * n + (i & 3)) as i32;
+        let work = |i: usize| i32::from(*work.add((i >> 2) * n + (i & 3)));
 
         let qp = *p.qp.get_unchecked(comp);
-        let scale = *QUANT_SCALE.as_ptr().add((qp % 6) as usize) as i32;
-        let back = (*LEVEL_SCALE.as_ptr().add((qp % 6) as usize) as i32 * 16) << (qp / 6);
+        let scale = i32::from(*QUANT_SCALE.as_ptr().add((qp % 6) as usize));
+        let back = (i32::from(*LEVEL_SCALE.as_ptr().add((qp % 6) as usize)) * 16) << (qp / 6);
         let bits = (29 + (qp / 6) as i32 - depth - log2 as i32) as u32;
         let back_shift = (depth + log2 as i32 - 5) as u32;
         let scaled = |l: i32| (l * back + (1 << (back_shift - 1))) >> back_shift;
@@ -305,15 +309,19 @@ pub(crate) unsafe fn quantise_group(p: &HevcEncPicture, t: &Tu, g: usize, scan: 
 #[inline(always)]
 pub(crate) unsafe fn put_less(to: *mut i16, src: *const u16, v: [i32; 4]) {
     unsafe {
-        let of = |i: usize| *src.add(i) as i32 - v[i];
+        let of = |i: usize| i32::from(*src.add(i)) - v[i];
         put_four(to.cast(), [of(0), of(1), of(2), of(3)]);
     }
 }
 
 /// Writes four samples in one piece, to a column that is a multiple of 4.
 #[inline(always)]
+#[allow(
+    clippy::cast_ptr_alignment,
+    reason = "the column is a multiple of four"
+)]
 pub(crate) unsafe fn put_four(to: *mut u16, v: [i32; 4]) {
-    let of = |i: usize| (v[i] as u16 as u64) << (16 * i);
+    let of = |i: usize| u64::from(v[i] as u16) << (16 * i);
     unsafe { *to.cast::<u64>() = (of(0) | of(1) | of(2) | of(3)).to_le() }
 }
 
@@ -329,6 +337,10 @@ pub(crate) struct Coded {
     /// Squared error plus bits, of the better of coding it and leaving it.
     pub cost: f32,
     /// Whether there are coefficients.
+    #[allow(
+        clippy::struct_field_names,
+        reason = "it says whether there are coefficients, as `cbf` does"
+    )]
     pub coded: bool,
     /// The columns that hold any.
     pub cols: u32,
@@ -404,7 +416,7 @@ pub(crate) unsafe fn add_row(
         let comp = t.comp as usize;
         let depth = *p.pic.bit_depth.get_unchecked(comp) as i32;
         let qp = *p.qp.get_unchecked(comp);
-        let back = (*LEVEL_SCALE.as_ptr().add((qp % 6) as usize) as i32 * 16) << (qp / 6);
+        let back = (i32::from(*LEVEL_SCALE.as_ptr().add((qp % 6) as usize)) * 16) << (qp / 6);
         let back_shift = (depth + log2 as i32 - 5) as u32;
         let round = 1 << (back_shift - 1);
         let (cols, rows) = (c.cols as usize, c.rows as usize);
@@ -415,13 +427,14 @@ pub(crate) unsafe fn add_row(
             let mut s = 0;
             let mut k = 0;
             while k < rows {
-                let l = *t.levels.add(k * n + x) as i32;
+                let l = i32::from(*t.levels.add(k * n + x));
                 if l != 0 {
-                    s += basis(t.dst, log2, k, y) * clip16((l * back + round) >> back_shift) as i32;
+                    s += basis(t.dst, log2, k, y)
+                        * i32::from(clip16((l * back + round) >> back_shift));
                 }
                 k += 1;
             }
-            *line.add(x) = clip16((s + 64) >> 7) as i32;
+            *line.add(x) = i32::from(clip16((s + 64) >> 7));
             x += 1;
         }
         let shift = 20 - depth;
@@ -436,7 +449,11 @@ pub(crate) unsafe fn add_row(
                 k += 1;
             }
             let at = to.add(x);
-            *at = clip3(0, max, *at as i32 + clip16((s + round) >> shift) as i32) as u16;
+            *at = clip3(
+                0,
+                max,
+                i32::from(*at) + i32::from(clip16((s + round) >> shift)),
+            ) as u16;
             x += 1;
         }
     }

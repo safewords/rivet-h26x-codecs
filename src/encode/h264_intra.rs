@@ -53,15 +53,15 @@ pub struct MbDecision {
     /// Which macroblock type was chosen.
     pub kind: MbKind,
     /// `transform_size_8x8_flag`. True exactly when `kind` is
-    /// [`MbKind::I8x8`] — the two say the same thing, because for I_NxN
+    /// [`MbKind::I8x8`] — the two say the same thing, because for `I_NxN`
     /// the flag *is* what distinguishes the two kinds — and carried
     /// separately because that is the shape the syntax has and the shape
     /// the inter decisions need, where the flag rides on a macroblock
     /// whose kind it does not change.
     pub transform_8x8: bool,
-    /// Intra_16x16 prediction mode, 0..=3. Meaningless for `I4x4`.
+    /// `Intra_16x16` prediction mode, 0..=3. Meaningless for `I4x4`.
     pub intra16_mode: u8,
-    /// Intra_4x4 (or Intra_8x8) prediction modes as the *syntax* carries
+    /// `Intra_4x4` (or `Intra_8x8`) prediction modes as the *syntax* carries
     /// them, one per 4x4 block in raster order. Meaningless for
     /// `I16x16`.
     ///
@@ -79,7 +79,7 @@ pub struct MbDecision {
     pub cbp_chroma: u8,
     /// `mb_qp_delta`.
     pub qp_delta: i8,
-    /// Intra_16x16 luma DC levels, raster order.
+    /// `Intra_16x16` luma DC levels, raster order.
     pub luma_dc: [i16; 16],
     /// Luma levels per 4x4 block (raster within the macroblock), each
     /// block in raster order within itself. The scan is the writer's.
@@ -104,7 +104,7 @@ pub struct MbDecision {
     /// src/h264/cavlc.rs), which are not the four spatial quadrants — so
     /// it is directly what CAVLC's `nC` reads. CABAC's view is their sum
     /// on all four blocks, derived where it is needed
-    /// (`spread8` in src/h264/cabac_mb.rs).
+    /// (`spread8` in `src/h264/cabac_mb.rs`).
     pub nz_luma: [u8; 16],
     /// The same per chroma block.
     pub nz_chroma: [[u8; 16]; 2],
@@ -147,6 +147,7 @@ pub enum MbKind {
 impl MbKind {
     /// `I_NxN` — the `mb_type` both 4x4 and 8x8 intra share, which is why
     /// `transform_size_8x8_flag` exists to tell them apart.
+    #[must_use]
     pub fn is_nxn(self) -> bool {
         matches!(self, MbKind::I4x4 | MbKind::I8x8)
     }
@@ -155,12 +156,13 @@ impl MbKind {
 impl MbDecision {
     /// One 8x8 quad's sixty-four levels, out of the storage `luma`
     /// shares between the two transform layouts.
+    #[must_use]
     pub fn luma8(&self, blk8: usize) -> &[i16] {
         &self.luma.as_flattened()[blk8 * 64..blk8 * 64 + 64]
     }
 }
 
-/// An Intra_4x4 prediction mode as the syntax carries it: either "the
+/// An `Intra_4x4` prediction mode as the syntax carries it: either "the
 /// predicted one" or a three-bit remainder. The prediction is
 /// `min(modeA, modeB)` over the left and top blocks, so deriving it needs
 /// both the neighbours' modes and their macroblock types — state this side
@@ -178,6 +180,7 @@ pub struct PredMode {
 /// encoder needs nothing more: within one slice every decoded macroblock
 /// is available, so availability is picture geometry.
 #[derive(Clone, Copy)]
+#[allow(clippy::struct_excessive_bools, reason = "one flag per neighbour")]
 pub struct MbAvail {
     /// The macroblock to the left.
     pub left: bool,
@@ -195,6 +198,10 @@ pub struct MbAvail {
 /// pictures, `u16` deeper — so the decoder's own kernels run at the
 /// width the picture has, the way the decoder itself picks them on
 /// reading the SPS.
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "tools and formats, switched one by one"
+)]
 pub struct IntraCtx<'a, S: Sample> {
     /// Decode-side kernels, for the reconstruction.
     pub dsp: &'a H264Dsp<S>,
@@ -237,7 +244,7 @@ pub struct IntraCtx<'a, S: Sample> {
     /// Chroma height in samples: 8 for 4:2:0, 16 for 4:2:2 *and* 4:4:4,
     /// 0 for monochrome.
     pub chroma_h: usize,
-    /// ChromaArrayType 3: the chroma planes are coded luma-style — the
+    /// `ChromaArrayType` 3: the chroma planes are coded luma-style — the
     /// luma prediction modes, transforms and (per-plane) scaling lists at
     /// the chroma QP — and there is no `intra_chroma_pred_mode`.
     pub c444: bool,
@@ -308,7 +315,7 @@ pub(crate) fn avail_4x4(bx: usize, by: usize, mb: MbAvail) -> IntraAvail {
     }
 }
 
-/// Availability for the Intra_8x8 block whose top-left 4x4 is `(bx, by)`
+/// Availability for the `Intra_8x8` block whose top-left 4x4 is `(bx, by)`
 /// — `bx` and `by` each 0 or 2 — of a macroblock whose own neighbours are
 /// `mb`.
 ///
@@ -354,7 +361,7 @@ pub(crate) fn avail_8x8(bx: usize, by: usize, mb: MbAvail) -> IntraAvail {
 /// `keep_dc`, and position 0 always carries its own coefficient. That is
 /// also why the inter path shares this function rather than keeping its
 /// own the way it does for the 4x4 (`code_inter_4x4` in
-/// src/encode/h264_me.rs exists to drop the DC split): with nothing to
+/// `src/encode/h264_me.rs` exists to drop the DC split): with nothing to
 /// differ about, a second copy would only be a second thing to keep in
 /// step. `intra` still picks the dead zone, which does differ.
 #[allow(clippy::too_many_arguments)]
@@ -389,12 +396,12 @@ pub(crate) fn dequant4(levels: &[i16; 16], scale: &[i32; 16], qp: i32) -> [i32; 
     if qp >= 24 {
         let s = q6 - 4;
         for i in 0..16 {
-            out[i] = (levels[i] as i32 * scale[i]) << s;
+            out[i] = (i32::from(levels[i]) * scale[i]) << s;
         }
     } else {
         let (r, s) = (1 << (3 - q6), 4 - q6);
         for i in 0..16 {
-            out[i] = (levels[i] as i32 * scale[i] + r) >> s;
+            out[i] = (i32::from(levels[i]) * scale[i] + r) >> s;
         }
     }
     out
@@ -416,8 +423,8 @@ pub(crate) fn sub_fdct4<S: Sample>(
         // SAFETY: a one-byte `Sample` is `u8`.
         let (s8, p8) = unsafe {
             (
-                std::slice::from_raw_parts(src.as_ptr() as *const u8, src.len()),
-                std::slice::from_raw_parts(pred.as_ptr() as *const u8, pred.len()),
+                std::slice::from_raw_parts(src.as_ptr().cast::<u8>(), src.len()),
+                std::slice::from_raw_parts(pred.as_ptr().cast::<u8>(), pred.len()),
             )
         };
         return f(s8, ss, p8, ps, coeffs);
@@ -441,8 +448,8 @@ pub(crate) fn sub_fdct8<S: Sample>(
         // SAFETY: a one-byte `Sample` is `u8`.
         let (s8, p8) = unsafe {
             (
-                std::slice::from_raw_parts(src.as_ptr() as *const u8, src.len()),
-                std::slice::from_raw_parts(pred.as_ptr() as *const u8, pred.len()),
+                std::slice::from_raw_parts(src.as_ptr().cast::<u8>(), src.len()),
+                std::slice::from_raw_parts(pred.as_ptr().cast::<u8>(), pred.len()),
             )
         };
         return f(s8, ss, p8, ps, coeffs);
@@ -528,7 +535,7 @@ pub(crate) fn reconstruct_8x8<S: Sample>(
     let shift = (qp / 6) as u32;
     let mut coefs = [0i32; 64];
     for (i, c) in coefs.iter_mut().enumerate() {
-        *c = dequant_level(levels[i] as i32, scale[i], shift);
+        *c = dequant_level(i32::from(levels[i]), scale[i], shift);
     }
     (ctx.dsp.residual8)(&mut rec.data[off..], rec.stride, &coefs, ctx.max);
 }
@@ -536,7 +543,7 @@ pub(crate) fn reconstruct_8x8<S: Sample>(
 /// Where an 8x8 quad's four sub-blocks land in the macroblock's 4x4
 /// raster: `[top-left, top-right, bottom-left, bottom-right]`, which is
 /// the order `sub` runs in for both entropy coders (`(bx8 + (sub & 1),
-/// by8 + (sub >> 1))` in src/h264/cavlc.rs and src/h264/cabac_mb.rs).
+/// by8 + (sub >> 1))` in src/h264/cavlc.rs and `src/h264/cabac_mb.rs`).
 pub(crate) fn quad_rasters(blk8: usize) -> [usize; 4] {
     let (bx8, by8) = ((blk8 & 1) * 2, (blk8 >> 1) * 2);
     [
@@ -547,7 +554,7 @@ pub(crate) fn quad_rasters(blk8: usize) -> [usize; 4] {
     ]
 }
 
-/// The prediction of an Intra_4x4 mode (8.3.1.1): the smaller of the left
+/// The prediction of an `Intra_4x4` mode (8.3.1.1): the smaller of the left
 /// and top blocks' modes, DC when either is missing.
 pub(crate) fn predicted_mode(left: Option<u8>, top: Option<u8>) -> u8 {
     match (left, top) {
@@ -744,8 +751,8 @@ fn code_i16x16_plane<S: Sample>(
     let mut dc_levels = [0i16; 16];
     for i in 0..16 {
         let c = dc_i32[i];
-        let mf = ctx.quant.mf4[list][m][0] as i64;
-        let v = ((c.unsigned_abs() as i64 * mf + offset as i64) >> qbits) as i32;
+        let mf = i64::from(ctx.quant.mf4[list][m][0]);
+        let v = ((i64::from(c.unsigned_abs()) * mf + i64::from(offset)) >> qbits) as i32;
         dc_levels[i] = if c < 0 { -v as i16 } else { v as i16 };
     }
 
@@ -753,7 +760,7 @@ fn code_i16x16_plane<S: Sample>(
     // block with its DC put back at position 0.
     let mut dc_rec = [0i32; 16];
     for i in 0..16 {
-        dc_rec[i] = dc_levels[i] as i32;
+        dc_rec[i] = i32::from(dc_levels[i]);
     }
     luma_dc_transform(&mut dc_rec, ctx.dequant.scale4[list][m][0], qp);
     for blk in 0..16 {
@@ -862,8 +869,8 @@ fn code_i8x8<S: Sample>(
     src: &[S],
     src_stride: usize,
     mb: MbAvail,
-    left_modes: &[Option<u8>; 4],
-    top_modes: &[Option<u8>; 4],
+    left_modes: [Option<u8>; 4],
+    top_modes: [Option<u8>; 4],
     out: &mut MbDecision,
 ) -> [u8; 16] {
     let base = rec.offset(px as isize, py as isize);
@@ -970,8 +977,8 @@ fn code_i4x4<S: Sample>(
     src: &[S],
     src_stride: usize,
     mb: MbAvail,
-    left_modes: &[Option<u8>; 4],
-    top_modes: &[Option<u8>; 4],
+    left_modes: [Option<u8>; 4],
+    top_modes: [Option<u8>; 4],
     out: &mut MbDecision,
 ) -> [u8; 16] {
     let base = rec.offset(px as isize, py as isize);
@@ -1156,8 +1163,8 @@ pub(crate) fn code_chroma<S: Sample>(
             let mut d = [dcs[0], dcs[1], dcs[2], dcs[3]];
             (ctx.enc.hadamard2x2)(&mut d);
             for i in 0..4 {
-                let mf = ctx.quant.mf4[list][m][0] as i64;
-                let v = ((d[i].unsigned_abs() as i64 * mf + offset as i64) >> qbits) as i32;
+                let mf = i64::from(ctx.quant.mf4[list][m][0]);
+                let v = ((i64::from(d[i].unsigned_abs()) * mf + i64::from(offset)) >> qbits) as i32;
                 dc_levels[i] = if d[i] < 0 { -v as i16 } else { v as i16 };
             }
         } else {
@@ -1173,9 +1180,9 @@ pub(crate) fn code_chroma<S: Sample>(
             // still passes then; the chroma PSNR is what notices.
             let qbits = qbits4(qp + 3) + 1;
             let offset = quant_offset(qbits, true);
-            let mf = ctx.quant.mf4[list][((qp + 3) % 6) as usize][0] as i64;
+            let mf = i64::from(ctx.quant.mf4[list][((qp + 3) % 6) as usize][0]);
             for i in 0..8 {
-                let v = ((d[i].unsigned_abs() as i64 * mf + offset as i64) >> qbits) as i32;
+                let v = ((i64::from(d[i].unsigned_abs()) * mf + i64::from(offset)) >> qbits) as i32;
                 dc_levels[i] = if d[i] < 0 { -v as i16 } else { v as i16 };
             }
         }
@@ -1183,7 +1190,7 @@ pub(crate) fn code_chroma<S: Sample>(
         // Reconstruct through the decoder's DC transform and residual add.
         let mut dc_rec = [0i32; 8];
         for i in 0..blocks {
-            dc_rec[i] = dc_levels[i] as i32;
+            dc_rec[i] = i32::from(dc_levels[i]);
         }
         if blocks == 4 {
             let mut d4 = [dc_rec[0], dc_rec[1], dc_rec[2], dc_rec[3]];
@@ -1216,18 +1223,12 @@ pub(crate) fn code_chroma<S: Sample>(
         out.nz_chroma[comp] = nz;
     }
     out.chroma_mode = mode;
-    out.cbp_chroma = if any_ac {
-        2
-    } else if any_dc {
-        1
-    } else {
-        0
-    };
+    out.cbp_chroma = if any_ac { 2 } else { u8::from(any_dc) };
 }
 
 /// The fixed `I_NxN` modes the 4:4:4 chroma planes replay: the luma
 /// decision's chosen modes (`chosen_nxn` from [`code_macroblock`] —
-/// meaningless, and unused, for I_16x16). For `I_8x8` they arrive
+/// meaningless, and unused, for `I_16x16`). For `I_8x8` they arrive
 /// already replicated over each quad, which is the form both the decoder
 /// and [`code_i8x8_plane_fixed`] index by.
 fn chosen_nxn_modes(_out: &MbDecision, chosen: &[u8; 16]) -> [u8; 16] {
@@ -1339,7 +1340,7 @@ fn intra_distortion<S: Sample>(
     if ctx.t8x8 {
         (ctx.dist.ssd)(src, src_stride, recon, 16, 16, 16)
     } else {
-        (ctx.dist.satd)(src, src_stride, recon, 16, 16, 16) as u64
+        u64::from((ctx.dist.satd)(src, src_stride, recon, 16, 16, 16))
     }
 }
 
@@ -1382,8 +1383,8 @@ pub fn code_macroblock<S: Sample>(
     src_chroma: [&[S]; 2],
     chroma_stride: usize,
     mb: MbAvail,
-    left_modes: &[Option<u8>; 4],
-    top_modes: &[Option<u8>; 4],
+    left_modes: [Option<u8>; 4],
+    top_modes: [Option<u8>; 4],
 ) -> (MbDecision, [u8; 16]) {
     code_macroblock_modes8(
         ctx,
@@ -1420,9 +1421,9 @@ pub(crate) fn code_macroblock_modes8<S: Sample>(
     src_chroma: [&[S]; 2],
     chroma_stride: usize,
     mb: MbAvail,
-    left_modes: &[Option<u8>; 4],
-    top_modes: &[Option<u8>; 4],
-    left_modes8: &[Option<u8>; 4],
+    left_modes: [Option<u8>; 4],
+    top_modes: [Option<u8>; 4],
+    left_modes8: [Option<u8>; 4],
 ) -> (MbDecision, [u8; 16]) {
     let (px, py) = (mb_x * 16, mb_y * 16);
     let soff = py * luma_stride + px;
@@ -1824,7 +1825,7 @@ mod tests {
                 (5, 2, true, qpc),
             ] {
                 let mut levels = [0i16; 64];
-                for l in levels.iter_mut() {
+                for l in &mut levels {
                     *l = lcg();
                 }
                 let mut rec = crate::encode::h264_syntax::recon_plane(16, 16, 16);
@@ -1845,7 +1846,7 @@ mod tests {
                 let (table, shift) = mbdq.q8[plane];
                 let mut coefs = [0i32; 64];
                 for (i, c) in coefs.iter_mut().enumerate() {
-                    *c = dequant_level(levels[i] as i32, table[i], shift);
+                    *c = dequant_level(i32::from(levels[i]), table[i], shift);
                 }
                 let mut want = before;
                 (dsp.residual8)(&mut want[off..], rec.stride, &coefs, 255);
@@ -1910,9 +1911,7 @@ mod tests {
             trellis: None,
         };
         let mut rec = crate::encode::h264_syntax::recon_plane(32, 32, 16);
-        for v in rec.data.iter_mut() {
-            *v = 128;
-        }
+        rec.data.fill(128);
         let src = vec![128u8; 32 * 32];
         let mut out = MbDecision::default();
         let mb = MbAvail {

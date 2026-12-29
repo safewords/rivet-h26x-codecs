@@ -1205,15 +1205,15 @@ impl RateController {
         // Frames per second, a fraction for the NTSC family: the budget
         // of each picture is `bps / fps` exactly (`Config::frame_rate_f64`).
         let fps = fps.into().max(1.0);
-        let per_picture = (bps as f64 / fps).max(1.0);
+        let per_picture = (f64::from(bps) / fps).max(1.0);
         // With `gop` pictures per keyframe, one carries INTRA_WEIGHT and
         // the rest split between P and B in the ratio the scheduler will
         // produce: `bframes` B pictures for every anchor. The average is
         // what keeps the weights a *redistribution* — they change which
         // picture gets the bits, never how many there are.
-        let n = if gop == 0 { 1.0 } else { gop as f64 };
+        let n = if gop == 0 { 1.0 } else { f64::from(gop) };
         let others = (n - 1.0).max(0.0);
-        let b_share = bframes as f64 / (bframes as f64 + 1.0);
+        let b_share = f64::from(bframes) / (f64::from(bframes) + 1.0);
         let n_b = others * b_share;
         let n_p = others - n_b;
         let avg_weight = (INTRA_WEIGHT + n_p + n_b * B_WEIGHT) / n;
@@ -1223,7 +1223,7 @@ impl RateController {
         // quantiser 32 on ordinary content, and every doubling of the rate
         // buys six quantiser steps. Turning that seed quantiser back into
         // a `k` keeps one law in the module instead of two.
-        let pixels = (width.max(1) as f64) * (height.max(1) as f64);
+        let pixels = f64::from(width.max(1)) * f64::from(height.max(1));
         let seed_k = |target: f64| -> f64 {
             let bpp = (target / pixels).max(1e-6);
             let qp = (32.0 - 6.0 * (bpp / 0.1).log2()).clamp(SEED_QP_MIN, SEED_QP_MAX);
@@ -1258,7 +1258,7 @@ impl RateController {
             plan_count: 0,
             insensitivity: Insensitivity::default(),
             #[cfg(feature = "gpu")]
-            flying: Default::default(),
+            flying: std::collections::VecDeque::default(),
             #[cfg(feature = "gpu")]
             accounted: [None; 3],
         }
@@ -1332,6 +1332,10 @@ impl RateController {
 
     /// See [`RateController::take_pending`].
     #[cfg(feature = "gpu")]
+    #[allow(
+        clippy::needless_pass_by_value,
+        reason = "it is taken from the controller, and is put back only once"
+    )]
     pub(crate) fn put_pending(&mut self, p: Pending) {
         self.flying.pop_front();
         let last = &mut self.accounted[p.0.0 as usize];
@@ -1349,10 +1353,10 @@ impl RateController {
     /// does not fit has cost a whole picture for nothing.
     pub fn escalate(qp: u8, actual: u64, affordable: u64) -> u8 {
         if affordable == 0 || actual <= affordable {
-            return (qp as i32 + 1).clamp(QP_MIN, QP_MAX) as u8;
+            return (i32::from(qp) + 1).clamp(QP_MIN, QP_MAX) as u8;
         }
         let steps = (6.0 * (actual as f64 / affordable as f64).log2()).ceil() as i32 + 1;
-        (qp as i32 + steps.max(1)).clamp(QP_MIN, QP_MAX) as u8
+        (i32::from(qp) + steps.max(1)).clamp(QP_MIN, QP_MAX) as u8
     }
 
     /// The quantiser for the next coding of a picture whose attempt
@@ -1457,7 +1461,7 @@ impl RateController {
             }
             None => want,
         };
-        let mut qp = qp.round().clamp(QP_MIN as f64, QP_MAX as f64) as u8;
+        let mut qp = qp.round().clamp(f64::from(QP_MIN), f64::from(QP_MAX)) as u8;
         // As the picks above: content that does not answer is held.
         if let Response::Confirm { floor, .. } | Response::Insensitive { floor, .. } = c.response {
             qp = qp.max(floor);
@@ -1518,6 +1522,10 @@ impl RateController {
     /// The calibration run behind [`SEED_BITS_PER_COST`]: `tools/verify_encode.sh`'s
     /// corpus under `--lookahead 8`, keyframes only, `bits * 2^(qp/6) /
     /// cost` — recorded on the constant.
+    #[allow(
+        clippy::float_cmp,
+        reason = "a caller without a window passes the literal 1.0, nothing computed"
+    )]
     pub fn pick_qp_ahead(&mut self, kind: PicKind, cost: f64, window: &[(PicKind, f64)]) -> u8 {
         let ahead = !window.is_empty();
         debug_assert!(
@@ -1584,7 +1592,7 @@ impl RateController {
         } else {
             want
         };
-        let mut qp = want.round().clamp(QP_MIN as f64, QP_MAX as f64) as i32;
+        let mut qp = want.round().clamp(f64::from(QP_MIN), f64::from(QP_MAX)) as i32;
         // The step limit stops the quantiser pulsing between *considered*
         // choices, so it applies only between two of them — see
         // `last_informed`. The first informed pick of each kind is allowed
@@ -1612,14 +1620,14 @@ impl RateController {
             self.last_any[kind as usize],
         ) {
             (true, Some(last), _) => {
-                let last = last as i32;
+                let last = i32::from(last);
                 qp = qp.clamp(
                     last - MAX_QP_STEP + widen.min(0),
                     last + MAX_QP_STEP + widen.max(0),
                 );
             }
             (_, None, Some(any)) => {
-                let any = any as i32;
+                let any = i32::from(any);
                 qp = qp.clamp(any - MAX_FIRST_STEP, any + MAX_FIRST_STEP);
             }
             _ => {}
@@ -1690,7 +1698,7 @@ impl RateController {
             return None;
         }
         let was = i32::from(qp);
-        let again = ((was as f64 + miss).round() as i32)
+        let again = ((f64::from(was) + miss).round() as i32)
             .clamp(was - MAX_FIRST_STEP, was + MAX_FIRST_STEP)
             .clamp(QP_MIN, QP_MAX);
         if again == was || (self.cpb.is_some() && again < was) {
@@ -1761,7 +1769,7 @@ impl RateController {
         }
         if coded > 0 {
             // Per unit of lookahead cost, which is one without a lookahead.
-            let k_obs = coded as f64 * 2f64.powf(qp as f64 / 6.0) / cost;
+            let k_obs = coded as f64 * 2f64.powf(f64::from(qp) / 6.0) / cost;
             self.last_observed = Some(kind);
             let c = &mut self.complexity[kind as usize];
             if c.observed {
@@ -1784,7 +1792,7 @@ impl RateController {
             c.observed = true;
             match (was, c.response) {
                 (Response::Confirm { .. }, Response::Insensitive { .. }) => {
-                    self.insensitivity.verdicts += 1
+                    self.insensitivity.verdicts += 1;
                 }
                 (Response::Insensitive { .. }, Response::Insensitive { .. }) => {}
                 (Response::Insensitive { .. }, _) => self.insensitivity.releases += 1,
@@ -1850,7 +1858,9 @@ mod tests {
     /// what is under test is the *loop* — the bucket, the step limit, the
     /// intra split — rather than the model's fit to real video.
     fn synth_bits(k: f64, qp: u8) -> usize {
-        ((k * 2f64.powf(-(qp as f64) / 6.0)) / 8.0).round().max(1.0) as usize
+        ((k * 2f64.powf(-f64::from(qp) / 6.0)) / 8.0)
+            .round()
+            .max(1.0) as usize
     }
 
     /// A realistic operating point, which the first version of these tests
@@ -1978,7 +1988,7 @@ mod tests {
                 let b = synth_bits(if kind == PicKind::Intra { ki } else { kp }, qp);
                 rc.account(b);
             }
-            let ratio = rc.achieved_bps(30) / bps as f64;
+            let ratio = rc.achieved_bps(30) / f64::from(bps);
             assert!(
                 (0.75..=1.35).contains(&ratio),
                 "target {bps}: achieved {:.0} bps, ratio {ratio:.2}",
@@ -2334,7 +2344,7 @@ mod tests {
                 inter_informed += 1;
                 if inter_informed > 2 {
                     let p = prev_inter.expect("an earlier inter pick");
-                    let d = (qp as i32 - p as i32).abs();
+                    let d = (i32::from(qp) - i32::from(p)).abs();
                     assert!(
                         d <= MAX_QP_STEP,
                         "picture {i}: quantiser moved {d}, from {p} to {qp}"
@@ -2374,11 +2384,11 @@ mod tests {
         );
 
         // The GOP as the scheduler will actually shape it.
-        let others = (gop - 1) as f64;
-        let n_b = others * bframes as f64 / (bframes as f64 + 1.0);
+        let others = f64::from(gop - 1);
+        let n_b = others * f64::from(bframes) / (f64::from(bframes) + 1.0);
         let n_p = others - n_b;
         let total = i + p * n_p + b * n_b;
-        let plain = rc.per_picture * gop as f64;
+        let plain = rc.per_picture * f64::from(gop);
         assert!(
             (total - plain).abs() < plain * 0.01,
             "the weights changed the GOP's total: {total:.0} against {plain:.0}"

@@ -2,6 +2,10 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use super::kernels::{
+    CBF_CELL, HevcEncTask, HevcEncUnit, TASK_FORWARD, TASK_LINE, TASK_QUANTISE, TASK_REBUILD,
+    TASK_TRY, TASKS,
+};
 use super::*;
 use crate::encode::Preset;
 use crate::encode::h265::H265Encoder;
@@ -73,8 +77,8 @@ fn pictures(content: Content, w: u32, h: u32, depth: u32, count: usize, seed: u6
         .map(|t| {
             let mut out = Vec::new();
             for c in 0..3i64 {
-                let s = (c != 0) as i64;
-                let (pw, ph) = ((w as i64 + s) >> s, (h as i64 + s) >> s);
+                let s = i64::from(c != 0);
+                let (pw, ph) = ((i64::from(w) + s) >> s, (i64::from(h) + s) >> s);
                 for y in 0..ph {
                     for x in 0..pw {
                         let (lx, ly) = (x << s, y << s);
@@ -84,9 +88,9 @@ fn pictures(content: Content, w: u32, h: u32, depth: u32, count: usize, seed: u6
                             Content::Flat => 90 + 20 * c,
                             Content::Noise => dice.below(256) as i64,
                             Content::Moving | Content::Cuts => {
-                                let (ox, oy) = (w as i64 / 4 + 3 * t, h as i64 / 4 + t);
-                                let inside = (lx - ox).abs() < w as i64 / 8
-                                    && (ly - oy).abs() < h as i64 / 8;
+                                let (ox, oy) = (i64::from(w) / 4 + 3 * t, i64::from(h) / 4 + t);
+                                let inside = (lx - ox).abs() < i64::from(w) / 8
+                                    && (ly - oy).abs() < i64::from(h) / 8;
                                 if inside {
                                     texture(seed + 7, 16 * lx - 48 * t, 16 * ly - 16 * t)
                                 } else {
@@ -424,7 +428,13 @@ fn a_forced_idr_is_one() {
     assert_eq!(idr, [0, 5]);
     assert_eq!(decode(&out).len(), 10);
     // Nobody asked for the pictures themselves.
-    assert!(e.reconstructions().is_empty());
+    #[allow(
+        clippy::assert_is_empty,
+        reason = "an empty array does not say what it would hold"
+    )]
+    {
+        assert!(e.reconstructions().is_empty());
+    }
 }
 
 /// A bitrate is met, whatever the pictures.
@@ -477,7 +487,7 @@ fn levels_past_the_first_copy_are_fetched() {
         assert!(words > 2048 + 100, "too few to be cut: {words}");
         let copied = |most: usize| most + most / 4 + 2048;
         for most in (0..words).filter(|m| copied(*m).abs_diff(words) <= 3) {
-            one_short += (copied(most) + 1 == words && words % 2 == 0) as u32;
+            one_short += u32::from(copied(most) + 1 == words && words % 2 == 0);
             assert!(code(most).0 == want, "qp {qp}, {words} words, {most}");
         }
     }
@@ -669,7 +679,7 @@ impl Altering {
             return;
         }
         self.altered.fetch_add(1, Ordering::Relaxed);
-        for _ in 0..1 + self.dice.below(3) {
+        for _ in 0..=self.dice.below(3) {
             let len = out.len() as u64;
             // The beginning has the first units, and SAO and places.
             let within = [len, len.min(64), len.min(2048)][self.dice.below(3) as usize];
@@ -732,7 +742,7 @@ impl Device for Altering {
         self.device.alloc(len)
     }
     fn free(&mut self, buf: Buf) {
-        self.device.free(buf)
+        self.device.free(buf);
     }
     fn upload(&mut self, dst: Buf, offset: usize, data: &[u8]) -> DeviceResult<()> {
         self.device.upload(dst, offset, data)
@@ -863,7 +873,7 @@ fn a_second_reference_is_searched_in_its_own_pyramid() {
         .map(|t| {
             let mut out = Vec::new();
             for c in 0..3i64 {
-                let s = (c != 0) as i64;
+                let s = i64::from(c != 0);
                 for y in 0..i64::from(h) >> s {
                     for x in 0..i64::from(w) >> s {
                         // By 48 and 32 samples each time the scene is back.

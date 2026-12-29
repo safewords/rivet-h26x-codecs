@@ -36,11 +36,11 @@ fn apart(p: &HevcEncPicture, a: &HevcEncMotion, b: &HevcEncMotion) -> bool {
     // The pictures referred to, by their place in the reference table.
     let refs = |m: &HevcEncMotion| {
         [
-            m.refs[0] as u32,
+            u32::from(m.refs[0]),
             if m.refs[1] == NO_REF {
-                NO_REF as u32
+                u32::from(NO_REF)
             } else {
-                m.refs[1] as u32 + p.refs[0]
+                u32::from(m.refs[1]) + p.refs[0]
             },
         ]
     };
@@ -50,7 +50,7 @@ fn apart(p: &HevcEncPicture, a: &HevcEncMotion, b: &HevcEncMotion) -> bool {
             if i == 0 { a.mv[0] } else { a.mv[1] },
             if j == 0 { b.mv[0] } else { b.mv[1] },
         );
-        abs(u.x as i32 - v.x as i32) >= 4 || abs(u.y as i32 - v.y as i32) >= 4
+        abs(i32::from(u.x) - i32::from(v.x)) >= 4 || abs(i32::from(u.y) - i32::from(v.y)) >= 4
     };
     let straight = ra[0] == rb[0] && ra[1] == rb[1];
     let crossed = ra[0] == rb[1] && ra[1] == rb[0];
@@ -103,7 +103,7 @@ pub unsafe fn hevc_enc_deblock(p: &HevcEncPicture, item: u32) {
             let strength = if q.kind == INTRA || o.kind == INTRA {
                 2
             } else {
-                (q_coded || o_coded || (inside == 0 && apart(p, &q.motion, &o.motion))) as usize
+                usize::from(q_coded || o_coded || (inside == 0 && apart(p, &q.motion, &o.motion)))
             };
             if strength > 0 {
                 let mut e = HevcEdge {
@@ -168,7 +168,7 @@ fn best_offset(count: i32, sum: i32, max: i32, lambda: f32) -> (i32, f32) {
     let mut o = clip3(0, max, (2 * sum + count) / (2 * count).max(1));
     while o > 0 {
         let gain = (count * o * o - 2 * o * sum) as f32;
-        let cost = gain + lambda * (o + (o < max) as i32) as f32;
+        let cost = gain + lambda * (o + i32::from(o < max)) as f32;
         if cost < best.1 {
             best = (o, cost);
         }
@@ -183,6 +183,7 @@ const KINDS: u32 = 5;
 
 /// The items of [`hevc_enc_tally`].
 #[inline(always)]
+#[must_use]
 pub fn tally_items(p: &HevcEncPicture) -> u32 {
     let ctbs = p.pic.ctbs_wide * super::blocks(p.pic.height[0], p.pic.log2_ctb);
     ctbs * 3 * KINDS * TALLY_PARTS
@@ -198,7 +199,7 @@ pub unsafe fn hevc_enc_tally(p: &HevcEncPicture, item: u32) {
     let (item, class) = (item / KINDS, item % KINDS);
     let (ctb, comp) = (item / 3, (item % 3) as usize);
     let wide = p.pic.ctbs_wide.max(1);
-    let shift = p.pic.log2_ctb - (comp != 0) as u32;
+    let shift = p.pic.log2_ctb - u32::from(comp != 0);
     unsafe {
         let w = *p.pic.width.get_unchecked(comp) as i32;
         let h = *p.pic.height.get_unchecked(comp) as i32;
@@ -219,10 +220,10 @@ pub unsafe fn hevc_enc_tally(p: &HevcEncPicture, item: u32) {
                 let mut x = x0;
                 while x < x1 {
                     let at = (y * w + x) as usize;
-                    let v = *rec.add(at) as i32;
+                    let v = i32::from(*rec.add(at));
                     let b = bands.get_unchecked_mut(((v >> (depth - 5)) & 31) as usize);
                     b[0] += 1;
-                    b[1] += *src.add(at) as i32 - v;
+                    b[1] += i32::from(*src.add(at)) - v;
                     x += 1;
                 }
                 y += 1;
@@ -257,12 +258,12 @@ pub unsafe fn hevc_enc_tally(p: &HevcEncPicture, item: u32) {
             let mut x = first;
             while x < last {
                 let at = (y * w + x) as isize;
-                let v = *rec.offset(at) as i32;
-                let s = sign(v - *rec.offset(at + step) as i32)
-                    + sign(v - *rec.offset(at - step) as i32);
-                let e = *src.offset(at) as i32 - v;
+                let v = i32::from(*rec.offset(at));
+                let s = sign(v - i32::from(*rec.offset(at + step)))
+                    + sign(v - i32::from(*rec.offset(at - step)));
+                let e = i32::from(*src.offset(at)) - v;
                 // -2, -1, 1 and 2, each in a register of its own.
-                let of = |k: i32| (s == k) as i32;
+                let of = |k: i32| i32::from(s == k);
                 let of = [of(-2), of(-1), of(1), of(2)];
                 counts[0] += of[0];
                 counts[1] += of[1];
@@ -306,8 +307,8 @@ pub unsafe fn hevc_enc_measure(p: &HevcEncPicture, item: u32) {
             let d = p.pic.bit_depth[0];
             (1 << (if d < 10 { d } else { 10 } - 5)) - 1
         };
-        let first = chroma as usize;
-        let parts = 1 + chroma as usize;
+        let first = usize::from(chroma);
+        let parts = 1 + usize::from(chroma);
         // Of the edge classes: the costs, and each component's offsets.
         let mut edge_cost = [p.lambda_sao * 4.0; 4];
         let mut edge = [[[0i16; 4]; 4]; 2];

@@ -1,5 +1,5 @@
-//! Intra prediction (H.264 clause 8.3): Intra_4x4, Intra_8x8 (with the
-//! reference sample filter), Intra_16x16 and chroma. Each predictor
+//! Intra prediction (H.264 clause 8.3): `Intra_4x4`, `Intra_8x8` (with the
+//! reference sample filter), `Intra_16x16` and chroma. Each predictor
 //! writes its prediction straight into the plane at the block position;
 //! the residual is added afterwards.
 
@@ -9,6 +9,7 @@ use crate::{Error, Result};
 
 /// Which neighbouring samples of a block are available for prediction.
 #[derive(Debug, Clone, Copy, Default)]
+#[allow(clippy::struct_excessive_bools, reason = "one flag per neighbour")]
 pub struct IntraAvail {
     /// `p[x, -1]` for the block's own width.
     pub top: bool,
@@ -20,7 +21,7 @@ pub struct IntraAvail {
     pub top_right: bool,
 }
 
-/// The neighbours an Intra_4x4 block predicts from (8.3.1.2): `p[0..8, -1]`
+/// The neighbours an `Intra_4x4` block predicts from (8.3.1.2): `p[0..8, -1]`
 /// (the top-right four repeated from `p[3, -1]` where unavailable),
 /// `p[-1, 0..4]` and `p[-1, -1]`, zero where unavailable.
 #[derive(Clone, Copy, Debug)]
@@ -72,7 +73,7 @@ impl Edge4 {
     }
 }
 
-/// Whether Intra_4x4 or Intra_8x8 `mode` has the neighbours it reads under
+/// Whether `Intra_4x4` or `Intra_8x8` `mode` has the neighbours it reads under
 /// `av` (the modes [`predict_4x4`] and [`predict_8x8`] refuse otherwise).
 #[inline]
 pub fn mode_nxn_available(mode: u8, av: IntraAvail) -> bool {
@@ -85,7 +86,7 @@ pub fn mode_nxn_available(mode: u8, av: IntraAvail) -> bool {
     }
 }
 
-/// Intra_4x4 prediction (8.3.1.2) of the block at plane offset `off`
+/// `Intra_4x4` prediction (8.3.1.2) of the block at plane offset `off`
 /// (top-left sample), mode 0..=8.
 pub fn predict_4x4<S: Sample>(
     p: &mut PaddedPlane<S>,
@@ -185,6 +186,10 @@ pub fn pred_4x4<S: Sample>(
             };
             for y in 0..4i32 {
                 for x in 0..4i32 {
+                    #[allow(
+                        clippy::comparison_chain,
+                        reason = "the three cases of the standard, in its order"
+                    )]
                     let v = if x > y {
                         (at(x - y - 2, -1) + 2 * at(x - y - 1, -1) + at(x - y, -1) + 2) >> 2
                     } else if x < y {
@@ -315,7 +320,7 @@ pub fn pred_4x4<S: Sample>(
     Ok(())
 }
 
-/// The filtered neighbours an Intra_8x8 block predicts from (8.3.2.2.1):
+/// The filtered neighbours an `Intra_8x8` block predicts from (8.3.2.2.1):
 /// `p'[0..16, -1]`, `p'[-1, 0..8]` and `p'[-1, -1]`.
 #[derive(Clone, Copy, Debug)]
 pub struct Edge8 {
@@ -405,7 +410,7 @@ impl Edge8 {
     }
 }
 
-/// Intra_8x8 prediction (8.3.2.2) with reference sample filtering.
+/// `Intra_8x8` prediction (8.3.2.2) with reference sample filtering.
 pub fn predict_8x8<S: Sample>(
     p: &mut PaddedPlane<S>,
     off: usize,
@@ -498,6 +503,10 @@ pub fn pred_8x8<S: Sample>(
             }
             for y in 0..8i32 {
                 for x in 0..8i32 {
+                    #[allow(
+                        clippy::comparison_chain,
+                        reason = "the three cases of the standard, in its order"
+                    )]
                     let v = if x > y {
                         (at(x - y - 2, -1) + 2 * at(x - y - 1, -1) + at(x - y, -1) + 2) >> 2
                     } else if x < y {
@@ -618,7 +627,7 @@ pub fn pred_8x8<S: Sample>(
     Ok(())
 }
 
-/// Intra_16x16 prediction (8.3.3): 0 vertical, 1 horizontal, 2 DC, 3 plane.
+/// `Intra_16x16` prediction (8.3.3): 0 vertical, 1 horizontal, 2 DC, 3 plane.
 pub fn predict_16x16<S: Sample>(
     p: &mut PaddedPlane<S>,
     off: usize,

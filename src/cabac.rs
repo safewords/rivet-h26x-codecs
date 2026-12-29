@@ -149,8 +149,8 @@ pub fn init_ctx_h264(m: i32, n: i32, qp: i32) -> Ctx {
 /// (H.265 9.3.2.2).
 #[inline]
 pub fn init_ctx_hevc(init_value: u8, qp: i32) -> Ctx {
-    let slope = ((init_value >> 4) as i32) * 5 - 45;
-    let offset = (((init_value & 15) as i32) << 3) - 16;
+    let slope = i32::from(init_value >> 4) * 5 - 45;
+    let offset = (i32::from(init_value & 15) << 3) - 16;
     let pre = (((slope * qp.clamp(0, 51)) >> 4) + offset).clamp(1, 126);
     if pre <= 63 {
         ((63 - pre) << 1) as u8
@@ -221,7 +221,7 @@ impl<'a> Cabac<'a> {
     /// [`Self::bypass_bits`] is a value of `n` bits only then.
     #[inline]
     fn limit_offset(&mut self) {
-        let limit = (self.range as u64) << self.bits;
+        let limit = u64::from(self.range) << self.bits;
         if self.low >= limit {
             self.low = limit - 1;
         }
@@ -235,7 +235,7 @@ impl<'a> Cabac<'a> {
             None => self.refill_end(),
         };
         self.pos += 4;
-        self.low = (self.low << 32) | v as u64;
+        self.low = (self.low << 32) | u64::from(v);
         self.bits += 32;
         self.fetched += 32;
     }
@@ -252,7 +252,7 @@ impl<'a> Cabac<'a> {
     fn refill_end(&self) -> u32 {
         let mut v = 0u32;
         for i in 0..4 {
-            v = (v << 8) | self.data.get(self.pos + i).copied().unwrap_or(0) as u32;
+            v = (v << 8) | u32::from(self.data.get(self.pos + i).copied().unwrap_or(0));
         }
         v
     }
@@ -260,7 +260,7 @@ impl<'a> Cabac<'a> {
     /// Bits consumed by the standard's decoding engine.
     #[inline(always)]
     fn consumed_bits(&self) -> u64 {
-        self.fetched - self.bits as u64
+        self.fetched - u64::from(self.bits)
     }
 
     /// Re-initialise the engine at the reader's current byte-aligned position
@@ -284,7 +284,7 @@ impl<'a> Cabac<'a> {
         while left > 0 {
             let n = left.min(1 << 30) as u32;
             self.reader.skip(n);
-            left -= n as u64;
+            left -= u64::from(n);
         }
         &mut self.reader
     }
@@ -310,20 +310,20 @@ impl<'a> Cabac<'a> {
     /// taken roughly once in twenty bins and predicted.
     #[inline(always)]
     pub fn decision(&mut self, ctx: &mut Ctx) -> u32 {
-        let state = *ctx as u32;
+        let state = u32::from(*ctx);
         debug_assert!(state < 128, "context byte is pStateIdx << 1 | valMps");
         let entry = LPS[((self.range & 0xc0) | (state >> 1)) as usize];
         // The MPS sub-interval, and where its top sits in the offset's frame.
         let mps_range = self.range - (entry & 0xff);
-        let scaled = (mps_range as u64) << self.bits;
+        let scaled = u64::from(mps_range) << self.bits;
         // All ones when the offset lands in the LPS sub-interval.
         let take_lps = self.low >= scaled;
-        let mask = 0u32.wrapping_sub(take_lps as u32);
+        let mask = 0u32.wrapping_sub(u32::from(take_lps));
         // The MPS range never falls below 128, so renormalising it is one
         // shift at most; the LPS arm reads its own from the table.
-        let mps_shift = (mps_range < 256) as u32;
+        let mps_shift = u32::from(mps_range < 256);
         let mps_norm = mps_range << mps_shift;
-        self.low -= scaled & 0u64.wrapping_sub(take_lps as u64);
+        self.low -= scaled & 0u64.wrapping_sub(u64::from(take_lps));
         self.range = mps_norm ^ ((mps_norm ^ (entry >> 16)) & mask);
         self.bits -= mps_shift ^ ((mps_shift ^ ((entry >> 8) & 0xff)) & mask);
         let next = (state as u8) ^ (mask as u8);
@@ -331,7 +331,7 @@ impl<'a> Cabac<'a> {
         if self.bits < 8 {
             self.refill();
         }
-        (next & 1) as u32
+        u32::from(next & 1)
     }
 
     /// Decode one bypass bin — equiprobable, so as unpredictable as a bin
@@ -339,8 +339,8 @@ impl<'a> Cabac<'a> {
     #[inline(always)]
     pub fn bypass(&mut self) -> u32 {
         self.bits -= 1;
-        let scaled = (self.range as u64) << self.bits;
-        let bin = (self.low >= scaled) as u64;
+        let scaled = u64::from(self.range) << self.bits;
+        let bin = u64::from(self.low >= scaled);
         self.low -= scaled & 0u64.wrapping_sub(bin);
         if self.bits < 8 {
             self.refill();
@@ -373,7 +373,7 @@ impl<'a> Cabac<'a> {
         }
         let keep = self.bits - n;
         let ext = self.low >> keep;
-        let range = self.range as u64;
+        let range = u64::from(self.range);
         let q = ext / range;
         let rem = ext - q * range;
         self.low = (rem << keep) | (self.low & ((1u64 << keep) - 1));
@@ -413,7 +413,7 @@ impl<'a> Cabac<'a> {
     #[inline]
     pub fn terminate(&mut self) -> u32 {
         self.range -= 2;
-        let scaled = (self.range as u64) << self.bits;
+        let scaled = u64::from(self.range) << self.bits;
         if self.low >= scaled {
             1
         } else {
@@ -530,8 +530,8 @@ mod engine_equivalence {
         pub fn decision(&mut self, ctx: &mut Ctx) -> u32 {
             let state = *ctx;
             let p = (state >> 1) as usize;
-            let mps = (state & 1) as u32;
-            let lps = LPS_RANGE[p][((self.range >> 6) & 3) as usize] as u32;
+            let mps = u32::from(state & 1);
+            let lps = u32::from(LPS_RANGE[p][((self.range >> 6) & 3) as usize]);
             self.range -= lps;
             if self.offset < self.range {
                 // Most probable symbol. Renormalisation is at most one shift here

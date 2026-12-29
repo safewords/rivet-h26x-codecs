@@ -22,7 +22,7 @@
 //! Concretely, each kernel's shape comes from the file that already computes
 //! it in that domain:
 //!
-//! - The first-stage byte FIRs (qpel_h/v, epel_h/v) follow the **SSE2
+//! - The first-stage byte FIRs (`qpel_h/v`, `epel_h/v`) follow the **SSE2
 //!   instantiation** of `hevc_x86_128.rs`: one broadcast tap per
 //!   coefficient, multiply widened samples with `i16x8_mul` (`pmullw`), sum
 //!   in 16-bit lanes. That is exact for 8-bit input: a single product is at
@@ -31,8 +31,8 @@
 //!   the half-sample filter). The SSE2 rung is the x86 file's own proof that
 //!   the filter does not need `pmaddubsw` — it is the shape that computes
 //!   the same results without it.
-//! - The second-stage vertical filters over 14-bit intermediates (qpel_v2 /
-//!   epel_v2), the inverse DCT and the weighted combiners follow the
+//! - The second-stage vertical filters over 14-bit intermediates (`qpel_v2` /
+//!   `epel_v2`), the inverse DCT and the weighted combiners follow the
 //!   **`pmaddwd` shapes** shared by `hevc_x86_128.rs` and
 //!   [`super::hevc_avx2`] (the 16-bit-sample file): interleave neighbour
 //!   pairs, `i32x4_dot_i16x8`, 32-bit sums, saturating narrow. Those stages
@@ -101,7 +101,15 @@
 //! streams) at both rungs.
 
 #![cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+#![allow(
+    clippy::cast_ptr_alignment,
+    reason = "a load or store of WebAssembly may be at any address"
+)]
 
+#[allow(
+    clippy::wildcard_imports,
+    reason = "SIMD intrinsics are used by name throughout"
+)]
 use std::arch::wasm32::*;
 
 use super::hevc::HevcDsp;
@@ -198,7 +206,7 @@ const fn pair16(a: i16, b: i16) -> i32 {
 /// Eight bytes at `p` as eight i16.
 #[inline]
 unsafe fn load8(p: *const u8) -> v128 {
-    unsafe { u16x8_extend_low_u8x16(v128_load64_zero(p as *const u64)) }
+    unsafe { u16x8_extend_low_u8x16(v128_load64_zero(p.cast::<u64>())) }
 }
 
 /// `unpacklo_epi16`: the low four lanes of each source, interleaved.
@@ -218,11 +226,11 @@ fn zip_hi16(a: v128, b: v128) -> v128 {
 unsafe fn store_i16_n(dst: *mut i16, v: v128, n: usize) {
     unsafe {
         match n {
-            8 => v128_store(dst as *mut v128, v),
-            4 => v128_store64_lane::<0>(v, dst as *mut u64),
+            8 => v128_store(dst.cast::<v128>(), v),
+            4 => v128_store64_lane::<0>(v, dst.cast::<u64>()),
             _ => {
                 let mut t = [0i16; 8];
-                v128_store(t.as_mut_ptr() as *mut v128, v);
+                v128_store(t.as_mut_ptr().cast::<v128>(), v);
                 std::ptr::copy_nonoverlapping(t.as_ptr(), dst, n);
             }
         }
@@ -234,13 +242,13 @@ unsafe fn store_i16_n(dst: *mut i16, v: v128, n: usize) {
 unsafe fn load_i16_n(src: *const i16, avail: usize) -> v128 {
     unsafe {
         if avail >= 8 {
-            v128_load(src as *const v128)
+            v128_load(src.cast::<v128>())
         } else if avail == 4 {
-            v128_load64_zero(src as *const u64)
+            v128_load64_zero(src.cast::<u64>())
         } else {
             let mut t = [0i16; 8];
             std::ptr::copy_nonoverlapping(src, t.as_mut_ptr(), avail);
-            v128_load(t.as_ptr() as *const v128)
+            v128_load(t.as_ptr().cast::<v128>())
         }
     }
 }
@@ -250,12 +258,12 @@ unsafe fn load_i16_n(src: *const i16, avail: usize) -> v128 {
 unsafe fn store_bytes(dst: *mut u8, v: v128, n: usize) {
     unsafe {
         match n {
-            8 => v128_store64_lane::<0>(v, dst as *mut u64),
-            4 => std::ptr::write_unaligned(dst as *mut u32, u32x4_extract_lane::<0>(v)),
-            2 => std::ptr::write_unaligned(dst as *mut u16, u16x8_extract_lane::<0>(v)),
+            8 => v128_store64_lane::<0>(v, dst.cast::<u64>()),
+            4 => std::ptr::write_unaligned(dst.cast::<u32>(), u32x4_extract_lane::<0>(v)),
+            2 => std::ptr::write_unaligned(dst.cast::<u16>(), u16x8_extract_lane::<0>(v)),
             _ => {
                 let mut t = [0u8; 16];
-                v128_store(t.as_mut_ptr() as *mut v128, v);
+                v128_store(t.as_mut_ptr().cast::<v128>(), v);
                 std::ptr::copy_nonoverlapping(t.as_ptr(), dst, n);
             }
         }
@@ -267,7 +275,7 @@ unsafe fn store_bytes(dst: *mut u8, v: v128, n: usize) {
 unsafe fn store_bytes16(dst: *mut u8, v: v128, n: usize) {
     unsafe {
         if n == 16 {
-            v128_store(dst as *mut v128, v);
+            v128_store(dst.cast::<v128>(), v);
         } else {
             store_bytes(dst, v, n);
         }
@@ -279,13 +287,13 @@ unsafe fn store_bytes16(dst: *mut u8, v: v128, n: usize) {
 unsafe fn load_bytes16(src: *const u8, avail: usize) -> v128 {
     unsafe {
         if avail >= 16 {
-            v128_load(src as *const v128)
+            v128_load(src.cast::<v128>())
         } else if avail == 8 {
-            v128_load64_zero(src as *const u64)
+            v128_load64_zero(src.cast::<u64>())
         } else {
             let mut t = [0u8; 16];
             std::ptr::copy_nonoverlapping(src, t.as_mut_ptr(), avail);
-            v128_load(t.as_ptr() as *const v128)
+            v128_load(t.as_ptr().cast::<v128>())
         }
     }
 }
@@ -311,15 +319,15 @@ unsafe fn scatter_rows(dst: *mut u8, stride: usize, w: usize, p: v128, rows: usi
     unsafe {
         if w == 4 {
             let mut t = [0u32; 4];
-            v128_store(t.as_mut_ptr() as *mut v128, p);
+            v128_store(t.as_mut_ptr().cast::<v128>(), p);
             for r in 0..rows.min(2) {
-                std::ptr::write_unaligned(dst.add(r * stride) as *mut u32, t[r]);
+                std::ptr::write_unaligned(dst.add(r * stride).cast::<u32>(), t[r]);
             }
         } else {
             let mut t = [0u16; 8];
-            v128_store(t.as_mut_ptr() as *mut v128, p);
+            v128_store(t.as_mut_ptr().cast::<v128>(), p);
             for r in 0..rows.min(4) {
-                std::ptr::write_unaligned(dst.add(r * stride) as *mut u16, t[r]);
+                std::ptr::write_unaligned(dst.add(r * stride).cast::<u16>(), t[r]);
             }
         }
     }
@@ -349,7 +357,7 @@ struct Taps([v128; 8], usize);
 fn taps_load(taps: &[i8], n: usize) -> Taps {
     let mut v = [i16x8_splat(0); 8];
     for k in 0..n {
-        v[k] = i16x8_splat(taps[k] as i16);
+        v[k] = i16x8_splat(i16::from(taps[k]));
     }
     Taps(v, n)
 }
@@ -378,7 +386,7 @@ unsafe fn fir16(p: *const u8, step: usize, t: &Taps) -> (v128, v128) {
         let mut lo = i16x8_splat(0);
         let mut hi = i16x8_splat(0);
         for k in 0..t.1 {
-            let v = v128_load(p.add(k * step) as *const v128);
+            let v = v128_load(p.add(k * step).cast::<v128>());
             lo = i16x8_add(lo, i16x8_mul(u16x8_extend_low_u8x16(v), t.0[k]));
             hi = i16x8_add(hi, i16x8_mul(u16x8_extend_high_u8x16(v), t.0[k]));
         }
@@ -544,8 +552,8 @@ unsafe fn fir_v2<const TAPS: usize, const MODE: u8>(
             let mut lo = i32x4_splat(0);
             let mut hi = i32x4_splat(0);
             for k in 0..TAPS / 2 {
-                let a = v128_load(at.add(2 * k * step) as *const v128);
-                let b = v128_load(at.add((2 * k + 1) * step) as *const v128);
+                let a = v128_load(at.add(2 * k * step).cast::<v128>());
+                let b = v128_load(at.add((2 * k + 1) * step).cast::<v128>());
                 lo = i32x4_add(lo, i32x4_dot_i16x8(zip_lo16(a, b), c[k]));
                 hi = i32x4_add(hi, i32x4_dot_i16x8(zip_hi16(a, b), c[k]));
             }
@@ -632,7 +640,7 @@ fn qpel_h(
             h,
             &QPEL_FILTERS[frac][..8],
             shift,
-        )
+        );
     }
 }
 
@@ -658,7 +666,7 @@ fn qpel_v(
             h,
             &QPEL_FILTERS[frac][..8],
             shift,
-        )
+        );
     }
 }
 
@@ -675,7 +683,7 @@ fn qpel_v2(dst: &mut [i16], src: &[i16], src_stride: usize, w: usize, h: usize, 
             w,
             h,
             &QPEL_FILTERS[frac][..8],
-        )
+        );
     }
 }
 
@@ -701,7 +709,7 @@ fn epel_h(
             h,
             &EPEL_FILTERS[frac],
             shift,
-        )
+        );
     }
 }
 
@@ -727,7 +735,7 @@ fn epel_v(
             h,
             &EPEL_FILTERS[frac],
             shift,
-        )
+        );
     }
 }
 
@@ -761,24 +769,24 @@ unsafe fn copy_rows_u8(
             while x < w {
                 let n = w - x;
                 if n >= 16 {
-                    v128_store(d.add(x) as *mut v128, v128_load(s.add(x) as *const v128));
+                    v128_store(d.add(x).cast::<v128>(), v128_load(s.add(x).cast::<v128>()));
                     x += 16;
                 } else if n >= 8 {
                     std::ptr::write_unaligned(
-                        d.add(x) as *mut u64,
-                        std::ptr::read_unaligned(s.add(x) as *const u64),
+                        d.add(x).cast::<u64>(),
+                        std::ptr::read_unaligned(s.add(x).cast::<u64>()),
                     );
                     x += 8;
                 } else if n >= 4 {
                     std::ptr::write_unaligned(
-                        d.add(x) as *mut u32,
-                        std::ptr::read_unaligned(s.add(x) as *const u32),
+                        d.add(x).cast::<u32>(),
+                        std::ptr::read_unaligned(s.add(x).cast::<u32>()),
                     );
                     x += 4;
                 } else {
                     std::ptr::write_unaligned(
-                        d.add(x) as *mut u16,
-                        std::ptr::read_unaligned(s.add(x) as *const u16),
+                        d.add(x).cast::<u16>(),
+                        std::ptr::read_unaligned(s.add(x).cast::<u16>()),
                     );
                     x += 2;
                 }
@@ -906,7 +914,7 @@ fn qpel_uni(
 ) {
     debug_assert_eq!(bit_depth, 8);
     let _ = bit_depth;
-    fused::<8, MODE_UNI>(dst, dst_stride, src, src_stride, w, h, fx, fy, tmp, &[])
+    fused::<8, MODE_UNI>(dst, dst_stride, src, src_stride, w, h, fx, fy, tmp, &[]);
 }
 
 fn epel_uni(
@@ -923,7 +931,7 @@ fn epel_uni(
 ) {
     debug_assert_eq!(bit_depth, 8);
     let _ = bit_depth;
-    fused::<4, MODE_UNI>(dst, dst_stride, src, src_stride, w, h, fx, fy, tmp, &[])
+    fused::<4, MODE_UNI>(dst, dst_stride, src, src_stride, w, h, fx, fy, tmp, &[]);
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -942,7 +950,7 @@ fn qpel_bi(
 ) {
     debug_assert_eq!(bit_depth, 8);
     let _ = bit_depth;
-    fused::<8, MODE_BI>(dst, dst_stride, src, src_stride, w, h, fx, fy, tmp, other)
+    fused::<8, MODE_BI>(dst, dst_stride, src, src_stride, w, h, fx, fy, tmp, other);
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -961,7 +969,7 @@ fn epel_bi(
 ) {
     debug_assert_eq!(bit_depth, 8);
     let _ = bit_depth;
-    fused::<4, MODE_BI>(dst, dst_stride, src, src_stride, w, h, fx, fy, tmp, other)
+    fused::<4, MODE_BI>(dst, dst_stride, src, src_stride, w, h, fx, fy, tmp, other);
 }
 
 // ----------------------------------------------------------------------
@@ -1199,17 +1207,17 @@ fn add_residual(dst: &mut [u8], stride: usize, res: &[i16], n: usize, max: i32) 
             for y in (0..4).step_by(2) {
                 let rd = |k: usize| std::ptr::read_unaligned(d.add(k * stride) as *const u32);
                 let p = u16x8_extend_low_u8x16(u32x4(rd(y), rd(y + 1), 0, 0));
-                let r = v128_load(res.as_ptr().add(y * 4) as *const v128);
+                let r = v128_load(res.as_ptr().add(y * 4).cast::<v128>());
                 // Sample + residual can leave i16 only by saturating, and
                 // wherever it saturates the clip to 0..=255 agrees with the
                 // exact sum.
                 let v = pack8(i16x8_add_sat(p, r));
                 std::ptr::write_unaligned(
-                    d.add(y * stride) as *mut u32,
+                    d.add(y * stride).cast::<u32>(),
                     u32x4_extract_lane::<0>(v),
                 );
                 std::ptr::write_unaligned(
-                    d.add((y + 1) * stride) as *mut u32,
+                    d.add((y + 1) * stride).cast::<u32>(),
                     u32x4_extract_lane::<1>(v),
                 );
             }
@@ -1220,8 +1228,8 @@ fn add_residual(dst: &mut [u8], stride: usize, res: &[i16], n: usize, max: i32) 
             while x < n {
                 let d = dst.as_mut_ptr().add(y * stride + x);
                 let p = load8(d);
-                let r = v128_load(res.as_ptr().add(y * n + x) as *const v128);
-                v128_store64_lane::<0>(pack8(i16x8_add_sat(p, r)), d as *mut u64);
+                let r = v128_load(res.as_ptr().add(y * n + x).cast::<v128>());
+                v128_store64_lane::<0>(pack8(i16x8_add_sat(p, r)), d.cast::<u64>());
                 x += 8;
             }
         }
@@ -1310,7 +1318,7 @@ fn idct<const N: usize>(coeffs: &mut [i16], bd_shift: i32, max_x: usize, max_y: 
     if max_x == 0 && max_y == 0 {
         // DC only.
         let round2 = 1i32 << (bd_shift - 1);
-        let v = ((coeffs[0] as i32 * 64 + 64) >> 7).clamp(-32768, 32767);
+        let v = ((i32::from(coeffs[0]) * 64 + 64) >> 7).clamp(-32768, 32767);
         let r = ((v * 64 + round2) >> bd_shift).clamp(-32768, 32767) as i16;
         coeffs[..N * N].fill(r);
         return;
@@ -1336,9 +1344,9 @@ fn idct<const N: usize>(coeffs: &mut [i16], bd_shift: i32, max_x: usize, max_y: 
 unsafe fn put<S: crate::hevc::frame::Sample>(dst: *mut S, v: v128, n: usize) {
     unsafe {
         if S::BYTES == 2 {
-            return store_i16_n(dst as *mut i16, v, n);
+            return store_i16_n(dst.cast::<i16>(), v, n);
         }
-        store_bytes(dst as *mut u8, u8x16_narrow_i16x8(v, v), n)
+        store_bytes(dst.cast::<u8>(), u8x16_narrow_i16x8(v, v), n);
     }
 }
 
@@ -1374,7 +1382,7 @@ fn intra_planar<S: crate::hevc::frame::Sample>(
                 i32x4(wx(x0), wx(x0 + 1), wx(x0 + 2), wx(x0 + 3)),
                 i32x4(wx(x0 + 4), wx(x0 + 5), wx(x0 + 6), wx(x0 + 7)),
             );
-            let tx = v128_load(top.as_ptr().add(x0) as *const v128);
+            let tx = v128_load(top.as_ptr().add(x0).cast::<v128>());
             t[c] = (zip_lo16(tx, ln), zip_hi16(tx, ln));
         }
         for (y, &ly) in left[..n].iter().enumerate() {
@@ -1413,7 +1421,7 @@ fn intra_dc<S: crate::hevc::frame::Sample>(
         + top[..n]
             .iter()
             .chain(&left[..n])
-            .map(|&v| v as i32)
+            .map(|&v| i32::from(v))
             .sum::<i32>();
     let dc = sum >> (log2n + 1);
     unsafe {
@@ -1428,12 +1436,12 @@ fn intra_dc<S: crate::hevc::frame::Sample>(
         }
     }
     if edge {
-        dst[0] = S::from_i32((left[0] as i32 + 2 * dc + top[0] as i32 + 2) >> 2);
+        dst[0] = S::from_i32((i32::from(left[0]) + 2 * dc + i32::from(top[0]) + 2) >> 2);
         for x in 1..n {
-            dst[x] = S::from_i32((top[x] as i32 + 3 * dc + 2) >> 2);
+            dst[x] = S::from_i32((i32::from(top[x]) + 3 * dc + 2) >> 2);
         }
         for (y, &l) in left[..n].iter().enumerate().skip(1) {
-            dst[y * stride] = S::from_i32((l as i32 + 3 * dc + 2) >> 2);
+            dst[y * stride] = S::from_i32((i32::from(l) + 3 * dc + 2) >> 2);
         }
     }
 }
@@ -1466,18 +1474,18 @@ fn intra_angular<S: crate::hevc::frame::Sample>(
             let p = refs.as_ptr().offset(n as isize + i as isize + 1);
             let mut x = 0;
             while x < n {
-                let a = v128_load(p.add(x) as *const v128);
+                let a = v128_load(p.add(x).cast::<v128>());
                 let v = if f == 0 {
                     a
                 } else {
-                    let b = v128_load(p.add(x + 1) as *const v128);
+                    let b = v128_load(p.add(x + 1).cast::<v128>());
                     let lo = i32x4_shr(i32x4_add(i32x4_dot_i16x8(zip_lo16(a, b), k), r16), 5);
                     let hi = i32x4_shr(i32x4_add(i32x4_dot_i16x8(zip_hi16(a, b), k), r16), 5);
                     i16x8_narrow_i32x4(lo, hi)
                 };
                 if transposed {
                     store_i16_n(
-                        tmp.as_mut_ptr().add(y * n + x) as *mut i16,
+                        tmp.as_mut_ptr().add(y * n + x).cast::<i16>(),
                         v,
                         (n - x).min(8),
                     );
@@ -1490,9 +1498,9 @@ fn intra_angular<S: crate::hevc::frame::Sample>(
         if !transposed {
             return;
         }
-        let t = tmp.as_ptr() as *const u16;
+        let t = tmp.as_ptr().cast::<u16>();
         if n == 4 {
-            let r = |j: usize| v128_load64_zero(t.add(4 * j) as *const u64);
+            let r = |j: usize| v128_load64_zero(t.add(4 * j).cast::<u64>());
             let a = zip_lo16(r(0), r(1));
             let b = zip_lo16(r(2), r(3));
             let c01 = zip_lo32(a, b);
@@ -1506,7 +1514,7 @@ fn intra_angular<S: crate::hevc::frame::Sample>(
         for by in (0..n).step_by(8) {
             for bx in (0..n).step_by(8) {
                 let mut r: [v128; 8] =
-                    std::array::from_fn(|j| v128_load(t.add((by + j) * n + bx) as *const v128));
+                    std::array::from_fn(|j| v128_load(t.add((by + j) * n + bx).cast::<v128>()));
                 transpose8_u16(&mut r);
                 for (j, v) in r.iter().enumerate() {
                     put(d.add((bx + j) * stride + by), *v, 8);
@@ -1533,7 +1541,7 @@ const DST4: [[i16; 4]; 4] = [
 
 /// The 4x4 inverse DST (intra luma 4x4).
 fn idst4(coeffs: &mut [i16], bd_shift: i32, _max_x: usize, _max_y: usize) {
-    inv4(coeffs, bd_shift, &DST4)
+    inv4(coeffs, bd_shift, &DST4);
 }
 
 /// One stage of a 4-point inverse transform over four vectors of four i16
@@ -1589,8 +1597,8 @@ fn inv4(coeffs: &mut [i16], bd_shift: i32, m: &[[i16; 4]; 4]) {
             bd_shift as u32,
         );
         let r = columns4(a, b);
-        v128_store(c as *mut v128, i64x2_shuffle::<0, 2>(r[0], r[1]));
-        v128_store(c.add(8) as *mut v128, i64x2_shuffle::<0, 2>(r[2], r[3]));
+        v128_store(c.cast::<v128>(), i64x2_shuffle::<0, 2>(r[0], r[1]));
+        v128_store(c.add(8).cast::<v128>(), i64x2_shuffle::<0, 2>(r[2], r[3]));
     }
 }
 
@@ -1642,17 +1650,17 @@ unsafe fn idct_impl<const N: usize>(coeffs: &mut [i16], bd_shift: i32, max_x: us
                 let mut hi = round2;
                 for p in 0..npairs {
                     let j = 2 * p;
-                    let t0 = *row.add(j) as i32;
+                    let t0 = i32::from(*row.add(j));
                     let t1 = if j + 1 < nzx {
-                        *row.add(j + 1) as i32
+                        i32::from(*row.add(j + 1))
                     } else {
                         0
                     };
-                    let tv = i32x4_splat((t0 as u16 as i32) | ((t1 as u16 as i32) << 16));
+                    let tv = i32x4_splat(i32::from(t0 as u16) | (i32::from(t1 as u16) << 16));
                     let pr = pair_row(N, p);
-                    let cl = v128_load(pr.as_ptr().add(2 * x) as *const v128); // pairs for x..x+4
+                    let cl = v128_load(pr.as_ptr().add(2 * x).cast::<v128>()); // pairs for x..x+4
                     let ch = if N - x > 4 {
-                        v128_load(pr.as_ptr().add(2 * x + 8) as *const v128)
+                        v128_load(pr.as_ptr().add(2 * x + 8).cast::<v128>())
                     } else {
                         i16x8_splat(0)
                     };
@@ -1791,17 +1799,17 @@ fn sao_edge(
                     // Tail near the buffer end: scalar.
                     for xx in x..w {
                         let ii = origin + y * stride + xx;
-                        let v = src[ii] as i32;
-                        let a = src[(ii as isize + na) as usize] as i32;
-                        let b = src[(ii as isize + nb) as usize] as i32;
+                        let v = i32::from(src[ii]);
+                        let a = i32::from(src[(ii as isize + na) as usize]);
+                        let b = i32::from(src[(ii as isize + nb) as usize]);
                         let e = (2 + (v - a).signum() + (v - b).signum()) as usize;
-                        dst[ii] = (v + off[e] as i32).clamp(0, 255) as u8;
+                        dst[ii] = (v + i32::from(off[e])).clamp(0, 255) as u8;
                     }
                     break;
                 }
-                let v = v128_load(src.as_ptr().add(i) as *const v128);
-                let a = v128_load(src.as_ptr().offset(i as isize + na) as *const v128);
-                let b = v128_load(src.as_ptr().offset(i as isize + nb) as *const v128);
+                let v = v128_load(src.as_ptr().add(i).cast::<v128>());
+                let a = v128_load(src.as_ptr().offset(i as isize + na).cast::<v128>());
+                let b = v128_load(src.as_ptr().offset(i as isize + nb).cast::<v128>());
                 let gt_a = u8x16_gt(v, a);
                 let lt_a = u8x16_gt(a, v);
                 let gt_b = u8x16_gt(v, b);
@@ -1831,7 +1839,7 @@ fn sao_edge(
 #[inline]
 unsafe fn ld8_u8_i32(p: *const u8) -> (v128, v128) {
     unsafe {
-        let v = u16x8_extend_low_u8x16(v128_load64_zero(p as *const u64));
+        let v = u16x8_extend_low_u8x16(v128_load64_zero(p.cast::<u64>()));
         (u32x4_extend_low_u16x8(v), u32x4_extend_high_u16x8(v))
     }
 }
@@ -1935,10 +1943,10 @@ fn luma_filter4(v: &mut [v128; 8], beta: i32, tc: i32, no_p: bool, no_q: bool, m
     let mut e = [0i32; 4];
     let mut f = [0i32; 4];
     unsafe {
-        v128_store(dp.as_mut_ptr() as *mut v128, dpv);
-        v128_store(dq.as_mut_ptr() as *mut v128, dqv);
-        v128_store(e.as_mut_ptr() as *mut v128, ev);
-        v128_store(f.as_mut_ptr() as *mut v128, fv);
+        v128_store(dp.as_mut_ptr().cast::<v128>(), dpv);
+        v128_store(dq.as_mut_ptr().cast::<v128>(), dqv);
+        v128_store(e.as_mut_ptr().cast::<v128>(), ev);
+        v128_store(f.as_mut_ptr().cast::<v128>(), fv);
     }
     // The segment's decisions, from its lines 0 and 3.
     let dpq0 = dp[0] + dq[0];
@@ -1953,7 +1961,7 @@ fn luma_filter4(v: &mut [v128; 8], beta: i32, tc: i32, no_p: bool, no_q: bool, m
     let dep = dp[0] + dp[3] < side;
     let deq = dq[0] + dq[3] < side;
     let zero = i32x4_splat(0);
-    let m = |b: bool| i32x4_splat(-(b as i32));
+    let m = |b: bool| i32x4_splat(-i32::from(b));
     let strong_m = m(strong);
     let dep_m = m(dep);
     let deq_m = m(deq);
@@ -2049,7 +2057,7 @@ fn chroma_filter4(v: &mut [v128; 4], tc: [i32; 2], no_p: [bool; 2], no_q: [bool;
     let [p1, p0, q0, q1] = *v;
     let tcv = i32x4(tc[0], tc[0], tc[1], tc[1]);
     let m = |a: [bool; 2]| {
-        let x = |b: bool| -(b as i32);
+        let x = |b: bool| -i32::from(b);
         i32x4(x(a[0]), x(a[0]), x(a[1]), x(a[1]))
     };
     let zero = i32x4_splat(0);
@@ -2109,7 +2117,7 @@ fn deblock_luma_v(
         for (i, v) in r.iter().enumerate() {
             v128_store64_lane::<0>(
                 u8x16_narrow_i16x8(*v, *v),
-                data.add(i * stride).sub(4) as *mut u64,
+                data.add(i * stride).sub(4).cast::<u64>(),
             );
         }
     }
@@ -2144,7 +2152,8 @@ fn deblock_luma_h(
         for k in 1..7 {
             v128_store64_lane::<0>(
                 pack8_i32_u8(v0[k], v1[k]),
-                data.offset((k as isize - 4) * stride as isize) as *mut u64,
+                data.offset((k as isize - 4) * stride as isize)
+                    .cast::<u64>(),
             );
         }
     }
@@ -2209,9 +2218,9 @@ fn deblock_chroma_v(
         let q0 = pack8_i32_u16(v0[2], v1[2]);
         let pairs = u8x16_narrow_i16x8(zip_lo16(p0, q0), zip_hi16(p0, q0));
         let mut t = [0u16; 8];
-        v128_store(t.as_mut_ptr() as *mut v128, pairs);
+        v128_store(t.as_mut_ptr().cast::<v128>(), pairs);
         for (i, &pq) in t.iter().enumerate() {
-            std::ptr::write_unaligned(data.add(i * stride).sub(1) as *mut u16, pq);
+            std::ptr::write_unaligned(data.add(i * stride).sub(1).cast::<u16>(), pq);
         }
     }
 }
@@ -2251,8 +2260,8 @@ fn deblock_chroma_h(
             [no_q[2], no_q[3]],
             max,
         );
-        v128_store64_lane::<0>(pack8_i32_u8(v0[1], v1[1]), data.sub(stride) as *mut u64);
-        v128_store64_lane::<0>(pack8_i32_u8(v0[2], v1[2]), data as *mut u64);
+        v128_store64_lane::<0>(pack8_i32_u8(v0[1], v1[1]), data.sub(stride).cast::<u64>());
+        v128_store64_lane::<0>(pack8_i32_u8(v0[2], v1[2]), data.cast::<u64>());
     }
 }
 
@@ -2322,7 +2331,7 @@ fn i16_out16(dst: &mut [i16], w: usize) -> Out16 {
 /// Store the first `n` (≤ 8) u16 lanes of `v`.
 #[inline]
 unsafe fn store_u16_n(dst: *mut u16, v: v128, n: usize) {
-    unsafe { store_i16_n(dst as *mut i16, v, n) }
+    unsafe { store_i16_n(dst.cast::<i16>(), v, n) }
 }
 
 /// Clip 8 lanes of i16 to `0..=max` (max < 32768) as u16 samples.
@@ -2394,8 +2403,8 @@ unsafe fn fir16_h<const TAPS: usize, const MODE: u8>(
                 let mut lo = i32x4_splat(0);
                 let mut hi = i32x4_splat(0);
                 for k in 0..TAPS / 2 {
-                    let a = v128_load(s.add(x + 2 * k) as *const v128);
-                    let b = v128_load(s.add(x + 2 * k + 1) as *const v128);
+                    let a = v128_load(s.add(x + 2 * k).cast::<v128>());
+                    let b = v128_load(s.add(x + 2 * k + 1).cast::<v128>());
                     lo = i32x4_add(lo, i32x4_dot_i16x8(zip_lo16(a, b), c[k]));
                     hi = i32x4_add(hi, i32x4_dot_i16x8(zip_hi16(a, b), c[k]));
                 }
@@ -2432,8 +2441,8 @@ unsafe fn fir16_v<const TAPS: usize, const MODE: u8, T>(
                 let mut lo = i32x4_splat(0);
                 let mut hi = i32x4_splat(0);
                 for k in 0..TAPS / 2 {
-                    let a = v128_load(src.add((y + 2 * k) * src_stride + x) as *const v128);
-                    let b = v128_load(src.add((y + 2 * k + 1) * src_stride + x) as *const v128);
+                    let a = v128_load(src.add((y + 2 * k) * src_stride + x).cast::<v128>());
+                    let b = v128_load(src.add((y + 2 * k + 1) * src_stride + x).cast::<v128>());
                     lo = i32x4_add(lo, i32x4_dot_i16x8(zip_lo16(a, b), c[k]));
                     hi = i32x4_add(hi, i32x4_dot_i16x8(zip_hi16(a, b), c[k]));
                 }
@@ -2458,7 +2467,7 @@ fn copy16(dst: &mut [i16], src: &[u16], src_stride: usize, w: usize, h: usize, s
             while x < w {
                 store_i16_n(
                     d.add(x),
-                    i16x8_shl(v128_load(s.add(x) as *const v128), sh),
+                    i16x8_shl(v128_load(s.add(x).cast::<v128>()), sh),
                     (w - x).min(8),
                 );
                 x += 8;
@@ -2489,7 +2498,7 @@ fn qpel_h16(
             h,
             &QPEL_FILTERS[frac][..8],
             shift,
-        )
+        );
     }
 }
 
@@ -2515,7 +2524,7 @@ fn qpel_v16(
             h,
             &QPEL_FILTERS[frac][..8],
             shift,
-        )
+        );
     }
 }
 
@@ -2541,7 +2550,7 @@ fn epel_h16(
             h,
             &EPEL_FILTERS[frac],
             shift,
-        )
+        );
     }
 }
 
@@ -2567,7 +2576,7 @@ fn epel_v16(
             h,
             &EPEL_FILTERS[frac],
             shift,
-        )
+        );
     }
 }
 
@@ -2734,9 +2743,9 @@ fn add_residual16(dst: &mut [u16], stride: usize, res: &[i16], n: usize, max: i3
                 while x < n {
                     let d = dst.as_mut_ptr().add(y * stride + x);
                     let p = v128_load(d as *const v128);
-                    let r = v128_load(res.as_ptr().add(y * n + x) as *const v128);
+                    let r = v128_load(res.as_ptr().add(y * n + x).cast::<v128>());
                     // Samples < 4096 and residuals fit: adds saturate correctly.
-                    v128_store(d as *mut v128, clip16(i16x8_add_sat(p, r), maxv));
+                    v128_store(d.cast::<v128>(), clip16(i16x8_add_sat(p, r), maxv));
                     x += 8;
                 }
             }
@@ -2749,10 +2758,10 @@ fn add_residual16(dst: &mut [u16], stride: usize, res: &[i16], n: usize, max: i3
                     v128_load64_zero(d0 as *const u64),
                     v128_load64_zero(d1 as *const u64),
                 );
-                let r = v128_load(res.as_ptr().add(y * 4) as *const v128);
+                let r = v128_load(res.as_ptr().add(y * 4).cast::<v128>());
                 let v = clip16(i16x8_add_sat(p, r), maxv);
-                v128_store64_lane::<0>(v, d0 as *mut u64);
-                v128_store64_lane::<1>(v, d1 as *mut u64);
+                v128_store64_lane::<0>(v, d0.cast::<u64>());
+                v128_store64_lane::<1>(v, d1.cast::<u64>());
             }
         }
     }
@@ -2779,18 +2788,18 @@ unsafe fn copy_rows_u16(
             while x < w {
                 let n = w - x;
                 if n >= 8 {
-                    v128_store(d.add(x) as *mut v128, v128_load(s.add(x) as *const v128));
+                    v128_store(d.add(x).cast::<v128>(), v128_load(s.add(x).cast::<v128>()));
                     x += 8;
                 } else if n >= 4 {
                     std::ptr::write_unaligned(
-                        d.add(x) as *mut u64,
-                        std::ptr::read_unaligned(s.add(x) as *const u64),
+                        d.add(x).cast::<u64>(),
+                        std::ptr::read_unaligned(s.add(x).cast::<u64>()),
                     );
                     x += 4;
                 } else {
                     std::ptr::write_unaligned(
-                        d.add(x) as *mut u32,
-                        std::ptr::read_unaligned(s.add(x) as *const u32),
+                        d.add(x).cast::<u32>(),
+                        std::ptr::read_unaligned(s.add(x).cast::<u32>()),
                     );
                     x += 2;
                 }
@@ -2950,7 +2959,7 @@ fn qpel_uni16(
         tmp,
         &[],
         bit_depth,
-    )
+    );
 }
 
 fn epel_uni16(
@@ -2977,7 +2986,7 @@ fn epel_uni16(
         tmp,
         &[],
         bit_depth,
-    )
+    );
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2996,7 +3005,7 @@ fn qpel_bi16(
 ) {
     fused16::<8, MODE_BI>(
         dst, dst_stride, src, src_stride, w, h, fx, fy, tmp, other, bit_depth,
-    )
+    );
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -3015,7 +3024,7 @@ fn epel_bi16(
 ) {
     fused16::<4, MODE_BI>(
         dst, dst_stride, src, src_stride, w, h, fx, fy, tmp, other, bit_depth,
-    )
+    );
 }
 
 // ----------------------------------------------------------------------
@@ -3056,9 +3065,9 @@ fn sao_band16(
                 let n = (w - x).min(8);
                 let s = src.as_ptr().add(y * src_stride + x);
                 let v = if n == 8 {
-                    v128_load(s as *const v128)
+                    v128_load(s.cast::<v128>())
                 } else {
-                    load_i16_n(s as *const i16, n)
+                    load_i16_n(s.cast::<i16>(), n)
                 };
                 let band = u16x8_shr(v, sh);
                 let mut off = i16x8_splat(0);
@@ -3113,17 +3122,17 @@ fn sao_edge16(
                     // Tail near the buffer end: scalar.
                     for xx in x..w {
                         let ii = origin + y * stride + xx;
-                        let v = src[ii] as i32;
-                        let a = src[(ii as isize + na) as usize] as i32;
-                        let b = src[(ii as isize + nb) as usize] as i32;
+                        let v = i32::from(src[ii]);
+                        let a = i32::from(src[(ii as isize + na) as usize]);
+                        let b = i32::from(src[(ii as isize + nb) as usize]);
                         let e = (2 + (v - a).signum() + (v - b).signum()) as usize;
-                        dst[ii] = (v + off[e] as i32).clamp(0, max) as u16;
+                        dst[ii] = (v + i32::from(off[e])).clamp(0, max) as u16;
                     }
                     break;
                 }
-                let v = v128_load(src.as_ptr().add(i) as *const v128);
-                let a = v128_load(src.as_ptr().offset(i as isize + na) as *const v128);
-                let b = v128_load(src.as_ptr().offset(i as isize + nb) as *const v128);
+                let v = v128_load(src.as_ptr().add(i).cast::<v128>());
+                let a = v128_load(src.as_ptr().offset(i as isize + na).cast::<v128>());
+                let b = v128_load(src.as_ptr().offset(i as isize + nb).cast::<v128>());
                 // sign(v - a) = (v > a) - (v < a); samples < 32768 so signed
                 // compares are exact.
                 let sa = i16x8_sub(v128_and(i16x8_gt(v, a), one), v128_and(i16x8_gt(a, v), one));
@@ -3182,7 +3191,7 @@ fn deblock_luma_v16(
         }
         transpose8_u16(&mut r);
         for (i, v) in r.iter().enumerate() {
-            v128_store(data.add(i * stride).sub(4) as *mut v128, *v);
+            v128_store(data.add(i * stride).sub(4).cast::<v128>(), *v);
         }
     }
 }
@@ -3215,7 +3224,8 @@ fn deblock_luma_h16(
         luma_filter4(&mut v1, beta[1], tc[1], no_p[1], no_q[1], max);
         for k in 1..7 {
             v128_store(
-                data.offset((k as isize - 4) * stride as isize) as *mut v128,
+                data.offset((k as isize - 4) * stride as isize)
+                    .cast::<v128>(),
                 pack8_i32_u16(v0[k], v1[k]),
             );
         }
@@ -3281,10 +3291,10 @@ fn deblock_chroma_v16(
         let lo = zip_lo16(p0, q0); // rows 0..3
         let hi = zip_hi16(p0, q0); // rows 4..7
         let mut t = [0u32; 8];
-        v128_store(t.as_mut_ptr() as *mut v128, lo);
-        v128_store(t.as_mut_ptr().add(4) as *mut v128, hi);
+        v128_store(t.as_mut_ptr().cast::<v128>(), lo);
+        v128_store(t.as_mut_ptr().add(4).cast::<v128>(), hi);
         for (i, &pq) in t.iter().enumerate() {
-            std::ptr::write_unaligned(data.add(i * stride).sub(1) as *mut u32, pq);
+            std::ptr::write_unaligned(data.add(i * stride).sub(1).cast::<u32>(), pq);
         }
     }
 }
@@ -3305,8 +3315,8 @@ fn deblock_chroma_h16(
     unsafe {
         let data = data.as_mut_ptr().add(off);
         let ld = |p: *const u16| -> (v128, v128) {
-            let lo = v128_load64_zero(p as *const u64);
-            let hi = v128_load64_zero(p.add(4) as *const u64);
+            let lo = v128_load64_zero(p.cast::<u64>());
+            let hi = v128_load64_zero(p.add(4).cast::<u64>());
             (u32x4_extend_low_u16x8(lo), u32x4_extend_low_u16x8(hi))
         };
         let (a0, a1) = ld(data.sub(2 * stride));
@@ -3329,7 +3339,7 @@ fn deblock_chroma_h16(
             [no_q[2], no_q[3]],
             max,
         );
-        v128_store(data.sub(stride) as *mut v128, pack8_i32_u16(v0[1], v1[1]));
-        v128_store(data as *mut v128, pack8_i32_u16(v0[2], v1[2]));
+        v128_store(data.sub(stride).cast::<v128>(), pack8_i32_u16(v0[1], v1[1]));
+        v128_store(data.cast::<v128>(), pack8_i32_u16(v0[2], v1[2]));
     }
 }

@@ -68,7 +68,7 @@ impl Default for BlockMotion {
 impl BlockMotion {
     /// Whether two blocks reference the same picture (frame or field).
     #[inline]
-    pub fn same_ref(&self, other: &BlockMotion) -> bool {
+    pub fn same_ref(self, other: BlockMotion) -> bool {
         self.ref_id == other.ref_id && self.ref_parity == other.ref_parity
     }
 }
@@ -237,6 +237,10 @@ impl<S: Sample> PaddedPlane<S> {
 
 /// A decoded frame.
 #[derive(Debug, Clone)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "independent facts about a picture"
+)]
 pub struct Frame<S: Sample = u8> {
     /// Luma.
     pub y: PaddedPlane<S>,
@@ -503,14 +507,14 @@ impl<S: Sample> Frame<S> {
     pub fn extend_rows_parity(&mut self, y0: usize, y1: usize, parity: usize) {
         let h = self.mb_height * 16;
         let y1 = y1.min(h);
-        let first = y0 + ((y0 % 2) != parity) as usize;
+        let first = y0 + usize::from((y0 % 2) != parity);
         self.y.extend_rows_step(first, y1, 2);
         let has_chroma = self.chroma != ChromaFormat::Monochrome;
         if has_chroma {
             let (_, sh) = self.chroma.subsampling();
             let sh = sh as usize;
             let (cy0, cy1) = (y0 / sh, y1.div_ceil(sh));
-            let cfirst = cy0 + ((cy0 % 2) != parity) as usize;
+            let cfirst = cy0 + usize::from((cy0 % 2) != parity);
             self.cb.extend_rows_step(cfirst, cy1, 2);
             self.cr.extend_rows_step(cfirst, cy1, 2);
         }
@@ -683,10 +687,10 @@ impl<S: Sample> Frame<S> {
                     // SAFETY: `src` is `w` samples of `bps` bytes; `dst` is `bps * w` bytes.
                     unsafe {
                         std::ptr::copy_nonoverlapping(
-                            src.as_ptr() as *const u8,
+                            src.as_ptr().cast::<u8>(),
                             dst.as_mut_ptr(),
                             bps * w,
-                        )
+                        );
                     };
                 } else {
                     for (d, s) in dst.as_chunks_mut::<2>().0.iter_mut().zip(src) {

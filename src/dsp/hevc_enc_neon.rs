@@ -1,4 +1,4 @@
-//! AArch64 NEON versions of the H.265 forward transforms and quantiser —
+//! `AArch64` NEON versions of the H.265 forward transforms and quantiser —
 //! the same kernels as [`super::hevc_enc_x86`], with the same arithmetic
 //! and roundings, on the instructions this architecture has for them.
 //!
@@ -33,6 +33,10 @@
 
 #![cfg(target_arch = "aarch64")]
 
+#[allow(
+    clippy::wildcard_imports,
+    reason = "SIMD intrinsics are used by name throughout"
+)]
 use std::arch::aarch64::*;
 
 use super::Cpu;
@@ -199,7 +203,7 @@ fn fdct<const N: usize>(block: &mut [i16], log2: u32, bit_depth: u32) {
                 s2,
                 ct::<4>().as_ptr(),
                 mt::<4>().as_ptr(),
-            )
+            );
         } else {
             fwd_impl::<N>(
                 block.as_mut_ptr(),
@@ -207,7 +211,7 @@ fn fdct<const N: usize>(block: &mut [i16], log2: u32, bit_depth: u32) {
                 s2,
                 ct::<N>().as_ptr(),
                 mt::<N>().as_ptr(),
-            )
+            );
         }
     }
 }
@@ -252,7 +256,7 @@ unsafe fn quant_impl(
             zeros = vsubq_u16(zeros, vceqzq_s16(v));
             i += 8;
         }
-        n2 as u32 - vaddvq_u16(zeros) as u32
+        n2 as u32 - u32::from(vaddvq_u16(zeros))
     }
 }
 
@@ -289,7 +293,7 @@ mod tests {
         (*seed >> 33) as u32
     }
 
-    /// The NEON table. NEON is baseline on AArch64, so unlike the x86
+    /// The NEON table. NEON is baseline on `AArch64`, so unlike the x86
     /// rungs there is nothing to skip on: this test cannot be vacuous on
     /// the architecture it compiles for.
     fn neon() -> HevcEncDsp {
@@ -396,6 +400,6 @@ mod tests {
         let d = HevcEncDsp::new(Cpu::detect());
         let s = HevcEncDsp::scalar();
         assert!(d.cpu.neon);
-        assert!(d.quant as usize != s.quant as usize);
+        assert_ne!(d.quant as usize, s.quant as usize);
     }
 }

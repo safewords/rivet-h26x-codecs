@@ -28,7 +28,7 @@ mod tests;
 
 pub(crate) use build::Filters;
 use build::{Commands, MAX_REFS};
-use kernels::*;
+use kernels::{FILL_SAMPLES, HevcFill, HevcPack, HevcPicture, NO_REF, hevc_kernels, pack_items};
 pub(crate) use record::{Coefficients, Layout, Recorder};
 
 /// Wraps the kernels as functions of a parameter block's address.
@@ -37,6 +37,7 @@ macro_rules! host_kernels {
         /// Every kernel, in the order of `KernelId`.
         pub static KERNELS: [Kernel; [$(stringify!($name)),*].len()] = [$({
             unsafe fn host(p: *const u8, item: u32) {
+                #[allow(clippy::cast_ptr_alignment, reason = "the parameter block is the kernel's own, passed by its address")]
                 unsafe { kernels::$name(&*p.cast::<$params>(), item) }
             }
             Kernel { name: stringify!($name), host }

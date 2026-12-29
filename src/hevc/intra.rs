@@ -235,22 +235,22 @@ pub fn prepare<S: Sample>(
     }
     let mut cur = left[n2 - 1];
     for y in (0..n2 - 1).rev() {
-        if !avail.left[y] {
-            left[y] = cur;
-        } else {
+        if avail.left[y] {
             cur = left[y];
+        } else {
+            left[y] = cur;
         }
     }
-    if !avail.corner {
-        *corner = cur;
-    } else {
+    if avail.corner {
         cur = *corner;
+    } else {
+        *corner = cur;
     }
     for (t, &a) in top[..n2].iter_mut().zip(&avail.top[..n2]) {
-        if !a {
-            *t = cur;
-        } else {
+        if a {
             cur = *t;
+        } else {
+            *t = cur;
         }
     }
 }
@@ -271,9 +271,9 @@ fn smooth(sc: &mut IntraScratch, n: usize, c_idx: usize, bit_depth: u32, strong:
     } = sc;
     let n2 = 2 * n;
     let (c, l, t) = (
-        *corner as i32,
-        |i: usize| left[i] as i32,
-        |i: usize| top[i] as i32,
+        i32::from(*corner),
+        |i: usize| i32::from(left[i]),
+        |i: usize| i32::from(top[i]),
     );
     let bi = strong
         && c_idx == 0
@@ -293,12 +293,12 @@ fn smooth(sc: &mut IntraScratch, n: usize, c_idx: usize, bit_depth: u32, strong:
         *fc = ((l(0) + 2 * c + t(0) + 2) >> 2) as u16;
         fl[0] = ((c + 2 * l(0) + l(1) + 2) >> 2) as u16;
         for (f, w) in fl[1..n2 - 1].iter_mut().zip(left[..n2].windows(3)) {
-            *f = ((w[0] as i32 + 2 * w[1] as i32 + w[2] as i32 + 2) >> 2) as u16;
+            *f = ((i32::from(w[0]) + 2 * i32::from(w[1]) + i32::from(w[2]) + 2) >> 2) as u16;
         }
         fl[n2 - 1] = left[n2 - 1];
         ft[0] = ((c + 2 * t(0) + t(1) + 2) >> 2) as u16;
         for (f, w) in ft[1..n2 - 1].iter_mut().zip(top[..n2].windows(3)) {
-            *f = ((w[0] as i32 + 2 * w[1] as i32 + w[2] as i32 + 2) >> 2) as u16;
+            *f = ((i32::from(w[0]) + 2 * i32::from(w[1]) + i32::from(w[2]) + 2) >> 2) as u16;
         }
         ft[n2 - 1] = top[n2 - 1];
     }
@@ -399,15 +399,15 @@ pub fn predict_prepared<S: Sample>(
             (dsp.intra_angular)(dst, stride, &ref_buf[..], n, angle, mode < 18);
             if boundary_filter && n < 32 {
                 let max = (1i32 << bit_depth) - 1;
-                let c = corner as i32;
+                let c = i32::from(corner);
                 if mode == 26 {
                     for y in 0..n {
-                        let v = (top[0] as i32 + ((left[y] as i32 - c) >> 1)).clamp(0, max);
+                        let v = (i32::from(top[0]) + ((i32::from(left[y]) - c) >> 1)).clamp(0, max);
                         dst[y * stride] = S::from_i32(v);
                     }
                 } else if mode == 10 {
                     for x in 0..n {
-                        let v = (left[0] as i32 + ((top[x] as i32 - c) >> 1)).clamp(0, max);
+                        let v = (i32::from(left[0]) + ((i32::from(top[x]) - c) >> 1)).clamp(0, max);
                         dst[x] = S::from_i32(v);
                     }
                 }
@@ -464,12 +464,7 @@ mod tests {
                 any = true;
             }
         }
-        if !any {
-            let v = 1i32 << (bit_depth - 1);
-            left[..n2].fill(v);
-            top[..n2].fill(v);
-            corner = v;
-        } else {
+        if any {
             if !avail.left[n2 - 1] {
                 let mut found = None;
                 for y in (0..n2 - 1).rev() {
@@ -493,24 +488,29 @@ mod tests {
             }
             let mut cur = Some(left[n2 - 1]);
             for y in (0..n2 - 1).rev() {
-                if !avail.left[y] {
-                    left[y] = cur.unwrap();
-                } else {
+                if avail.left[y] {
                     cur = Some(left[y]);
+                } else {
+                    left[y] = cur.unwrap();
                 }
             }
-            if !avail.corner {
-                corner = cur.unwrap();
-            } else {
+            if avail.corner {
                 cur = Some(corner);
+            } else {
+                corner = cur.unwrap();
             }
             for x in 0..n2 {
-                if !avail.top[x] {
-                    top[x] = cur.unwrap();
-                } else {
+                if avail.top[x] {
                     cur = Some(top[x]);
+                } else {
+                    top[x] = cur.unwrap();
                 }
             }
+        } else {
+            let v = 1i32 << (bit_depth - 1);
+            left[..n2].fill(v);
+            top[..n2].fill(v);
+            corner = v;
         }
         if filter && mode != 1 && n != 4 {
             let min_dist = (mode as i32 - 26).abs().min((mode as i32 - 10).abs());

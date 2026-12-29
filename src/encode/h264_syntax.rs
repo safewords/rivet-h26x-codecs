@@ -53,6 +53,7 @@ pub const NAL_FILLER: u8 = 12;
 /// `filler_data_rbsp()` (7.3.2.7) is a run of `0xFF` bytes and
 /// `rbsp_trailing_bits`, never escaped; `nal_ref_idc` is 0, as it must be
 /// for filler data (7.4.1).
+#[must_use]
 pub fn filler_nal(bits: u64) -> Vec<u8> {
     crate::encode::h265_syntax::filler_payload(NAL_FILLER, 6, bits, |t, p| annexb(t, 0, p))
 }
@@ -126,18 +127,15 @@ fn write_vui(
     w.bits(32, fps_den); // num_units_in_tick
     w.bits(32, TICKS_PER_FRAME * fps_num); // time_scale
     w.flag(fixed_rate); // fixed_frame_rate_flag
-    match cpb {
-        Some(cpb) => {
-            w.flag(true); // nal_hrd_parameters_present_flag
-            write_hrd(w, cpb);
-            w.flag(false); // vcl_hrd_parameters_present_flag
-            w.flag(false); // low_delay_hrd_flag (present: a NAL HRD is)
-        }
-        None => {
-            w.flag(false); // nal_hrd_parameters_present_flag
-            w.flag(false); // vcl_hrd_parameters_present_flag
-            // low_delay_hrd_flag is absent: neither HRD is present.
-        }
+    if let Some(cpb) = cpb {
+        w.flag(true); // nal_hrd_parameters_present_flag
+        write_hrd(w, cpb);
+        w.flag(false); // vcl_hrd_parameters_present_flag
+        w.flag(false); // low_delay_hrd_flag (present: a NAL HRD is)
+    } else {
+        w.flag(false); // nal_hrd_parameters_present_flag
+        w.flag(false); // vcl_hrd_parameters_present_flag
+        // low_delay_hrd_flag is absent: neither HRD is present.
     }
     w.flag(false); // pic_struct_present_flag
     w.flag(false); // bitstream_restriction_flag
@@ -215,7 +213,7 @@ pub(crate) fn sei_nal(payload_type: u32, payload: &[u8]) -> Vec<u8> {
     }
     w.bits(8, n as u32);
     for b in payload {
-        w.bits(8, *b as u32);
+        w.bits(8, u32::from(*b));
     }
     w.rbsp_trailing_bits();
     w.into_nal()
@@ -228,6 +226,7 @@ pub(crate) fn sei_nal(payload_type: u32, payload: &[u8]) -> Vec<u8> {
 /// all as the caller gave them. 24 bytes, byte-aligned by its own
 /// syntax, so no payload alignment bits. The test below holds it
 /// byte-identical to what x265 writes for the same values.
+#[must_use]
 pub fn write_mastering_display_sei(m: &MasteringDisplay) -> Vec<u8> {
     let mut p = BitWriter::with_capacity(24);
     for (x, y) in [m.green, m.blue, m.red] {
@@ -243,6 +242,7 @@ pub fn write_mastering_display_sei(m: &MasteringDisplay) -> Vec<u8> {
 
 /// The `content_light_level_info` SEI (payloadType 144; D.1.31, H.265
 /// D.2.35): the two light levels, four bytes.
+#[must_use]
 pub fn write_content_light_level_sei(c: &ContentLightLevel) -> Vec<u8> {
     let mut p = BitWriter::with_capacity(4);
     p.bits(16, u32::from(c.max_cll)); // max_content_light_level
@@ -254,6 +254,7 @@ pub fn write_content_light_level_sei(c: &ContentLightLevel) -> Vec<u8> {
 /// initial removal delay — the one number the schedule cannot derive —
 /// and its offset, at the widths the SPS declared. `cpb` is what that SPS
 /// wrote.
+#[must_use]
 pub fn write_buffering_period_sei(cpb: &Cpb) -> Vec<u8> {
     write_buffering_period_sei_at(cpb, cpb.initial_removal_delay_90k())
 }
@@ -263,6 +264,7 @@ pub fn write_buffering_period_sei(cpb: &Cpb) -> Vec<u8> {
 /// stream, whose delay is fixed by the buffer's actual fullness (C.3:
 /// between the floor and the ceiling of `90000 * (t_r,n(n) - t_af(n - 1))`,
 /// the arrival never pausing), not chosen.
+#[must_use]
 pub fn write_buffering_period_sei_at(cpb: &Cpb, initial_delay_90k: u32) -> Vec<u8> {
     let mut p = BitWriter::with_capacity(16);
     p.ue(0); // seq_parameter_set_id
@@ -278,6 +280,7 @@ pub fn write_buffering_period_sei_at(cpb: &Cpb, initial_delay_90k: u32) -> Vec<u
 /// last buffering-period access unit, which is what fixes this picture's
 /// removal time (C.1.2) — and `dpb_output_delay`, ticks from removal to
 /// output. No `pic_struct`: the VUI does not present one.
+#[must_use]
 pub fn write_pic_timing_sei(cpb: &Cpb, cpb_removal_delay: u32, dpb_output_delay: u32) -> Vec<u8> {
     let mut p = BitWriter::with_capacity(8);
     p.bits(cpb.removal_delay_length, cpb_removal_delay);
@@ -292,6 +295,7 @@ pub fn write_pic_timing_sei(cpb: &Cpb, cpb_removal_delay: u32, dpb_output_delay:
 /// smaller, but the saving is a byte per NAL against the risk of getting the
 /// rule about which may use the short form wrong, and this encoder has no
 /// bitrate pressure yet.
+#[must_use]
 pub fn annexb(nal_type: u8, nal_ref_idc: u8, payload: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(payload.len() + 5);
     out.extend_from_slice(&[0, 0, 0, 1]);
@@ -344,6 +348,7 @@ impl Geometry {
     /// Derive the coded geometry from a configuration. An interlaced one
     /// rounds the height up to whole macroblock pairs (7.4.2.1.1:
     /// `FrameHeightInMbs = (2 - frame_mbs_only_flag) * PicHeightInMapUnits`).
+    #[must_use]
     pub fn new(cfg: &Config) -> Self {
         let interlaced = cfg.interlace.is_some();
         let mbs_wide = cfg.width.div_ceil(16);
@@ -372,6 +377,7 @@ impl Geometry {
     /// row of it, so half the macroblock rows, half the coded height and
     /// half the displayed height (the height is even — the encoder refuses
     /// one that is not).
+    #[must_use]
     pub fn field(&self) -> Geometry {
         debug_assert!(
             self.interlaced && self.mbs_high.is_multiple_of(2) && self.height.is_multiple_of(2)
@@ -387,6 +393,7 @@ impl Geometry {
     }
 
     /// Chroma samples per macroblock, per plane.
+    #[must_use]
     pub fn chroma_mb(&self) -> (u32, u32) {
         match self.chroma {
             ChromaFormat::Monochrome => (0, 0),
@@ -399,7 +406,7 @@ impl Geometry {
 
 /// The profile that admits this configuration.
 ///
-/// I_PCM is in every profile, so what decides this is the format rather than
+/// `I_PCM` is in every profile, so what decides this is the format rather than
 /// the coding tools (A.2): 4:4:4 needs High 4:4:4 Predictive, 4:2:2 High
 /// 4:2:2, depths of 9 and 10 bits High 10 — and anything deeper than 10
 /// bits, whatever its chroma format, is High 4:4:4 Predictive again, the
@@ -413,8 +420,7 @@ pub(crate) fn profile_idc(g: &Geometry) -> u8 {
         ChromaFormat::Yuv444 => 244,
         ChromaFormat::Yuv422 => 122,
         _ if g.bit_depth > 8 => 110,
-        ChromaFormat::Monochrome => 100,
-        ChromaFormat::Yuv420 => 100,
+        ChromaFormat::Monochrome | ChromaFormat::Yuv420 => 100,
     }
 }
 
@@ -430,6 +436,7 @@ fn has_chroma_extension(profile: u8) -> bool {
 /// Sequence parameter set, with a VUI on every stream: the frame clock
 /// always, and the NAL HRD, the colour description and the chroma siting
 /// when they were asked for (`write_vui`).
+#[must_use]
 pub fn write_sps(
     cfg: &Config,
     g: &Geometry,
@@ -439,7 +446,7 @@ pub fn write_sps(
 ) -> Vec<u8> {
     let mut w = BitWriter::with_capacity(64);
     let profile = profile_idc(g);
-    w.bits(8, profile as u32);
+    w.bits(8, u32::from(profile));
     // constraint_set0..5 then two reserved zero bits.
     w.bits(8, 0);
     // The lowest level that admits the stream (`encode::level`). The
@@ -494,10 +501,9 @@ pub fn write_sps(
     // interlaced stream, which crops in field rows (`CropUnitY = SubHeightC
     // * (2 - frame_mbs_only_flag)`).
     let (cw, ch) = match g.chroma {
-        ChromaFormat::Monochrome => (1, 1),
+        ChromaFormat::Monochrome | ChromaFormat::Yuv444 => (1, 1),
         ChromaFormat::Yuv420 => (2, 2),
         ChromaFormat::Yuv422 => (2, 1),
-        ChromaFormat::Yuv444 => (1, 1),
     };
     let ch = if g.interlaced { 2 * ch } else { ch };
     // A progressive picture's odd row or column is left in the window.
@@ -530,6 +536,7 @@ pub fn write_sps(
 }
 
 /// Picture parameter set.
+#[must_use]
 pub fn write_pps(cfg: &Config, qp: u8) -> Vec<u8> {
     let mut w = BitWriter::with_capacity(32);
     w.ue(0); // pic_parameter_set_id
@@ -556,7 +563,7 @@ pub fn write_pps(cfg: &Config, qp: u8) -> Vec<u8> {
         BWeighting::Implicit => 2,
     };
     w.bits(2, idc); // weighted_bipred_idc
-    w.se(qp as i32 - 26); // pic_init_qp_minus26
+    w.se(i32::from(qp) - 26); // pic_init_qp_minus26
     w.se(0); // pic_init_qs_minus26
     w.se(0); // chroma_qp_index_offset
     w.flag(true); // deblocking_filter_control_present_flag
@@ -608,6 +615,10 @@ pub struct PredWeights {
 
 /// What a slice header needs that is not in the parameter sets.
 #[derive(Debug, Clone)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "flags of the syntax, each coded by itself"
+)]
 pub struct SliceHeader {
     /// What the slice is coded as.
     pub kind: Kind,
@@ -756,10 +767,10 @@ pub fn write_slice_header(h: &SliceHeader, pps_qp: u8, w: &mut BitWriter) {
         // `CabacState::new(_, 0, _)` the slice-data writers run.
         w.ue(0);
     }
-    w.se(h.qp as i32 - pps_qp as i32); // slice_qp_delta
+    w.se(i32::from(h.qp) - i32::from(pps_qp)); // slice_qp_delta
     // deblocking_filter_control_present_flag is 1 in the PPS. The offsets
     // are only present while the filter is on (7.3.3).
-    w.ue(if h.deblock { 0 } else { 1 }); // disable_deblocking_filter_idc
+    w.ue(u32::from(!h.deblock)); // disable_deblocking_filter_idc
     if h.deblock {
         w.se(0); // slice_alpha_c0_offset_div2
         w.se(0); // slice_beta_offset_div2
@@ -860,7 +871,7 @@ pub fn write_pcm_slice_data_cabac<S: Sample>(
     w.align_one();
     // The same initialisation the decoder runs, from the same tables. I
     // slices have no `cabac_init_idc`, so the value passed is not read.
-    let mut st = CabacState::new(SliceType::I, 0, qp as i32);
+    let mut st = CabacState::new(SliceType::I, 0, i32::from(qp));
     let total = g.mbs_wide * g.mbs_high;
     for idx in 0..total {
         {
@@ -878,7 +889,7 @@ pub fn write_pcm_slice_data_cabac<S: Sample>(
             // so an available neighbour always contributes one, and with a
             // single slice per picture "available" is just "inside the
             // picture".
-            let inc = (idx % g.mbs_wide > 0) as usize + (idx / g.mbs_wide > 0) as usize;
+            let inc = usize::from(idx % g.mbs_wide > 0) + usize::from(idx / g.mbs_wide > 0);
             write_mb_type_i_cabac(&mut e, &mut st, inc, MB_TYPE_I_PCM);
         }
         // `pcm_alignment_zero_bit`, then the samples as plain bits.
@@ -972,6 +983,7 @@ pub struct Plane<'a, S: Sample> {
 pub type Recon<S> = crate::h264::frame::PaddedPlane<S>;
 
 /// A zeroed reconstruction plane of the given coded size.
+#[must_use]
 pub fn recon_plane<S: Sample>(width: u32, height: u32, pad: usize) -> Recon<S> {
     Recon::new(width as usize, height as usize, pad)
 }
@@ -1389,7 +1401,7 @@ mod tests {
                             NAL_SLICE
                         };
                         let nal =
-                            annexb(nal_type, if kind != Kind::B { 3 } else { 0 }, &w.into_nal());
+                            annexb(nal_type, if kind == Kind::B { 0 } else { 3 }, &w.into_nal());
                         let rbsp = crate::nal::unescape_rbsp(&nal[4..]);
                         let hdr = crate::nal::H264NalHeader::parse(&nal[4..]).unwrap();
                         let (parsed, _, _) = crate::h264::slice::SliceHeader::parse(
@@ -1484,7 +1496,7 @@ mod tests {
                 };
                 // `nal_ref_idc` as the encoder writes it: the marking
                 // syntax exists only in a reference picture's header.
-                let nal = annexb(nal_type, if kind != Kind::B { 3 } else { 0 }, &w.into_nal());
+                let nal = annexb(nal_type, if kind == Kind::B { 0 } else { 3 }, &w.into_nal());
                 // The parser wants the NAL header byte in front of the RBSP.
                 let rbsp = crate::nal::unescape_rbsp(&nal[4..]);
                 let hdr = crate::nal::H264NalHeader::parse(&nal[4..]).unwrap();
@@ -1495,7 +1507,8 @@ mod tests {
                             panic!("{depth}-bit {kind:?} qp {qp}: slice header rejected: {e}")
                         });
                 assert_eq!(
-                    parsed.slice_qp, qp as i32,
+                    parsed.slice_qp,
+                    i32::from(qp),
                     "{depth}-bit {kind:?}: SliceQP_Y"
                 );
                 assert_eq!(parsed.frame_num, 3);
@@ -1512,7 +1525,7 @@ mod tests {
     /// and `max-cll=1000,400` — BT.2020 primaries, D65, 1000 nits down to
     /// 0.0001). There is no reader for these in the crate, so the second
     /// writer is the fixture: it agrees with HM's reading in the gate
-    /// (tools/vui_probe.py) and these bytes are what it produced.
+    /// (`tools/vui_probe.py`) and these bytes are what it produced.
     /// The mastering display's `00 00 00 01` tail (min luminance 1) is
     /// what puts an emulation-prevention byte in the fixture, so the
     /// single escape in `sei_nal` is exercised too.
@@ -1528,20 +1541,18 @@ mod tests {
             min_luminance: 1,
         };
         let x265_mdcv = "891833c286c41d4c0bb884d03e803d13404200989680000003000180";
-        let ours: String = write_mastering_display_sei(&m)
+        let ours = write_mastering_display_sei(&m)
             .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect();
+            .fold(String::new(), |s, b| s + &format!("{b:02x}"));
         assert_eq!(ours, x265_mdcv, "mastering display SEI");
         let c = ContentLightLevel {
             max_cll: 1000,
             max_fall: 400,
         };
         let x265_cll = "900403e8019080";
-        let ours: String = write_content_light_level_sei(&c)
+        let ours = write_content_light_level_sei(&c)
             .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect();
+            .fold(String::new(), |s, b| s + &format!("{b:02x}"));
         assert_eq!(ours, x265_cll, "content light level SEI");
     }
 
@@ -1970,6 +1981,7 @@ mod tests {
     /// B pictures: without them it stays the P-only PPS.
     #[test]
     fn a_b_pred_weight_table_round_trips_through_the_slice_parser() {
+        use crate::encode::BWeighting;
         use crate::h264::slice::WeightEntry;
         let at = |d: u32, luma: (i32, i32), chroma: [(i32, i32); 2]| WeightEntry {
             luma,
@@ -2152,7 +2164,6 @@ mod tests {
         );
         // `b_weighting` asked for by name: implicit with or without weighted
         // P slices, and default B slices beside weighted P ones.
-        use crate::encode::BWeighting;
         for (wp, bw, idc) in [
             (false, Some(BWeighting::Implicit), 2),
             (true, Some(BWeighting::Implicit), 2),

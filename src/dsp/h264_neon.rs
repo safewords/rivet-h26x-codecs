@@ -1,14 +1,18 @@
-//! NEON versions of the H.264 kernels (AArch64).
+//! NEON versions of the H.264 kernels (`AArch64`).
 //!
 //! Eight 16-bit lanes per vector, so a 16-wide block row is two vectors.
 //! The six-tap sums fit 16 bits for 8-bit input; the centre position
 //! filters the 16-bit horizontal intermediates vertically with 32-bit
 //! multiply-accumulates. Quarter positions are `vrhadd` of two 8-bit
 //! results. Checked bit-exact against the scalar reference by the tests
-//! (run on AArch64 in CI).
+//! (run on `AArch64` in CI).
 
 #![cfg(target_arch = "aarch64")]
 
+#[allow(
+    clippy::wildcard_imports,
+    reason = "SIMD intrinsics are used by name throughout"
+)]
 use std::arch::aarch64::*;
 
 use super::h264::{H264Dsp, NO_DC, PRED_STRIDE};
@@ -63,9 +67,15 @@ unsafe fn store8_n(dst: *mut u8, v: uint8x8_t, n: usize) {
         } else if n == 4 {
             // The 4:2:0 chroma width: one 32-bit store, not a call into
             // `memmove` for four bytes.
-            std::ptr::write_unaligned(dst as *mut u32, vget_lane_u32::<0>(vreinterpret_u32_u8(v)));
+            std::ptr::write_unaligned(
+                dst.cast::<u32>(),
+                vget_lane_u32::<0>(vreinterpret_u32_u8(v)),
+            );
         } else if n == 2 {
-            std::ptr::write_unaligned(dst as *mut u16, vget_lane_u16::<0>(vreinterpret_u16_u8(v)));
+            std::ptr::write_unaligned(
+                dst.cast::<u16>(),
+                vget_lane_u16::<0>(vreinterpret_u16_u8(v)),
+            );
         } else {
             let mut t = [0u8; 8];
             vst1_u8(t.as_mut_ptr(), v);
@@ -178,7 +188,7 @@ fn qpel_neon<const XF: usize, const YF: usize>(
     // intermediates rather than over samples. Their row y needs `b1` of
     // window rows y..y+5 and their row y+1 needs y+1..y+6, so five of every
     // six are shared: computed once and slid down, not recomputed.
-    if matches!((XF, YF), (2, 2) | (2, 1) | (2, 3) | (1, 2) | (3, 2)) {
+    if matches!((XF, YF), (1..=3, 2) | (2, 1 | 3)) {
         return unsafe { qpel_centre_neon::<XF, YF>(dst, src, stride, w, h) };
     }
     unsafe {
@@ -322,12 +332,12 @@ fn copy_neon(dst: &mut [u8], stride: usize, src: &[u8], w: usize, h: usize) {
                 16 => vst1q_u8(d, vld1q_u8(s)),
                 8 => vst1_u8(d, vld1_u8(s)),
                 4 => std::ptr::write_unaligned(
-                    d as *mut u32,
-                    std::ptr::read_unaligned(s as *const u32),
+                    d.cast::<u32>(),
+                    std::ptr::read_unaligned(s.cast::<u32>()),
                 ),
                 2 => std::ptr::write_unaligned(
-                    d as *mut u16,
-                    std::ptr::read_unaligned(s as *const u16),
+                    d.cast::<u16>(),
+                    std::ptr::read_unaligned(s.cast::<u16>()),
                 ),
                 _ => std::ptr::copy_nonoverlapping(s, d, w),
             }
@@ -1115,7 +1125,7 @@ fn residual4_neon(dst: &mut [u8], stride: usize, coefs: &[i32; 16], dc: i32, _ma
         }
         let ac = vorrq_s16(vsetq_lane_s16::<0>(0, lo), hi);
         if vmaxvq_u16(vreinterpretq_u16_s16(ac)) == 0 {
-            let d = vgetq_lane_s16::<0>(lo) as i32;
+            let d = i32::from(vgetq_lane_s16::<0>(lo));
             if d != 0 {
                 idct4_dc_add_neon(dst, stride, d, 255);
             }
@@ -1145,7 +1155,7 @@ fn residual8_neon(dst: &mut [u8], stride: usize, coefs: &[i32; 64], _max: i32) {
             ac = vorrq_s16(ac, vorrq_s16(lo_ac, hi));
         }
         if vmaxvq_u16(vreinterpretq_u16_s16(ac)) == 0 {
-            let d = coeffs[0] as i32;
+            let d = i32::from(coeffs[0]);
             if d != 0 {
                 idct8_dc_add_neon(dst, stride, d, 255);
             }
@@ -1286,7 +1296,7 @@ mod tests {
             let alpha = (lcg(&mut seed) % 256) as i32;
             let beta = (lcg(&mut seed) % 20) as i32;
             let mut tc0 = [0i16; 4];
-            for t in tc0.iter_mut() {
+            for t in &mut tc0 {
                 *t = (lcg(&mut seed) % 6) as i16 - 1;
             }
             let off = 8 * stride + 8;
@@ -1351,10 +1361,10 @@ mod tests {
             let range8 = if trial % 3 == 0 { 500 } else { 100 };
             let mut c4 = [0i16; 16];
             let mut c8 = [0i16; 64];
-            for v in c4.iter_mut() {
+            for v in &mut c4 {
                 *v = (lcg(&mut seed) % (2 * range) as u32) as i16 - range;
             }
-            for v in c8.iter_mut() {
+            for v in &mut c8 {
                 *v = (lcg(&mut seed) % (2 * range8) as u32) as i16 - range8;
             }
             let dc = (lcg(&mut seed) % 8000) as i32 - 4000;

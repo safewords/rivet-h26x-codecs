@@ -9,7 +9,9 @@ use crate::cabac::Cabac;
 use crate::{Error, Result};
 
 use super::ctu::{SliceDec, chroma_qp};
-use super::ctx::*;
+use super::ctx::{
+    COPY_ABOVE_FLAG_OFFSET, Contexts, PALETTE_RUN_PREFIX_OFFSET, PALETTE_TRANSPOSE_FLAG_OFFSET,
+};
 use super::frame::{Frame, Sample};
 use super::pps::Pps;
 use super::sps::Sps;
@@ -151,7 +153,7 @@ fn eg_k(c: &mut Cabac, mut k: u32) -> Result<u32> {
 /// Truncated binary with `cmax`, all bins bypass (9.3.3.6).
 fn truncated_binary(c: &mut Cabac, cmax: u32) -> u32 {
     let n = cmax + 1;
-    let k = 31 - n.leading_zeros();
+    let k = n.ilog2();
     let u = (1u32 << (k + 1)) - n;
     let v = c.bypass_bits_wide(k);
     if v < u {
@@ -240,7 +242,7 @@ impl<S: Sample> SliceDec<'_, S> {
             } else {
                 self.sps.bit_depth_chroma
             };
-            for e in palette[num_predicted..].iter_mut() {
+            for e in &mut palette[num_predicted..] {
                 e[c] = self.cabac.bypass_bits_wide(bd) as u16;
             }
         }
@@ -249,7 +251,7 @@ impl<S: Sample> SliceDec<'_, S> {
         } else {
             true
         };
-        let max_index = size as i32 - 1 + escape_present as i32;
+        let max_index = size as i32 - 1 + i32::from(escape_present);
 
         let mut sc = std::mem::take(&mut self.scc.palette);
         sc.idc.clear();
@@ -266,7 +268,9 @@ impl<S: Sample> SliceDec<'_, S> {
             let v = if prefix < 4 {
                 (prefix << rice) + self.cabac.bypass_bits_wide(rice)
             } else {
-                (4u32 << rice) + eg_k(&mut self.cabac, rice + 1)?
+                (4u32 << rice)
+                    .checked_add(eg_k(&mut self.cabac, rice + 1)?)
+                    .ok_or_else(|| Error::bitstream("num_palette_indices_minus1 out of range"))?
             };
             num_indices = v as usize + 1;
             if num_indices > nn {
@@ -276,7 +280,7 @@ impl<S: Sample> SliceDec<'_, S> {
                 // palette_idx_idc: TB, cMax MaxPaletteIndex for the first,
                 // MaxPaletteIndex - 1 after (9.3.3.13); absent (0) when
                 // that is 0.
-                let cmax = max_index as u32 - (k > 0) as u32;
+                let cmax = max_index as u32 - u32::from(k > 0);
                 sc.idc.push(if cmax > 0 {
                     truncated_binary(&mut self.cabac, cmax)
                 } else {
@@ -332,11 +336,11 @@ impl<S: Sample> SliceDec<'_, S> {
                 let adjusted_ref = if pos == 0 {
                     max_index as u32 + 1
                 } else if !sc.copy_above[prev] {
-                    sc.index[prev] as u32
+                    u32::from(sc.index[prev])
                 } else {
-                    sc.index[at(cur) - n] as u32
+                    u32::from(sc.index[at(cur) - n])
                 };
-                index = idc + (idc >= adjusted_ref) as u32;
+                index = idc + u32::from(idc >= adjusted_ref);
                 if index as i32 > max_index {
                     return Err(Error::bitstream("palette index beyond MaxPaletteIndex"));
                 }
@@ -347,7 +351,7 @@ impl<S: Sample> SliceDec<'_, S> {
                 }
                 if remaining > 0 || copy_above != final_run_copy {
                     let max_run_minus1 =
-                        (nn - pos - 1) as i64 - remaining as i64 - final_run_copy as i64;
+                        (nn - pos - 1) as i64 - remaining as i64 - i64::from(final_run_copy);
                     if max_run_minus1 < 0 {
                         return Err(Error::bitstream("PaletteMaxRunMinus1 negative"));
                     }
@@ -388,7 +392,7 @@ impl<S: Sample> SliceDec<'_, S> {
                 };
                 for spos in 0..nn {
                     let (x, y) = trav(spos, log2_cb);
-                    if sc.index[at((x, y))] as i32 != max_index {
+                    if i32::from(sc.index[at((x, y))]) != max_index {
                         continue;
                     }
                     let coded = c == 0
@@ -402,7 +406,7 @@ impl<S: Sample> SliceDec<'_, S> {
                         } else {
                             eg_k(&mut self.cabac, 3)?
                         };
-                        sc.escape[c][at((x, y))] = v.min(u16::MAX as u32) as u16;
+                        sc.escape[c][at((x, y))] = v.min(u32::from(u16::MAX)) as u16;
                     }
                 }
             }
@@ -441,7 +445,7 @@ impl<S: Sample> SliceDec<'_, S> {
                     let p = if transpose { lx * n + ly } else { ly * n + lx };
                     let idx = sc.index[p] as usize;
                     let v = if escape_present && idx as i32 == max_index {
-                        let e = sc.escape[c][p] as i64;
+                        let e = i64::from(sc.escape[c][p]);
                         if bypass {
                             e
                         } else {
@@ -451,7 +455,7 @@ impl<S: Sample> SliceDec<'_, S> {
                         }
                         .clamp(0, max)
                     } else {
-                        palette[idx][c] as i64
+                        i64::from(palette[idx][c])
                     };
                     plane.data[base + y * stride + x] = S::from_i32(v as i32);
                 }
@@ -480,7 +484,7 @@ impl<S: Sample> SliceDec<'_, S> {
     /// (7-85 / 7-86), with the contexts of 9.3.4.2.8.
     fn palette_run(&mut self, copy_above: bool, idc: u32, max_run_minus1: u32) -> u32 {
         // Prefix: TR, cMax = Floor(Log2(PaletteMaxRunMinus1)) + 1.
-        let cmax = (31 - max_run_minus1.leading_zeros()) + 1;
+        let cmax = max_run_minus1.ilog2() + 1;
         let mut prefix = 0u32;
         while prefix < cmax {
             let b = if prefix > 4 {
@@ -499,11 +503,11 @@ impl<S: Sample> SliceDec<'_, S> {
                 } else {
                     [0, 3, 3, 4, 4][prefix as usize]
                 };
-                bin(
+                u32::from(bin(
                     &mut self.cabac,
                     &mut self.cx,
                     PALETTE_RUN_PREFIX_OFFSET + inc,
-                ) as u32
+                ))
             };
             if b == 0 {
                 break;
@@ -587,9 +591,9 @@ impl<S: Sample> SliceDec<'_, S> {
         let [ry, rcb, rcr] = &mut self.scc.act_res;
         for ((a, b), c) in ry.iter_mut().zip(rcb.iter_mut()).zip(rcr.iter_mut()) {
             let (mut y0, mut cb, mut cr) = (
-                (*a).clamp(min_y, max_y) as i64,
-                (*b).clamp(min_c, max_c) as i64,
-                (*c).clamp(min_c, max_c) as i64,
+                i64::from((*a).clamp(min_y, max_y)),
+                i64::from((*b).clamp(min_c, max_c)),
+                i64::from((*c).clamp(min_c, max_c)),
             );
             if !bypass {
                 y0 <<= dy;
@@ -633,7 +637,7 @@ impl<S: Sample> SliceDec<'_, S> {
                     coeffs.resize(1024, 0);
                 }
                 for (d, &v) in coeffs.iter_mut().zip(&self.scc.act_res[c]) {
-                    *d = v.clamp(i16::MIN as i32, i16::MAX as i32) as i16;
+                    *d = v.clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16;
                 }
                 (self.dsp.add_residual)(&mut plane.data[off..], stride, &coeffs, n, max);
                 self.coeffs = coeffs;

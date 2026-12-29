@@ -47,7 +47,15 @@
 //! tests below.
 
 #![cfg(target_arch = "x86_64")]
+#![allow(
+    clippy::cast_ptr_alignment,
+    reason = "every load and store here is an unaligned one"
+)]
 
+#[allow(
+    clippy::wildcard_imports,
+    reason = "SIMD intrinsics are used by name throughout"
+)]
 use std::arch::x86_64::*;
 
 use super::hevc::HevcDsp;
@@ -93,7 +101,7 @@ unsafe fn pack32(v: __m512i) -> __m256i {
 pub(super) unsafe fn store_i16(dst: *mut i16, v: __m512i, n: usize) {
     unsafe {
         if n >= 32 {
-            _mm512_storeu_si512(dst as *mut __m512i, v);
+            _mm512_storeu_si512(dst.cast::<__m512i>(), v);
         } else {
             _mm512_mask_storeu_epi16(dst, mask32(n), v);
         }
@@ -106,7 +114,7 @@ pub(super) unsafe fn store_i16(dst: *mut i16, v: __m512i, n: usize) {
 pub(super) unsafe fn load_i16(src: *const i16, n: usize) -> __m512i {
     unsafe {
         if n >= 32 {
-            _mm512_loadu_si512(src as *const __m512i)
+            _mm512_loadu_si512(src.cast::<__m512i>())
         } else {
             _mm512_maskz_loadu_epi16(mask32(n), src)
         }
@@ -123,7 +131,7 @@ unsafe fn emit_span<const MODE: u8>(out: &Out, row: usize, x: usize, v: __m512i,
             MODE_UNI => {
                 let r = _mm512_srai_epi16::<6>(_mm512_adds_epi16(v, _mm512_set1_epi16(32)));
                 _mm256_mask_storeu_epi8(
-                    out.u8.add(row * out.stride + x) as *mut i8,
+                    out.u8.add(row * out.stride + x).cast::<i8>(),
                     mask32(n),
                     pack32(r),
                 );
@@ -136,7 +144,7 @@ unsafe fn emit_span<const MODE: u8>(out: &Out, row: usize, x: usize, v: __m512i,
                     _mm512_set1_epi16(64),
                 ));
                 _mm256_mask_storeu_epi8(
-                    out.u8.add(row * out.stride + x) as *mut i8,
+                    out.u8.add(row * out.stride + x).cast::<i8>(),
                     mask32(n),
                     pack32(r),
                 );
@@ -176,12 +184,12 @@ unsafe fn emit_block<const MODE: u8>(out: &Out, y0: usize, rows: usize, w: usize
 unsafe fn scatter_rows(dst: *mut u8, stride: usize, w: usize, p: __m256i, rows: usize) {
     unsafe {
         match w {
-            32 => _mm256_storeu_si256(dst as *mut __m256i, p),
+            32 => _mm256_storeu_si256(dst.cast::<__m256i>(), p),
             16 => {
-                _mm_storeu_si128(dst as *mut __m128i, _mm256_castsi256_si128(p));
+                _mm_storeu_si128(dst.cast::<__m128i>(), _mm256_castsi256_si128(p));
                 if rows > 1 {
                     _mm_storeu_si128(
-                        dst.add(stride) as *mut __m128i,
+                        dst.add(stride).cast::<__m128i>(),
                         _mm256_extracti128_si256::<1>(p),
                     );
                 }
@@ -192,29 +200,32 @@ unsafe fn scatter_rows(dst: *mut u8, stride: usize, w: usize, p: __m256i, rows: 
                 // 8-wide block is the commonest narrow one.
                 let lo = _mm256_castsi256_si128(p);
                 let hi = _mm256_extracti128_si256::<1>(p);
-                _mm_storel_epi64(dst as *mut __m128i, lo);
+                _mm_storel_epi64(dst.cast::<__m128i>(), lo);
                 if rows > 1 {
-                    _mm_storel_epi64(dst.add(stride) as *mut __m128i, _mm_unpackhi_epi64(lo, lo));
+                    _mm_storel_epi64(
+                        dst.add(stride).cast::<__m128i>(),
+                        _mm_unpackhi_epi64(lo, lo),
+                    );
                 }
                 if rows > 2 {
-                    _mm_storel_epi64(dst.add(2 * stride) as *mut __m128i, hi);
+                    _mm_storel_epi64(dst.add(2 * stride).cast::<__m128i>(), hi);
                 }
                 if rows > 3 {
                     _mm_storel_epi64(
-                        dst.add(3 * stride) as *mut __m128i,
+                        dst.add(3 * stride).cast::<__m128i>(),
                         _mm_unpackhi_epi64(hi, hi),
                     );
                 }
             }
             _ => {
                 let mut t = [0u32; 8];
-                _mm256_storeu_si256(t.as_mut_ptr() as *mut __m256i, p);
+                _mm256_storeu_si256(t.as_mut_ptr().cast::<__m256i>(), p);
                 if w == 4 {
                     for r in 0..rows {
-                        std::ptr::write_unaligned(dst.add(r * stride) as *mut u32, t[r]);
+                        std::ptr::write_unaligned(dst.add(r * stride).cast::<u32>(), t[r]);
                     }
                 } else {
-                    let b = t.as_ptr() as *const u8;
+                    let b = t.as_ptr().cast::<u8>();
                     for r in 0..rows {
                         std::ptr::copy_nonoverlapping(b.add(r * w), dst.add(r * stride), w);
                     }
@@ -271,8 +282,8 @@ unsafe fn fir_h<const TAPS: usize, const MODE: u8>(
                 let mut lo = _mm512_setzero_si512();
                 let mut hi = _mm512_setzero_si512();
                 for k in 0..TAPS / 2 {
-                    let a = _mm512_loadu_si512(s.add(x + 2 * k) as *const __m512i);
-                    let b = _mm512_loadu_si512(s.add(x + 2 * k + 1) as *const __m512i);
+                    let a = _mm512_loadu_si512(s.add(x + 2 * k).cast::<__m512i>());
+                    let b = _mm512_loadu_si512(s.add(x + 2 * k + 1).cast::<__m512i>());
                     lo = _mm512_add_epi16(
                         lo,
                         _mm512_maddubs_epi16(_mm512_unpacklo_epi8(a, b), c[k]),
@@ -320,9 +331,9 @@ unsafe fn fir_v<const TAPS: usize, const MODE: u8>(
                 let mut hi = _mm512_setzero_si512();
                 for k in 0..TAPS / 2 {
                     let a =
-                        _mm512_loadu_si512(src.add((y + 2 * k) * src_stride + x) as *const __m512i);
+                        _mm512_loadu_si512(src.add((y + 2 * k) * src_stride + x).cast::<__m512i>());
                     let b = _mm512_loadu_si512(
-                        src.add((y + 2 * k + 1) * src_stride + x) as *const __m512i
+                        src.add((y + 2 * k + 1) * src_stride + x).cast::<__m512i>(),
                     );
                     lo = _mm512_add_epi16(
                         lo,
@@ -421,9 +432,9 @@ unsafe fn fir_v2<const TAPS: usize, const MODE: u8>(
                 while x < w {
                     let (mut lo, mut hi) = (_mm512_setzero_si512(), _mm512_setzero_si512());
                     for k in 0..TAPS / 2 {
-                        let a = _mm512_loadu_si512(src.add((y + 2 * k) * w + x) as *const __m512i);
+                        let a = _mm512_loadu_si512(src.add((y + 2 * k) * w + x).cast::<__m512i>());
                         let b =
-                            _mm512_loadu_si512(src.add((y + 2 * k + 1) * w + x) as *const __m512i);
+                            _mm512_loadu_si512(src.add((y + 2 * k + 1) * w + x).cast::<__m512i>());
                         step(a, b, &mut lo, &mut hi, k);
                     }
                     emit_span::<MODE>(out, y, x, pack(lo, hi), (w - x).min(32));
@@ -437,8 +448,8 @@ unsafe fn fir_v2<const TAPS: usize, const MODE: u8>(
         while y < h {
             let (mut lo, mut hi) = (_mm512_setzero_si512(), _mm512_setzero_si512());
             for k in 0..TAPS / 2 {
-                let a = _mm512_loadu_si512(src.add((y + 2 * k) * w) as *const __m512i);
-                let b = _mm512_loadu_si512(src.add((y + 2 * k + 1) * w) as *const __m512i);
+                let a = _mm512_loadu_si512(src.add((y + 2 * k) * w).cast::<__m512i>());
+                let b = _mm512_loadu_si512(src.add((y + 2 * k + 1) * w).cast::<__m512i>());
                 step(a, b, &mut lo, &mut hi, k);
             }
             emit_block::<MODE>(out, y, (h - y).min(rows_per), w, pack(lo, hi));
@@ -484,7 +495,7 @@ fn qpel_h_avx512(
             h,
             &QPEL_FILTERS[frac][..8],
             shift,
-        )
+        );
     }
 }
 
@@ -510,7 +521,7 @@ fn qpel_v_avx512(
             h,
             &QPEL_FILTERS[frac][..8],
             shift,
-        )
+        );
     }
 }
 

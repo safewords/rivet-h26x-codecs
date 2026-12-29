@@ -240,6 +240,8 @@ pub(crate) fn plane_sums<S: Sample>(
     w: usize,
     h: usize,
 ) -> PlaneSums {
+    const EXACT: u64 = 1 << 53;
+
     let m = (dist.wp_moments)(
         cur,
         cur_stride,
@@ -248,7 +250,6 @@ pub(crate) fn plane_sums<S: Sample>(
         w,
         h,
     );
-    const EXACT: u64 = 1 << 53;
     if [m.sr, m.sc, m.srr, m.src].iter().all(|&v| v < EXACT) {
         return PlaneSums {
             n: (w * h) as f64,
