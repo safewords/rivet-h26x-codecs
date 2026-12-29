@@ -328,6 +328,10 @@ pub struct Config {
     /// constraint on a rate, and there is no rate to constrain at a fixed
     /// quantiser. Asking for one anyway refuses by name.
     pub cpb_ms: u32,
+    /// H.265: the lowest `general_level_idc` to claim (thirty times the
+    /// level number), where the stream itself needs less; 0, the default,
+    /// claims what it needs. For a stream that continues another encoder's.
+    pub h265_level_at_least: u8,
     /// Constant bit rate: declare the buffer as `cbr_flag` 1 and keep the
     /// promise that makes, instead of the variable rate every buffered
     /// stream declares by default.
@@ -611,6 +615,7 @@ impl Default for Config {
             fps: 30,
             fps_den: 1,
             cpb_ms: 0,
+            h265_level_at_least: 0,
             cbr: false,
             aq_strength: 0.0,
             lookahead: 0,

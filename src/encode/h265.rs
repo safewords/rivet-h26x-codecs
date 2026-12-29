@@ -245,14 +245,20 @@ enum Inner {
     Eight(Core<u8>),
     /// 9 to 14 bits.
     Wide(Core<u16>),
+    /// Any depth, on a device.
+    #[cfg(feature = "gpu")]
+    Device(Box<crate::gpu::hevc::enc::DeviceEncoder>),
 }
 
-/// Run one expression against whichever width the encoder was built at.
+/// Run one expression against whichever width the encoder was built at, or
+/// another against the encoder on a device.
 macro_rules! with_core {
-    ($inner:expr, $e:ident => $body:expr) => {
+    ($inner:expr, $e:ident => $body:expr, $d:ident => $device:expr) => {
         match $inner {
             Inner::Eight($e) => $body,
             Inner::Wide($e) => $body,
+            #[cfg(feature = "gpu")]
+            Inner::Device($d) => $device,
         }
     };
 }
@@ -268,6 +274,8 @@ struct Core<S: Sample> {
     held: std::collections::BTreeMap<u64, Vec<S>>,
     /// Reconstructions in coding order, for the SELF check.
     recon: Vec<Vec<u8>>,
+    /// Whether `recon` is filled in.
+    keep_recon: bool,
     frame_bytes: usize,
     /// Display index of the next picture offered — an explicit counter, for
     /// the reason recorded on the H.264 encoder: `held` empties as pictures
@@ -422,7 +430,7 @@ struct Attempt<S: Sample> {
 
 /// The POC LSB width the SPS declares. Fixed and generous, as on the H.264
 /// side: a wrap that never happens is a class of bug that never happens.
-const LOG2_MAX_POC_LSB: u32 = 16;
+pub(crate) const LOG2_MAX_POC_LSB: u32 = 16;
 
 impl H265Encoder {
     /// Fails rather than starting if the configuration cannot produce a legal
@@ -443,10 +451,52 @@ impl H265Encoder {
         Ok(H265Encoder { inner })
     }
 
+    /// An encoder whose sample work (search, decisions, transforms,
+    /// reconstruction, filters) runs on `device`. The CPU plans, controls
+    /// the rate and writes the syntax, on [`Config::threads`] threads.
+    ///
+    /// The calls are [`H265Encoder::new`]'s, except that a picture's bytes
+    /// come up to four pictures later (the rest with
+    /// [`H265Encoder::flush`]) and that the reconstructions are only kept
+    /// on request ([`H265Encoder::keep_reconstructions`]). The bytes depend
+    /// on neither the threads nor the device.
+    ///
+    /// What the device cannot do ([`Error::Unsupported`], naming the
+    /// setting): anything but 4:2:0 at 8 to 10 bits, lossless, a declared
+    /// buffer, lookahead, adaptive quantisation, weighted prediction. The
+    /// settings of the software search (`max_cu_depth`, `inter_parts` and a
+    /// preset's tools) do not apply; `tree_lookahead` is taken as 0. Once the
+    /// device has failed every call gives [`Error::Device`].
+    #[cfg(feature = "gpu")]
+    pub fn with_device(cfg: Config, device: Box<dyn crate::gpu::device::Device>) -> Result<Self> {
+        let e = crate::gpu::hevc::enc::DeviceEncoder::new(cfg, device)?;
+        Ok(H265Encoder {
+            inner: Inner::Device(Box::new(e)),
+        })
+    }
+
+    /// What the device has been given to do; `None` without one.
+    #[cfg(feature = "gpu")]
+    pub fn device_stats(&self) -> Option<crate::gpu::hevc::enc::HevcEncoderDeviceStats> {
+        match &self.inner {
+            Inner::Device(d) => Some(d.stats()),
+            _ => None,
+        }
+    }
+
+    /// Whether [`H265Encoder::reconstructions`] gets the pictures coded from
+    /// now on. They are all held until the encoder is dropped, so whoever does
+    /// not read them should turn them off: a long stream is a lot of memory.
+    /// On without being asked for, except on a device, where each is a copy
+    /// out of the device's memory.
+    pub fn keep_reconstructions(&mut self, keep: bool) {
+        with_core!(&mut self.inner, e => e.keep_recon = keep, d => d.keep_shown = keep)
+    }
+
     /// How many bytes one source picture must be: one per sample at 8
     /// bits, two (little-endian) deeper.
     pub fn frame_bytes(&self) -> usize {
-        with_core!(&self.inner, e => e.frame_bytes)
+        with_core!(&self.inner, e => e.frame_bytes, d => d.frame_bytes)
     }
 
     /// What the rate controller achieved against what it was asked for,
@@ -459,7 +509,7 @@ impl H265Encoder {
     /// somewhere else is a second thing that can be wrong. The gate reads
     /// this line rather than doing the arithmetic itself.
     pub fn rate_report(&self) -> Option<(f64, f64)> {
-        with_core!(&self.inner, e => e.rate_report())
+        with_core!(&self.inner, e => e.rate_report(), d => d.rate_report())
     }
 
     /// How many extra codings the declared buffer cost: pictures that came
@@ -467,7 +517,7 @@ impl H265Encoder {
     /// quantiser. Zero when no buffer was declared, because then nothing
     /// can fail to fit.
     pub fn recodes(&self) -> u64 {
-        with_core!(&self.inner, e => e.recoded)
+        with_core!(&self.inner, e => e.recoded, _d => 0)
     }
 
     /// How many extra codings the rate controller's seed cost: the
@@ -475,7 +525,7 @@ impl H265Encoder {
     /// once when it was planned from a seed alone and missed its plan by
     /// far. At most two; zero without a lookahead.
     pub fn seed_recodes(&self) -> u64 {
-        with_core!(&self.inner, e => e.seed_recoded)
+        with_core!(&self.inner, e => e.seed_recoded, _d => 0)
     }
 
     /// The rate controller's model check: the mean distance, in quantiser
@@ -483,37 +533,37 @@ impl H265Encoder {
     /// what it cost — see `RateController::plan_error`. `None` at a
     /// constant quantiser, where nothing was planned.
     pub fn plan_error(&self) -> Option<f64> {
-        with_core!(&self.inner, e => e.plan_error())
+        with_core!(&self.inner, e => e.plan_error(), d => d.rc.as_ref()?.plan_error())
     }
 
     /// What the rate controller's insensitivity rule did — verdicts,
     /// probes, releases; see `RateController::insensitivity`. `None` at a
     /// constant quantiser.
     pub fn rate_insensitivity(&self) -> Option<Insensitivity> {
-        with_core!(&self.inner, e => e.rc.as_ref().map(RateController::insensitivity))
+        with_core!(&self.inner, e => e.rc.as_ref().map(RateController::insensitivity), d => d.rc.as_ref().map(RateController::insensitivity))
     }
 
     /// The reconstructions produced so far, in coding order, packed as
     /// the source pictures were handed in (see [`H265Encoder`]).
     pub fn reconstructions(&self) -> &[Vec<u8>] {
-        with_core!(&self.inner, e => &e.recon)
+        with_core!(&self.inner, e => &e.recon, d => &d.shown)
     }
 
     /// What the pictures coded so far were made of — see [`Census`]. A
     /// configuration row turns a code path on; this is what says whether
     /// the clip took it.
     pub fn census(&self) -> &Census {
-        with_core!(&self.inner, e => &e.census)
+        with_core!(&self.inner, e => &e.census, d => &d.census)
     }
 
     /// Offer the next picture in display order.
     pub fn push(&mut self, picture: &[u8]) -> Result<Vec<Access>> {
-        with_core!(&mut self.inner, e => e.push(picture))
+        with_core!(&mut self.inner, e => e.push(picture), d => d.push(picture))
     }
 
     /// Code everything still held back.
     pub fn flush(&mut self) -> Result<Vec<Access>> {
-        with_core!(&mut self.inner, e => e.flush())
+        with_core!(&mut self.inner, e => e.flush(), d => d.flush())
     }
 
     /// Make the next picture pushed an IDR, restarting the GOP there. See
@@ -529,7 +579,7 @@ impl H265Encoder {
             if e.forced_idr.back() != Some(&e.next_display) {
                 e.forced_idr.push_back(e.next_display);
             }
-        })
+        }, d => d.force_idr())
     }
 }
 
@@ -702,6 +752,7 @@ impl<S: Sample> Core<S> {
             cfg,
             held: std::collections::BTreeMap::new(),
             recon: Vec::new(),
+            keep_recon: true,
             frame_bytes: (luma + chroma) * S::BYTES,
             next_display: 0,
             offered: 0,
@@ -977,7 +1028,9 @@ impl<S: Sample> Core<S> {
     /// Keep what an attempt made: the reconstruction the SELF check reads,
     /// and the reference the next picture predicts from.
     fn commit(&mut self, c: &Coded, a: Attempt<S>, qp: u8) -> Access {
-        self.recon.push(a.rec);
+        if self.keep_recon {
+            self.recon.push(a.rec);
+        }
         self.last_qp = Some(qp);
         if c.kind != Kind::B {
             self.last_anchor_qp = Some(qp);
@@ -2487,7 +2540,7 @@ pub(crate) fn refs_kept(cfg: &Config) -> usize {
     (cfg.max_refs as usize).max(2 + layers)
 }
 
-fn pic_kind(kind: Kind) -> PicKind {
+pub(crate) fn pic_kind(kind: Kind) -> PicKind {
     match kind {
         Kind::Idr | Kind::I => PicKind::Intra,
         Kind::P => PicKind::Inter,
@@ -2811,7 +2864,7 @@ fn cu_want(
 /// and one while writing ([`write_tree`]) — and both must land on the same
 /// numbers; `settle` records what a decoder will hold and `spell` asserts
 /// the writer's view agrees.
-struct QgChain {
+pub(crate) struct QgChain {
     slice_qp: i32,
     bit_depth: u32,
     log2_ctb: u32,
@@ -2935,7 +2988,7 @@ impl QgChain {
 
 /// What the coding-tree walk needs to know about a coded unit, whatever
 /// its kind.
-trait CodedUnit {
+pub(crate) trait CodedUnit {
     fn qp_y(&self) -> i32;
     fn set_qp_y(&mut self, qp_y: i32);
     fn any_cbf(&self) -> bool;
@@ -3108,7 +3161,7 @@ fn settle_tree<D: CodedUnit>(
 /// `cu_skip_flag` for itself. In one slice and one tile the left and above
 /// neighbours of any unit inside the picture are already written, so
 /// availability is the picture edge.
-struct TreeCtx {
+pub(crate) struct TreeCtx {
     w4: usize,
     /// The coded picture size, where the reader's split inference begins.
     pic: (usize, usize),
@@ -3117,7 +3170,7 @@ struct TreeCtx {
 }
 
 impl TreeCtx {
-    fn new(g: &syn::Geometry) -> Self {
+    pub(crate) fn new(g: &syn::Geometry) -> Self {
         let (w4, h4) = (g.coded_width as usize / 4, g.coded_height as usize / 4);
         TreeCtx {
             w4,
@@ -3135,7 +3188,7 @@ impl TreeCtx {
 /// A leaf writer for [`write_tree`]: the unit, its left and above
 /// neighbours' `cu_skip_flag` where available, and the `CuQpDeltaVal` to
 /// spell in it.
-type LeafWriter<'a, E, D> =
+pub(crate) type LeafWriter<'a, E, D> =
     dyn FnMut(&mut E, &mut Contexts, &TreeCu<D>, Option<bool>, Option<bool>, Option<i32>) + 'a;
 
 /// Write one CTB's coding quadtree: every node's `split_cu_flag` in the
@@ -3145,7 +3198,7 @@ type LeafWriter<'a, E, D> =
 /// serialising encoder, or the estimator that carries the live pricing
 /// contexts along (the same context transitions, nothing written).
 #[allow(clippy::too_many_arguments)]
-fn write_tree<E: crate::cabac_enc::BinEnc, D: CodedUnit>(
+pub(crate) fn write_tree<E: crate::cabac_enc::BinEnc, D: CodedUnit>(
     e: &mut E,
     cx: &mut Contexts,
     ctu: &[TreeCu<D>],
@@ -3524,7 +3577,7 @@ fn model_bits<D>(cus: &[TreeCu<D>]) -> u64 {
 /// CTB per component and can turn any of them off there for free, by
 /// choosing `type_idx` 0; a cleared slice flag would instead forbid the
 /// choice picture-wide for one bit.
-fn sao_flags(sao: bool, cat: u32) -> Option<syn::SaoFlags> {
+pub(crate) fn sao_flags(sao: bool, cat: u32) -> Option<syn::SaoFlags> {
     sao.then(|| syn::SaoFlags {
         luma: true,
         chroma: (cat != 0).then_some(true),
@@ -3537,7 +3590,7 @@ fn sao_flags(sao: bool, cat: u32) -> Option<syn::SaoFlags> {
 /// building them from the very bytes the stream carries is what keeps the
 /// encoder's idea of the geometry and the decoder's identical.
 #[allow(clippy::too_many_arguments)]
-fn parsed_sets(
+pub(crate) fn parsed_sets(
     cfg: &Config,
     g: &syn::Geometry,
     qp: i32,
@@ -3569,7 +3622,7 @@ fn parsed_sets(
 /// Called at the top of every CTU, ahead of the coding quadtree, which is
 /// where `decode_ctu` reads it.
 #[allow(clippy::too_many_arguments)]
-fn write_sao_for(
+pub(crate) fn write_sao_for(
     e: &mut impl crate::cabac_enc::BinEnc,
     cx: &mut Contexts,
     plan: Option<&SaoPlan>,
@@ -3630,7 +3683,7 @@ fn write_sao_for(
 /// per-format cbf and residual shapes, which are the inter mirror of what
 /// `write_ctu_intra`'s unsplit branch spells.
 #[allow(clippy::too_many_arguments)]
-fn write_cu_inter(
+pub(crate) fn write_cu_inter(
     e: &mut impl crate::cabac_enc::BinEnc,
     cx: &mut Contexts,
     d: &InterCuDecision,
@@ -4167,7 +4220,7 @@ pub(crate) fn write_cu_intra_i(
 /// with `transquant_bypass_enabled_flag` clear (lossless inter refuses by
 /// name upstream), so the reader takes no such bin.
 #[allow(clippy::too_many_arguments)]
-fn write_cu_intra_in_p(
+pub(crate) fn write_cu_intra_in_p(
     e: &mut impl crate::cabac_enc::BinEnc,
     cx: &mut Contexts,
     d: &CuDecision,

@@ -46,6 +46,9 @@ use crate::h264::transform::Dequant;
 use crate::picture::ChromaFormat;
 use crate::sample::Sample;
 
+#[cfg(feature = "gpu")]
+pub(crate) mod device;
+
 /// The kernels and derived tables the transform paths run on, built once
 /// per encoder and shared by both entropy coders — and, beside them, the
 /// one coding-tool switch that has to reach every decision walk.
@@ -106,6 +109,11 @@ pub struct IntraTools<S: Sample> {
     /// picture that predicts from it, and its planes are a function of its
     /// samples alone ([`IntraTools::hpel_for`]).
     hpel_cache: std::sync::Mutex<Vec<(Recon<S>, std::sync::Arc<Hpel<S>>)>>,
+    /// The picture about to be written was coded on a device: the walks
+    /// decide nothing, and spell what it decided. Neither the source nor
+    /// any reconstruction is looked at then.
+    #[cfg(feature = "gpu")]
+    pub(crate) decided: Option<device::DevicePicture>,
 }
 
 impl<S: Sample> IntraTools<S> {
@@ -138,6 +146,8 @@ impl<S: Sample> IntraTools<S> {
             la_mvs: None,
             reference: true,
             hpel_cache: std::sync::Mutex::new(Vec::new()),
+            #[cfg(feature = "gpu")]
+            decided: None,
         }
     }
 
@@ -783,6 +793,10 @@ pub(crate) fn code_intra_picture<S: Sample>(
     live: Option<&std::cell::RefCell<[u8; 1024]>>,
     mut emit: impl FnMut(usize, usize, &MbDecision, bool) -> f64,
 ) -> PicMotion {
+    #[cfg(feature = "gpu")]
+    if let Some(d) = tools.decided.as_ref() {
+        return device::walk_intra(g, qp, d, emit);
+    }
     let pc = PicCoding::new(g, tools, qp, planes);
     let ctx = &pc.ctx;
     let (mbs_wide, mbs_high) = (pc.mbs_wide, pc.mbs_high);
@@ -940,6 +954,10 @@ pub(crate) fn code_p_picture<S: Sample>(
     live: Option<&std::cell::RefCell<[u8; 1024]>>,
     mut emit: impl FnMut(usize, usize, PMb<'_>, bool) -> f64,
 ) -> PicMotion {
+    #[cfg(feature = "gpu")]
+    if let Some(d) = tools.decided.as_ref() {
+        return device::walk_p(g, qp, d, emit);
+    }
     let pc = PicCoding::new(g, tools, qp, planes);
     let ctx = &pc.ctx;
     let (mbs_wide, mbs_high) = (pc.mbs_wide, pc.mbs_high);
@@ -1252,6 +1270,10 @@ pub(crate) fn code_b_picture<S: Sample>(
     live: Option<&std::cell::RefCell<[u8; 1024]>>,
     mut emit: impl FnMut(usize, usize, BMb<'_>, bool) -> f64,
 ) -> PicMotion {
+    #[cfg(feature = "gpu")]
+    if let Some(d) = tools.decided.as_ref() {
+        return device::walk_b(g, qp, d, emit);
+    }
     let pc = PicCoding::new(g, tools, qp, planes);
     let ctx = &pc.ctx;
     let (mbs_wide, mbs_high) = (pc.mbs_wide, pc.mbs_high);

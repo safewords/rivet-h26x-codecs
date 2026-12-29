@@ -500,8 +500,9 @@ pub fn write_sps(
         ChromaFormat::Yuv444 => (1, 1),
     };
     let ch = if g.interlaced { 2 * ch } else { ch };
+    // A progressive picture's odd row or column is left in the window.
     debug_assert!(
-        (g.coded_height - g.height).is_multiple_of(ch),
+        !g.interlaced || (g.coded_height - g.height).is_multiple_of(ch),
         "the encoder refuses a height its crop unit cannot reach"
     );
     let right = (g.coded_width - g.width) / cw;

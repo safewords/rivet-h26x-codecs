@@ -617,6 +617,11 @@
 /// steady small error reads as nothing at all.
 const MAX_QP_STEP: i32 = 3;
 
+/// How much of the model's correction a late pick makes
+/// ([`RateController::pick_qp_late`]).
+#[cfg(feature = "gpu")]
+const LATE_GAIN: f64 = 0.5;
+
 /// How many pictures a bucket correction is spread over. Taking the whole
 /// error out of the next picture makes the controller oscillate — it
 /// overshoots, over-corrects, and rings.
@@ -1153,7 +1158,21 @@ pub struct RateController {
     plan_count: u64,
     /// See [`RateController::insensitivity`].
     insensitivity: Insensitivity,
+    /// Kinds and quantisers of the pictures between
+    /// [`RateController::take_pending`] and [`RateController::put_pending`],
+    /// oldest first.
+    #[cfg(feature = "gpu")]
+    flying: std::collections::VecDeque<(PicKind, u8)>,
+    /// The quantiser of the last picture of each kind given back, and
+    /// whether it was the kind's first.
+    #[cfg(feature = "gpu")]
+    accounted: [Option<(u8, bool)>; 3],
 }
+
+/// A pick whose picture is still being coded.
+#[cfg(feature = "gpu")]
+#[derive(Debug)]
+pub(crate) struct Pending((PicKind, u8, f64), f64);
 
 impl RateController {
     /// A controller for `bps` bits per second at `fps` pictures per second
@@ -1238,6 +1257,10 @@ impl RateController {
             plan_error: 0.0,
             plan_count: 0,
             insensitivity: Insensitivity::default(),
+            #[cfg(feature = "gpu")]
+            flying: Default::default(),
+            #[cfg(feature = "gpu")]
+            accounted: [None; 3],
         }
     }
 
@@ -1295,6 +1318,25 @@ impl RateController {
             self.budget = size * (1.0 - CBR_FULLNESS);
         }
         self
+    }
+
+    /// The pick just made, for an encoder that picks for the pictures after
+    /// this one before it knows this one's size. It gives it back
+    /// ([`RateController::put_pending`]) when it accounts for the picture.
+    #[cfg(feature = "gpu")]
+    pub(crate) fn take_pending(&mut self) -> Option<Pending> {
+        let p = self.pending.take()?;
+        self.flying.push_back((p.0, p.1));
+        Some(Pending(p, self.planned))
+    }
+
+    /// See [`RateController::take_pending`].
+    #[cfg(feature = "gpu")]
+    pub(crate) fn put_pending(&mut self, p: Pending) {
+        self.flying.pop_front();
+        let last = &mut self.accounted[p.0.0 as usize];
+        *last = Some((p.0.1, last.is_none()));
+        (self.pending, self.planned) = (Some(p.0), p.1);
     }
 
     /// The quantiser to try next after a picture came out at `actual` bits
@@ -1375,7 +1417,59 @@ impl RateController {
     /// cost of one and nothing in the window, which is the same
     /// arithmetic it has always been.
     pub fn pick_qp(&mut self, kind: PicKind) -> u8 {
+        #[cfg(feature = "gpu")]
+        if !self.flying.is_empty() {
+            return self.pick_qp_late(kind);
+        }
         self.pick_qp_ahead(kind, 1.0, &[])
+    }
+
+    /// [`RateController::pick_qp`] while other pictures are still being
+    /// coded, whose sizes will only be known later.
+    ///
+    /// They are taken to spend what the model says they will; without that
+    /// each of them makes the same correction again. And the quantiser moves
+    /// from the last one *accounted for*, not the last one picked, by
+    /// [`LATE_GAIN`] of what the model asks: content whose bits answer the
+    /// quantiser more steeply than the law says would otherwise be
+    /// overcorrected, seen late, and overcorrected back.
+    #[cfg(feature = "gpu")]
+    fn pick_qp_late(&mut self, kind: PicKind) -> u8 {
+        let i = kind as usize;
+        let c = self.complexity[i];
+        let spent: f64 = self
+            .flying
+            .iter()
+            .map(|&(k, qp)| {
+                self.complexity[k as usize].k * 2f64.powf(-f64::from(qp) / 6.0) - self.per_picture
+            })
+            .sum();
+        self.budget -= spent;
+        let target = self.target_for(kind);
+        self.budget += spent;
+        let want = 6.0 * (c.k / target).log2();
+        let qp = match self.accounted[i] {
+            Some((from, first)) => {
+                let step = if first { MAX_FIRST_STEP } else { MAX_QP_STEP };
+                let step = f64::from(step);
+                let move_by = (want - f64::from(from)) * LATE_GAIN;
+                f64::from(from) + move_by.clamp(-step, step)
+            }
+            None => want,
+        };
+        let mut qp = qp.round().clamp(QP_MIN as f64, QP_MAX as f64) as u8;
+        // As the picks above: content that does not answer is held.
+        if let Response::Confirm { floor, .. } | Response::Insensitive { floor, .. } = c.response {
+            qp = qp.max(floor);
+        }
+        self.last_any[i] = Some(qp);
+        if c.observed {
+            self.last_informed[i] = Some(qp);
+        }
+        self.pending = Some((kind, qp, 1.0));
+        self.pending_seeded = false;
+        self.planned = target;
+        qp
     }
 
     /// The bits this picture is aiming for under lookahead: its share of
@@ -1730,6 +1824,10 @@ impl RateController {
             plan_error: self.plan_error,
             plan_count: self.plan_count,
             insensitivity: self.insensitivity,
+            #[cfg(feature = "gpu")]
+            flying: self.flying.clone(),
+            #[cfg(feature = "gpu")]
+            accounted: self.accounted,
         }
     }
 

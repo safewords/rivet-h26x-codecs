@@ -12,6 +12,7 @@
 
 mod driver;
 mod edges;
+pub(crate) mod enc;
 pub(crate) mod kernels;
 mod record;
 #[cfg(test)]
@@ -40,6 +41,8 @@ macro_rules! host_kernels {
         )*
     };
 }
+
+pub(crate) use host_kernels;
 
 /// The launchable kernels.
 pub(crate) mod table {

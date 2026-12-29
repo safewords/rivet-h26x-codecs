@@ -2158,7 +2158,7 @@ dec.flush()?;                                    // drain the reorder buffer
 
 With the feature `gpu`, `HevcDecoder::with_device` keeps the parsing on the CPU
 and reconstructs H.265 pictures (8 to 12 bits) as kernels on a GPU's general
-cores, or on CPU threads that pose as one. It has not run on a real card yet;
+cores, or on CPU threads that pose as one. It has run on three NVIDIA cards;
 [docs/gpu-hevc.md](docs/gpu-hevc.md) says how it works, what it refuses and
 what was checked.
 
@@ -2177,6 +2177,13 @@ With the feature `gpu`, `H264Decoder::with_device` and
 `HevcDecoder::with_device` make the samples on a GPU (CUDA cores in rivet) and
 leave only the syntax to the CPU: see [`docs/gpu-h264.md`](docs/gpu-h264.md)
 and [`docs/gpu-hevc.md`](docs/gpu-hevc.md).
+
+`H264Encoder::with_device` and `H265Encoder::with_device` do the same for
+encoding: motion search, decisions, transforms, reconstruction and the loop
+filters on the device, rate control and entropy coding on the CPU. See
+[`docs/gpu-h264-encode.md`](docs/gpu-h264-encode.md) and
+[`docs/gpu-hevc-encode.md`](docs/gpu-hevc-encode.md). Both have run on
+three NVIDIA cards, byte for byte as on the CPU.
 
 ## License
 

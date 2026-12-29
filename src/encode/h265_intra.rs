@@ -1813,7 +1813,7 @@ fn mpm_candidates(
 
 /// The candidate-list formula of 8.4.2 given the two neighbour modes —
 /// split out pure so the syntax round-trip can be tested over every pair.
-fn mpm_from_pair(a: u32, b: u32) -> [u32; 3] {
+pub(crate) fn mpm_from_pair(a: u32, b: u32) -> [u32; 3] {
     if a == b {
         if a < 2 {
             [0, 1, 26]
@@ -1836,7 +1836,7 @@ fn mpm_from_pair(a: u32, b: u32) -> [u32; 3] {
 /// The remainder is the mode's rank once the candidates are removed from
 /// the numbering — the inverse of the decoder's sorted-bump loop, which a
 /// test round-trips against.
-fn as_syntax(mode: u8, cands: [u32; 3]) -> LumaModeSyntax {
+pub(crate) fn as_syntax(mode: u8, cands: [u32; 3]) -> LumaModeSyntax {
     if let Some(i) = cands.iter().position(|&c| c == mode as u32) {
         return LumaModeSyntax {
             prev_flag: true,
