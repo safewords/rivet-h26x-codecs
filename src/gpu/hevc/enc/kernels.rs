@@ -1,7 +1,7 @@
 //! The H.265 encoder's kernels: what one work item does, and what it reads
 //! and writes.
 //!
-//! Built natively and, by rivet's `cuda-kernels` crate, for an NVIDIA card,
+//! Built natively and, by `rivet-kernels`, for the cards,
 //! like the decoder's (`hevc_dec`), whose helpers these call wherever a
 //! decoder would do the same: `core` only, no item depending on another of
 //! its launch, no panic left after optimisation.
@@ -16,7 +16,7 @@
 use super::hevc_dec;
 use super::hevc_dec::{HevcPicture, HevcSao};
 
-// (The paths are spelled out because `cuda-kernels` includes this file under
+// (The paths are spelled out because `rivet-kernels` includes this file under
 // another name, and the default ones would depend on it.)
 #[path = "kernels/cost.rs"]
 pub(crate) mod cost;

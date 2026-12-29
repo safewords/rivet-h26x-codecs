@@ -2,7 +2,7 @@
 //! of a picture, and the commands it reads.
 //!
 //! The same file is built natively (for [`HostDevice`] and the tests) and
-//! by rivet's `cuda-kernels` crate for an NVIDIA card, so it is `core` only
+//! by `rivet-kernels` for the cards, so it is `core` only
 //! and names nothing outside itself. No item of a launch depends on another
 //! item of the same launch.
 //!
