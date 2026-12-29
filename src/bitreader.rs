@@ -41,7 +41,7 @@ impl<'a> BitReader<'a> {
         let stop_bit = if last == 0 {
             u64::MAX
         } else {
-            (last as u64) * 8 - 1 - data[last - 1].trailing_zeros() as u64
+            (last as u64) * 8 - 1 - u64::from(data[last - 1].trailing_zeros())
         };
         Self {
             data,
@@ -61,7 +61,7 @@ impl<'a> BitReader<'a> {
     /// Bits consumed so far.
     #[inline(always)]
     pub fn position(&self) -> u64 {
-        (self.pos as u64) * 8 - self.bits as u64
+        (self.pos as u64) * 8 - u64::from(self.bits)
     }
 
     /// Whether any read went past the end (or met a malformed code).
@@ -100,7 +100,7 @@ impl<'a> BitReader<'a> {
                 self.pos += 1;
                 0
             };
-            self.cache |= (byte as u64) << (56 - self.bits);
+            self.cache |= u64::from(byte) << (56 - self.bits);
             self.bits += 8;
         }
     }
@@ -185,13 +185,13 @@ impl<'a> BitReader<'a> {
         // Skip the zeros and the terminating one, then read `zeros` bits.
         self.skip(zeros + 1);
         let suffix = self.bits(zeros);
-        ((1u64 << zeros) - 1 + suffix as u64) as u32
+        ((1u64 << zeros) - 1 + u64::from(suffix)) as u32
     }
 
     /// Exp-Golomb `se(v)`.
     #[inline]
     pub fn se(&mut self) -> i32 {
-        let k = self.ue() as u64;
+        let k = u64::from(self.ue());
         if k & 1 == 1 {
             k.div_ceil(2) as i32
         } else {

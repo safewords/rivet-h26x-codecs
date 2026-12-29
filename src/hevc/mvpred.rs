@@ -6,6 +6,10 @@ use super::frame::{Frame, MotionInfo, Mv, Sample};
 use super::pic::{AvailCtx, PicInfo};
 
 /// The reference pictures of the current slice, as the predictor needs them.
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "variables of the slice, each by itself"
+)]
 pub struct RefCtx<'a, S: Sample = u16> {
     /// POC of `RefPicListX[i]`.
     pub pocs: [Vec<i32>; 2],
@@ -131,16 +135,16 @@ fn collocated_mv<S: Sample>(
     }
     // The collocated block's reference: `col.poc - refPOC` is what it stored.
     let (mv_col, col_poc_diff, ref_lt_col) = if !m.uses(0) {
-        (m.mv[1], m.ref_delta[1] as i32, m.long_term(1))
+        (m.mv[1], i32::from(m.ref_delta[1]), m.long_term(1))
     } else if !m.uses(1) {
-        (m.mv[0], m.ref_delta[0] as i32, m.long_term(0))
+        (m.mv[0], i32::from(m.ref_delta[0]), m.long_term(0))
     } else {
         let n = if refs.no_backward_pred {
             list
         } else {
             refs.collocated_list_n()
         };
-        (m.mv[n], m.ref_delta[n] as i32, m.long_term(n))
+        (m.mv[n], i32::from(m.ref_delta[n]), m.long_term(n))
     };
     let cur_lt = cur_is_long_term(refs, list, ref_idx);
     if cur_lt != ref_lt_col {
@@ -158,7 +162,7 @@ fn collocated_mv<S: Sample>(
     let tx = (16384 + (td.abs() >> 1)) / td;
     let dsf = ((tb * tx + 32) >> 6).clamp(-4096, 4095);
     let scale = |v: i16| -> i16 {
-        let p = dsf * v as i32;
+        let p = dsf * i32::from(v);
         let s = if p < 0 { -1 } else { 1 };
         (s * ((p.abs() + 127) >> 8)).clamp(-32768, 32767) as i16
     };
@@ -167,9 +171,9 @@ fn collocated_mv<S: Sample>(
 
 impl<S: Sample> RefCtx<'_, S> {
     /// `collocated_from_l0_flag` as a list index N for the "both lists"
-    /// case: mvLNCol with N = collocated_from_l0_flag.
+    /// case: mvLNCol with N = `collocated_from_l0_flag`.
     fn collocated_list_n(&self) -> usize {
-        self.col_from_l0 as usize
+        usize::from(self.col_from_l0)
     }
 }
 
@@ -509,7 +513,7 @@ pub fn amvp<S: Sample>(
                 if target_lt {
                     return Some(mv);
                 }
-                let td = (m.ref_delta[l] as i32).clamp(-128, 127);
+                let td = i32::from(m.ref_delta[l]).clamp(-128, 127);
                 let tb = (refs.cur_poc - target_poc).clamp(-128, 127);
                 if td == 0 || td == tb {
                     return Some(mv);
@@ -517,7 +521,7 @@ pub fn amvp<S: Sample>(
                 let tx = (16384 + (td.abs() >> 1)) / td;
                 let dsf = ((tb * tx + 32) >> 6).clamp(-4096, 4095);
                 let sc = |v: i16| -> i16 {
-                    let p = dsf * v as i32;
+                    let p = dsf * i32::from(v);
                     let s = if p < 0 { -1 } else { 1 };
                     (s * ((p.abs() + 127) >> 8)).clamp(-32768, 32767) as i16
                 };

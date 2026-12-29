@@ -1,4 +1,4 @@
-//! NEON versions of the 16-bit-sample H.264 kernels (AArch64).
+//! NEON versions of the 16-bit-sample H.264 kernels (`AArch64`).
 //!
 //! Eight u16 lanes per vector and the arithmetic of
 //! [`super::h264_x86_128_u16`], whose documentation says why each kernel is
@@ -23,6 +23,10 @@
 
 #![cfg(target_arch = "aarch64")]
 
+#[allow(
+    clippy::wildcard_imports,
+    reason = "SIMD intrinsics are used by name throughout"
+)]
 use std::arch::aarch64::*;
 
 use super::h264::simd16::{DEEPEST, normal_in_range, strong_in_range, weights_in_range};
@@ -232,9 +236,9 @@ fn qpel<const XF: usize, const YF: usize>(
     }
     unsafe {
         if max <= 1023 {
-            qpel_narrow::<XF, YF>(dst, src, stride, w, h, max)
+            qpel_narrow::<XF, YF>(dst, src, stride, w, h, max);
         } else {
-            qpel_wide::<XF, YF>(dst, src, stride, w, h, max)
+            qpel_wide::<XF, YF>(dst, src, stride, w, h, max);
         }
     }
 }
@@ -247,7 +251,7 @@ unsafe fn qpel_narrow<const XF: usize, const YF: usize>(
     h: usize,
     max: i32,
 ) {
-    if matches!((XF, YF), (2, 2) | (2, 1) | (2, 3) | (1, 2) | (3, 2)) {
+    if matches!((XF, YF), (1..=3, 2) | (2, 1 | 3)) {
         return unsafe { qpel_centre_narrow::<XF, YF>(dst, src, stride, w, h, max) };
     }
     unsafe {
@@ -335,7 +339,7 @@ unsafe fn qpel_wide<const XF: usize, const YF: usize>(
     h: usize,
     max: i32,
 ) {
-    if matches!((XF, YF), (2, 2) | (2, 1) | (2, 3) | (1, 2) | (3, 2)) {
+    if matches!((XF, YF), (1..=3, 2) | (2, 1 | 3)) {
         return unsafe { qpel_centre_wide::<XF, YF>(dst, src, stride, w, h, max) };
     }
     unsafe {
@@ -1402,7 +1406,7 @@ mod tests {
         run(u16_sweep::h264_transforms);
     }
 
-    /// `H264Dsp::<u16>::new` takes the tier on every AArch64 CPU.
+    /// `H264Dsp::<u16>::new` takes the tier on every `AArch64` CPU.
     #[test]
     fn neon_u16_new_installs_the_tier() {
         let d = H264Dsp::<u16>::new(crate::dsp::Cpu::detect());

@@ -4,7 +4,7 @@
 //! Every kernel exists as a scalar reference implementation, and the hot ones
 //! also as SIMD: on x86-64 a ladder from SSE2 up through SSSE3, SSE4.1, AVX
 //! and AVX2, with AVX-512 over the top of AVX2 for the few shapes where
-//! 512-bit lanes pay for themselves, and on AArch64 NEON with the dot
+//! 512-bit lanes pay for themselves, and on `AArch64` NEON with the dot
 //! product extension above it. Which runs is decided once per process
 //! by [`Cpu::detect`] and threaded through as function pointers, the way
 //! libavcodec's `*dsp_init` tables work, so the decoders never branch on the
@@ -131,6 +131,7 @@ pub(crate) mod hevc_enc_wasm128;
 /// the difference it shows is mostly theirs. Naming one table isolates
 /// one step of the work. Read at table construction, which is once per
 /// encoder (or per picture in H.265), not per kernel.
+#[must_use]
 pub fn enc_simd_disabled(table: &str) -> bool {
     match std::env::var("H26X_ENC_NO_SIMD") {
         Ok(v) => v == "1" || v == "true" || v.split(',').any(|t| t.trim() == table),
@@ -140,6 +141,10 @@ pub fn enc_simd_disabled(table: &str) -> bool {
 
 /// What the running CPU can do, detected once.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "what a CPU can do, one flag per extension"
+)]
 pub struct Cpu {
     /// x86-64 with AVX2 (implies AVX / SSE4.1 / SSSE3).
     pub avx2: bool,
@@ -182,14 +187,14 @@ pub struct Cpu {
     /// `rung` can name it and `H26X_NO_SIMD=1` can still take it away, which
     /// is what makes the scalar reference reachable for comparison.
     pub simd128: bool,
-    /// AArch64 NEON (baseline on every AArch64 CPU).
+    /// `AArch64` NEON (baseline on every `AArch64` CPU).
     pub neon: bool,
-    /// AArch64 with the ARMv8.2-A dot product extension (`sdot` / `udot`):
+    /// `AArch64` with the ARMv8.2-A dot product extension (`sdot` / `udot`):
     /// four 8-bit products summed into a 32-bit lane, which is the shape of
     /// the byte-tap interpolation filters. Cortex-A75 and later, Apple A11
     /// and later — not an exotic target.
     pub dotprod: bool,
-    /// AArch64 with the ARMv8.6-A 8-bit matrix multiply extension (`usdot` /
+    /// `AArch64` with the ARMv8.6-A 8-bit matrix multiply extension (`usdot` /
     /// `usmmla`). Detected, but no kernel uses it yet: `neon_dotprod`'s
     /// module documentation says why it does not pay on these filters.
     pub i8mm: bool,
@@ -197,6 +202,7 @@ pub struct Cpu {
 
 impl Cpu {
     /// Detect the running CPU's SIMD extensions.
+    #[must_use]
     pub fn detect() -> Self {
         #[cfg(target_arch = "x86_64")]
         {
@@ -268,6 +274,7 @@ impl Cpu {
     /// Which rung a machine takes decides its speed by more than a factor of
     /// two, so a user who cannot ask which one they got cannot make sense of
     /// a measurement. `h26xdec --rung` prints this.
+    #[must_use]
     pub fn rung(&self) -> &'static str {
         if self.simd128 {
             "SIMD128"
@@ -301,6 +308,7 @@ impl Cpu {
     /// bit-exactness on a machine whose CPU would otherwise always take the
     /// top one. An unrecognised value is ignored rather than silently
     /// downgrading.
+    #[must_use]
     pub fn detect_honouring_env() -> Self {
         if std::env::var_os("H26X_NO_SIMD").is_some_and(|v| v == "1" || v == "true") {
             return Self::SCALAR;
@@ -309,7 +317,7 @@ impl Cpu {
         // Each arm falls through the ones above it: capping at `ssse3` also
         // clears sse41, avx and avx2.
         match std::env::var("H26X_MAX_SIMD").as_deref() {
-            Ok("none") | Ok("scalar") => cpu = Self::SCALAR,
+            Ok("none" | "scalar") => cpu = Self::SCALAR,
             Ok("sse2") => {
                 cpu.avx512 = false;
                 cpu.avx512vnni = false;
@@ -325,7 +333,7 @@ impl Cpu {
                 cpu.avx = false;
                 cpu.sse41 = false;
             }
-            Ok("sse41") | Ok("sse4.1") => {
+            Ok("sse41" | "sse4.1") => {
                 cpu.avx512 = false;
                 cpu.avx512vnni = false;
                 cpu.avx2 = false;
@@ -349,6 +357,10 @@ impl Cpu {
                 cpu.dotprod = false;
                 cpu.i8mm = false;
             }
+            #[allow(
+                clippy::match_same_arms,
+                reason = "the names that are known, and then any other"
+            )]
             _ => {}
         }
         cpu

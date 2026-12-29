@@ -55,6 +55,10 @@
 //! intermediate (`super::u16_sweep`).
 
 #![cfg(target_arch = "x86_64")]
+#![allow(
+    clippy::cast_ptr_alignment,
+    reason = "every load and store here is an unaligned one"
+)]
 
 use super::Cpu;
 use super::h264::H264Dsp;
@@ -147,21 +151,21 @@ macro_rules! kernels {
         #[target_feature(enable = $feat)]
         #[inline]
         unsafe fn load8(p: *const u16) -> __m128i {
-            unsafe { _mm_loadu_si128(p as *const __m128i) }
+            unsafe { _mm_loadu_si128(p.cast::<__m128i>()) }
         }
 
         /// Four samples at `p` in the low lanes, the high four zero.
         #[target_feature(enable = $feat)]
         #[inline]
         unsafe fn load4(p: *const u16) -> __m128i {
-            unsafe { _mm_loadl_epi64(p as *const __m128i) }
+            unsafe { _mm_loadl_epi64(p.cast::<__m128i>()) }
         }
 
         /// Store eight lanes as eight samples.
         #[target_feature(enable = $feat)]
         #[inline]
         unsafe fn store8(p: *mut u16, v: __m128i) {
-            unsafe { _mm_storeu_si128(p as *mut __m128i, v) }
+            unsafe { _mm_storeu_si128(p.cast::<__m128i>(), v) }
         }
 
         /// Store the first `n` (≤ 8) lanes of `v` as samples.
@@ -170,11 +174,11 @@ macro_rules! kernels {
         unsafe fn store_n(dst: *mut u16, v: __m128i, n: usize) {
             unsafe {
                 match n {
-                    8 => _mm_storeu_si128(dst as *mut __m128i, v),
-                    4 => _mm_storel_epi64(dst as *mut __m128i, v),
+                    8 => _mm_storeu_si128(dst.cast::<__m128i>(), v),
+                    4 => _mm_storel_epi64(dst.cast::<__m128i>(), v),
                     _ => {
                         let mut t = [0u16; 8];
-                        _mm_storeu_si128(t.as_mut_ptr() as *mut __m128i, v);
+                        _mm_storeu_si128(t.as_mut_ptr().cast::<__m128i>(), v);
                         std::ptr::copy_nonoverlapping(t.as_ptr(), dst, n);
                     }
                 }
@@ -191,7 +195,7 @@ macro_rules! kernels {
         /// A tap pair as one i32 lane, for `pmaddwd`.
         #[inline(always)]
         fn pair(a: i16, b: i16) -> i32 {
-            (a as u16 as i32) | ((b as u16 as i32) << 16)
+            i32::from(a as u16) | (i32::from(b as u16) << 16)
         }
 
         // ------------------------------------------------------------------
@@ -382,7 +386,7 @@ macro_rules! kernels {
             // The five positions whose vertical filter runs over horizontal
             // intermediates slide a window of them instead (see the 8-bit
             // file), which wants the loops the other way round.
-            if matches!((XF, YF), (2, 2) | (2, 1) | (2, 3) | (1, 2) | (3, 2)) {
+            if matches!((XF, YF), (1..=3, 2) | (2, 1 | 3)) {
                 return unsafe { qpel_centre_narrow::<XF, YF>(dst, src, stride, w, h, max) };
             }
             unsafe {
@@ -478,7 +482,7 @@ macro_rules! kernels {
             h: usize,
             max: i32,
         ) {
-            if matches!((XF, YF), (2, 2) | (2, 1) | (2, 3) | (1, 2) | (3, 2)) {
+            if matches!((XF, YF), (1..=3, 2) | (2, 1 | 3)) {
                 return unsafe { qpel_centre_wide::<XF, YF>(dst, src, stride, w, h, max) };
             }
             unsafe {
@@ -674,8 +678,8 @@ macro_rules! kernels {
                         }
                         8 => store8(d, load8(s)),
                         4 => std::ptr::write_unaligned(
-                            d as *mut u64,
-                            std::ptr::read_unaligned(s as *const u64),
+                            d.cast::<u64>(),
+                            std::ptr::read_unaligned(s.cast::<u64>()),
                         ),
                         _ => std::ptr::copy_nonoverlapping(s, d, w),
                     }
@@ -1441,15 +1445,15 @@ macro_rules! kernels {
                 // p0 and q0 of each row interleaved: one 32-bit lane a row.
                 let mut t = [0u32; 8];
                 _mm_storeu_si128(
-                    t.as_mut_ptr() as *mut __m128i,
+                    t.as_mut_ptr().cast::<__m128i>(),
                     _mm_unpacklo_epi16(v[1], v[2]),
                 );
                 _mm_storeu_si128(
-                    t.as_mut_ptr().add(4) as *mut __m128i,
+                    t.as_mut_ptr().add(4).cast::<__m128i>(),
                     _mm_unpackhi_epi16(v[1], v[2]),
                 );
                 for (i, pq) in t.iter().enumerate() {
-                    std::ptr::write_unaligned(data.add(i * stride).sub(1) as *mut u32, *pq);
+                    std::ptr::write_unaligned(data.add(i * stride).sub(1).cast::<u32>(), *pq);
                 }
             }
         }
@@ -1650,7 +1654,7 @@ macro_rules! kernels {
             unsafe {
                 let r = _mm_srai_epi32(_mm_add_epi32(v, _mm_set1_epi32(32)), 6);
                 let s = _mm_adds_epi16(load4(dst), _mm_packs_epi32(r, _mm_setzero_si128()));
-                _mm_storel_epi64(dst as *mut __m128i, clip(s, maxv));
+                _mm_storel_epi64(dst.cast::<__m128i>(), clip(s, maxv));
             }
         }
 
@@ -1803,7 +1807,7 @@ macro_rules! kernels {
         #[target_feature(enable = $feat)]
         unsafe fn idct4_add_impl(dst: *mut u16, stride: usize, c: &[i16; 16], max: i32) {
             unsafe {
-                let ld = |i: usize| sx16(_mm_loadl_epi64(c.as_ptr().add(4 * i) as *const __m128i));
+                let ld = |i: usize| sx16(_mm_loadl_epi64(c.as_ptr().add(4 * i).cast::<__m128i>()));
                 idct4_rows(
                     dst,
                     stride,
@@ -1826,7 +1830,7 @@ macro_rules! kernels {
             unsafe {
                 let mut rows = [[_mm_setzero_si128(); 2]; 8];
                 for (i, r) in rows.iter_mut().enumerate() {
-                    let v = _mm_loadu_si128(c.as_ptr().add(8 * i) as *const __m128i);
+                    let v = _mm_loadu_si128(c.as_ptr().add(8 * i).cast::<__m128i>());
                     *r = [sx16(v), sx16h(v)];
                 }
                 idct8_rows(dst, stride, &rows, _mm_set1_epi16(max as i16));
@@ -1861,7 +1865,7 @@ macro_rules! kernels {
                     let p = dst.add(i * stride);
                     if n == 4 {
                         _mm_storel_epi64(
-                            p as *mut __m128i,
+                            p.cast::<__m128i>(),
                             clip(_mm_adds_epi16(load4(p), v), maxv),
                         );
                     } else {
@@ -1894,10 +1898,10 @@ macro_rules! kernels {
                 }
                 let p = c.as_ptr();
                 let rows = [
-                    _mm_loadu_si128(p as *const __m128i),
-                    _mm_loadu_si128(p.add(4) as *const __m128i),
-                    _mm_loadu_si128(p.add(8) as *const __m128i),
-                    _mm_loadu_si128(p.add(12) as *const __m128i),
+                    _mm_loadu_si128(p.cast::<__m128i>()),
+                    _mm_loadu_si128(p.add(4).cast::<__m128i>()),
+                    _mm_loadu_si128(p.add(8).cast::<__m128i>()),
+                    _mm_loadu_si128(p.add(12).cast::<__m128i>()),
                 ];
                 // Any AC nonzero? Lane 0 of the first row masked out.
                 let ac = _mm_or_si128(
@@ -1932,12 +1936,12 @@ macro_rules! kernels {
                 let mut rows = [[_mm_setzero_si128(); 2]; 8];
                 let mut ac = _mm_andnot_si128(
                     _mm_setr_epi32(-1, 0, 0, 0),
-                    _mm_loadu_si128(p as *const __m128i),
+                    _mm_loadu_si128(p.cast::<__m128i>()),
                 );
                 for (i, r) in rows.iter_mut().enumerate() {
                     *r = [
-                        _mm_loadu_si128(p.add(8 * i) as *const __m128i),
-                        _mm_loadu_si128(p.add(8 * i + 4) as *const __m128i),
+                        _mm_loadu_si128(p.add(8 * i).cast::<__m128i>()),
+                        _mm_loadu_si128(p.add(8 * i + 4).cast::<__m128i>()),
                     ];
                     ac = _mm_or_si128(
                         ac,
@@ -2140,9 +2144,13 @@ pub(crate) mod tests {
     /// --ignored --nocapture` prints it. The two scalar rows are the
     /// same-table control.
     #[test]
-    #[ignore]
+    #[ignore = "a benchmark, which prints times"]
     fn kernel_bench() {
         use std::time::Instant;
+
+        type Call<'a> = &'a dyn Fn(&H264Dsp<u16>, &mut [u16]) -> u64;
+        const ROUNDS: usize = 7;
+
         let mut seed = 0xbe9c_u64;
         let mut lcg = move || {
             seed = seed
@@ -2162,63 +2170,62 @@ pub(crate) mod tests {
         let b: Vec<u16> = plane10[256..512].to_vec();
         let edge = 8 * 48 + 8;
         let tc0 = [2i16 << 2, 3 << 2, 4 << 2, 5 << 2];
-        type Call<'a> = &'a dyn Fn(&H264Dsp<u16>, &mut [u16]) -> u64;
         let families: [(&str, u32, Call); 14] = [
             ("qpel (2,2) 16x16 @10", 20_000, &|d, o| {
                 (d.qpel[10])(o, &plane10[3 * 64 + 3..], 64, 16, 16, 1023);
-                o[37] as u64
+                u64::from(o[37])
             }),
             ("qpel (1,0) 8x8 @10", 100_000, &|d, o| {
                 (d.qpel[1])(o, &plane10[3 * 64 + 3..], 64, 8, 8, 1023);
-                o[9] as u64
+                u64::from(o[9])
             }),
             ("qpel (2,2) 16x16 @12", 20_000, &|d, o| {
                 (d.qpel[10])(o, &plane12[3 * 64 + 3..], 64, 16, 16, 4095);
-                o[37] as u64
+                u64::from(o[37])
             }),
             ("qpel (1,0) 8x8 @12", 100_000, &|d, o| {
                 (d.qpel[1])(o, &plane12[3 * 64 + 3..], 64, 8, 8, 4095);
-                o[9] as u64
+                u64::from(o[9])
             }),
             ("chroma 8x8 (3,5) @10", 100_000, &|d, o| {
                 (d.chroma)(o, &plane10[5 * 64 + 5..], 64, 8, 8, 3, 5);
-                o[9] as u64
+                u64::from(o[9])
             }),
             ("chroma 8x8 (3,5) @12", 100_000, &|d, o| {
                 (d.chroma)(o, &plane12[5 * 64 + 5..], 64, 8, 8, 3, 5);
-                o[9] as u64
+                u64::from(o[9])
             }),
             ("avg 16x16", 100_000, &|d, o| {
                 (d.avg)(o, 16, &a, &b, 16, 16);
-                o[9] as u64
+                u64::from(o[9])
             }),
             ("weighted_bi 16x16 @10", 100_000, &|d, o| {
                 (d.weighted_bi)(o, 16, &a, &b, 16, 16, 5, 20, 44, 4, -4, 1023);
-                o[9] as u64
+                u64::from(o[9])
             }),
             ("deblock luma_v bS<4 @10", 100_000, &|d, o| {
                 (d.deblock_luma_v)(o, edge, 48, 40 << 2, 12 << 2, &tc0, 1023);
-                o[edge] as u64
+                u64::from(o[edge])
             }),
             ("deblock luma_h bS4 @10", 100_000, &|d, o| {
                 (d.deblock_luma_h_intra)(o, edge, 48, 40 << 2, 12 << 2, 1023);
-                o[edge] as u64
+                u64::from(o[edge])
             }),
             ("deblock chroma_v bS<4 @10", 100_000, &|d, o| {
                 (d.deblock_chroma_v)(o, edge, 48, 40 << 2, 12 << 2, &tc0, 1023);
-                o[edge] as u64
+                u64::from(o[edge])
             }),
             ("idct8 residual8 @10", 100_000, &|d, o| {
                 (d.residual8)(o, 48, &coefs, 1023);
-                o[9] as u64
+                u64::from(o[9])
             }),
             ("idct4 residual4 @10", 200_000, &|d, o| {
                 (d.residual4)(o, 48, &c4, NO_DC_BENCH, 1023);
-                o[9] as u64
+                u64::from(o[9])
             }),
             ("dc residual4 @10", 200_000, &|d, o| {
                 (d.idct4_dc_add)(o, 48, 300, 1023);
-                o[9] as u64
+                u64::from(o[9])
             }),
         ];
         let s = H264Dsp::<u16>::SCALAR;
@@ -2227,7 +2234,6 @@ pub(crate) mod tests {
         // Every table back to back within a round, seven rounds: whatever
         // else the machine does drifts across all of them, and the ratio to
         // scalar is taken per round and its median reported.
-        const ROUNDS: usize = 7;
         let median = |mut v: Vec<f64>| {
             v.sort_by(|a, b| a.total_cmp(b));
             v[v.len() / 2]

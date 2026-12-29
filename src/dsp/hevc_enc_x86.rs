@@ -35,6 +35,10 @@
 //! sign is put back with `(m ^ s) - s`.
 
 #![cfg(target_arch = "x86_64")]
+#![allow(
+    clippy::cast_ptr_alignment,
+    reason = "every load and store here is an unaligned one"
+)]
 
 use super::Cpu;
 // The pair tables are `hevc_enc`'s, built from the decoder's matrix and
@@ -86,12 +90,12 @@ macro_rules! kernels {
                             let te = _mm_set1_epi32((re.add(2 * q) as *const i32).read_unaligned());
                             let to = _mm_set1_epi32((ro.add(2 * q) as *const i32).read_unaligned());
                             let c0 =
-                                _mm_loadu_si128(table.add(q * 2 * N + 2 * j) as *const __m128i);
+                                _mm_loadu_si128(table.add(q * 2 * N + 2 * j).cast::<__m128i>());
                             e0 = _mm_add_epi32(e0, _mm_madd_epi16(c0, te));
                             o0 = _mm_add_epi32(o0, _mm_madd_epi16(c0, to));
                             if N > 4 {
                                 let c1 = _mm_loadu_si128(
-                                    table.add(q * 2 * N + 2 * j + 8) as *const __m128i
+                                    table.add(q * 2 * N + 2 * j + 8).cast::<__m128i>(),
                                 );
                                 e1 = _mm_add_epi32(e1, _mm_madd_epi16(c1, te));
                                 o1 = _mm_add_epi32(o1, _mm_madd_epi16(c1, to));
@@ -100,10 +104,10 @@ macro_rules! kernels {
                         let ve = _mm_packs_epi32(_mm_sra_epi32(e0, sh1), _mm_sra_epi32(e1, sh1));
                         let vo = _mm_packs_epi32(_mm_sra_epi32(o0, sh1), _mm_sra_epi32(o1, sh1));
                         let dst = inter.as_mut_ptr().add(p * 2 * N + 2 * j);
-                        _mm_storeu_si128(dst as *mut __m128i, _mm_unpacklo_epi16(ve, vo));
+                        _mm_storeu_si128(dst.cast::<__m128i>(), _mm_unpacklo_epi16(ve, vo));
                         if N > 4 {
                             _mm_storeu_si128(
-                                dst.add(8) as *mut __m128i,
+                                dst.add(8).cast::<__m128i>(),
                                 _mm_unpackhi_epi16(ve, vo),
                             );
                         }
@@ -116,18 +120,18 @@ macro_rules! kernels {
                         let (mut a0, mut a1) = (r2, r2);
                         for q in 0..np {
                             let c = _mm_set1_epi32(
-                                (table.add(q * 2 * N + 2 * j) as *const i32).read_unaligned(),
+                                table.add(q * 2 * N + 2 * j).cast::<i32>().read_unaligned(),
                             );
                             let src = inter.as_ptr().add(q * 2 * N + 2 * x);
                             a0 = _mm_add_epi32(
                                 a0,
-                                _mm_madd_epi16(_mm_loadu_si128(src as *const __m128i), c),
+                                _mm_madd_epi16(_mm_loadu_si128(src.cast::<__m128i>()), c),
                             );
                             if N > 4 {
                                 a1 = _mm_add_epi32(
                                     a1,
                                     _mm_madd_epi16(
-                                        _mm_loadu_si128(src.add(8) as *const __m128i),
+                                        _mm_loadu_si128(src.add(8).cast::<__m128i>()),
                                         c,
                                     ),
                                 );
@@ -136,9 +140,9 @@ macro_rules! kernels {
                         let v = _mm_packs_epi32(_mm_sra_epi32(a0, sh2), _mm_sra_epi32(a1, sh2));
                         let dst = block.add(j * N + x);
                         if N > 4 {
-                            _mm_storeu_si128(dst as *mut __m128i, v);
+                            _mm_storeu_si128(dst.cast::<__m128i>(), v);
                         } else {
-                            _mm_storel_epi64(dst as *mut __m128i, v);
+                            _mm_storel_epi64(dst.cast::<__m128i>(), v);
                         }
                         x += 8;
                     }
@@ -185,7 +189,7 @@ macro_rules! kernels {
                 let mut nz = 0u32;
                 let mut i = 0;
                 while i < n2 {
-                    let c = _mm_loadu_si128(coeffs.add(i) as *const __m128i);
+                    let c = _mm_loadu_si128(coeffs.add(i).cast::<__m128i>());
                     let a = abs16(c);
                     let lo = _mm_mullo_epi16(a, vs);
                     let hi = _mm_mulhi_epu16(a, vs);
@@ -197,7 +201,7 @@ macro_rules! kernels {
                     let v0 = _mm_sub_epi32(_mm_xor_si128(m0, s0), s0);
                     let v1 = _mm_sub_epi32(_mm_xor_si128(m1, s1), s1);
                     let v = _mm_packs_epi32(v0, v1);
-                    _mm_storeu_si128(levels.add(i) as *mut __m128i, v);
+                    _mm_storeu_si128(levels.add(i).cast::<__m128i>(), v);
                     let z = _mm_movemask_epi8(_mm_cmpeq_epi16(v, zero)) as u32;
                     nz += 8 - z.count_ones() / 2;
                     i += 8;
@@ -260,6 +264,10 @@ pub(crate) mod avx {
 /// coefficients at a time. The 4- and 8-point transforms keep the [`avx`]
 /// kernels: their rows are one 128-bit vector already.
 pub(crate) mod avx2 {
+    #[allow(
+        clippy::wildcard_imports,
+        reason = "SIMD intrinsics are used by name throughout"
+    )]
     use std::arch::x86_64::*;
 
     use crate::dsp::hevc_enc::{HevcEncDsp, fdct_scalar, quant_scalar};
@@ -292,9 +300,9 @@ pub(crate) mod avx2 {
                     for q in 0..np {
                         let te = _mm256_set1_epi32((re.add(2 * q) as *const i32).read_unaligned());
                         let to = _mm256_set1_epi32((ro.add(2 * q) as *const i32).read_unaligned());
-                        let c0 = _mm256_loadu_si256(table.add(q * 2 * N + 2 * j) as *const __m256i);
+                        let c0 = _mm256_loadu_si256(table.add(q * 2 * N + 2 * j).cast::<__m256i>());
                         let c1 =
-                            _mm256_loadu_si256(table.add(q * 2 * N + 2 * j + 16) as *const __m256i);
+                            _mm256_loadu_si256(table.add(q * 2 * N + 2 * j + 16).cast::<__m256i>());
                         e0 = _mm256_add_epi32(e0, _mm256_madd_epi16(c0, te));
                         e1 = _mm256_add_epi32(e1, _mm256_madd_epi16(c1, te));
                         o0 = _mm256_add_epi32(o0, _mm256_madd_epi16(c0, to));
@@ -313,11 +321,11 @@ pub(crate) mod avx2 {
                     let hi = _mm256_unpackhi_epi16(ve, vo); // pairs j+4..j+8 | j+12..j+16
                     let dst = inter.as_mut_ptr().add(p * 2 * N + 2 * j);
                     _mm256_storeu_si256(
-                        dst as *mut __m256i,
+                        dst.cast::<__m256i>(),
                         _mm256_permute2x128_si256(lo, hi, 0x20),
                     );
                     _mm256_storeu_si256(
-                        dst.add(16) as *mut __m256i,
+                        dst.add(16).cast::<__m256i>(),
                         _mm256_permute2x128_si256(lo, hi, 0x31),
                     );
                     j += 16;
@@ -329,23 +337,23 @@ pub(crate) mod avx2 {
                     let (mut a0, mut a1) = (r2, r2);
                     for q in 0..np {
                         let c = _mm256_set1_epi32(
-                            (table.add(q * 2 * N + 2 * j) as *const i32).read_unaligned(),
+                            table.add(q * 2 * N + 2 * j).cast::<i32>().read_unaligned(),
                         );
                         let src = inter.as_ptr().add(q * 2 * N + 2 * x);
                         a0 = _mm256_add_epi32(
                             a0,
-                            _mm256_madd_epi16(_mm256_loadu_si256(src as *const __m256i), c),
+                            _mm256_madd_epi16(_mm256_loadu_si256(src.cast::<__m256i>()), c),
                         );
                         a1 = _mm256_add_epi32(
                             a1,
-                            _mm256_madd_epi16(_mm256_loadu_si256(src.add(16) as *const __m256i), c),
+                            _mm256_madd_epi16(_mm256_loadu_si256(src.add(16).cast::<__m256i>()), c),
                         );
                     }
                     let v = _mm256_permute4x64_epi64(
                         _mm256_packs_epi32(_mm256_sra_epi32(a0, sh2), _mm256_sra_epi32(a1, sh2)),
                         0b11_01_10_00,
                     );
-                    _mm256_storeu_si256(block.add(j * N + x) as *mut __m256i, v);
+                    _mm256_storeu_si256(block.add(j * N + x).cast::<__m256i>(), v);
                     x += 16;
                 }
             }
@@ -380,7 +388,7 @@ pub(crate) mod avx2 {
             let mut nz = 0u32;
             let mut i = 0;
             while i < n2 {
-                let c = _mm256_loadu_si256(coeffs.add(i) as *const __m256i);
+                let c = _mm256_loadu_si256(coeffs.add(i).cast::<__m256i>());
                 let a = _mm256_abs_epi16(c);
                 let lo = _mm256_mullo_epi16(a, vs);
                 let hi = _mm256_mulhi_epu16(a, vs);
@@ -394,7 +402,7 @@ pub(crate) mod avx2 {
                 // unpack and packs both work per lane, so this comes back
                 // in the input order without a permute.
                 let v = _mm256_packs_epi32(v0, v1);
-                _mm256_storeu_si256(levels.add(i) as *mut __m256i, v);
+                _mm256_storeu_si256(levels.add(i).cast::<__m256i>(), v);
                 let z = _mm256_movemask_epi8(_mm256_cmpeq_epi16(v, zero)) as u32;
                 nz += 16 - z.count_ones() / 2;
                 i += 16;
@@ -591,7 +599,7 @@ mod tests {
 
     /// `cargo test --release hevc_enc_x86 -- --ignored --nocapture`.
     #[test]
-    #[ignore]
+    #[ignore = "a benchmark, which prints times"]
     fn kernel_bench() {
         use std::time::Instant;
         let s = HevcEncDsp::scalar();

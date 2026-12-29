@@ -1,4 +1,4 @@
-//! AArch64 NEON versions of the H.264 forward transforms and quantisers —
+//! `AArch64` NEON versions of the H.264 forward transforms and quantisers —
 //! [`super::h264_enc_x86`]'s 128-bit kernels, on the instructions this
 //! architecture has for them.
 //!
@@ -12,11 +12,15 @@
 //! a negative multiplier or offset, or a shift past 62, is the
 //! reference's.
 //!
-//! NEON is baseline on AArch64. Checked bit-exact by the tests below, which
+//! NEON is baseline on `AArch64`. Checked bit-exact by the tests below, which
 //! run under arm64 emulation (Docker) as well as on arm64 hardware.
 
 #![cfg(target_arch = "aarch64")]
 
+#[allow(
+    clippy::wildcard_imports,
+    reason = "SIMD intrinsics are used by name throughout"
+)]
 use std::arch::aarch64::*;
 
 use super::Cpu;
@@ -871,7 +875,7 @@ unsafe fn quant_impl(
 ) -> Option<u32> {
     unsafe {
         let off = vdupq_n_u64(offset as u64);
-        let sh = vdupq_n_s64(-(qbits as i64));
+        let sh = vdupq_n_s64(-i64::from(qbits));
         let mut signs = vdupq_n_s32(0);
         let mut zeros = vdupq_n_u32(0);
         let mut i = 0;
@@ -998,7 +1002,7 @@ mod tests {
         (*seed >> 33) as u32
     }
 
-    /// The NEON table. NEON is baseline on AArch64, so this cannot be
+    /// The NEON table. NEON is baseline on `AArch64`, so this cannot be
     /// vacuous on the architecture it compiles for.
     fn neon() -> H264EncDsp {
         let mut d = H264EncDsp::SCALAR;

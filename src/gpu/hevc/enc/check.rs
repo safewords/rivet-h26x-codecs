@@ -8,7 +8,10 @@
 
 use super::gpu::{Tail, cell_of, chroma_mode};
 use super::kernels::transform::{SCANS, scan_of};
-use super::kernels::*;
+use super::kernels::{
+    HevcEncUnit, HevcEncVector, INTER, INTRA, LONGEST, NO_REF, NXN, PACKED_QUARTERS, QUARTERS,
+    WHOLE, group_words,
+};
 use super::syntax::transform_log2;
 use crate::gpu::device::{DeviceError, DeviceResult};
 use crate::gpu::hevc::kernels::HevcSao;
@@ -188,7 +191,7 @@ fn unit_words(u: &HevcEncUnit, words: &[u16], mut at: usize) -> Option<usize> {
     for comp in 0..3 {
         let log2 = transform_log2(&u, head, comp);
         // How many blocks the component has.
-        let whole = u32::from(u.log2) - (comp != 0) as u32;
+        let whole = u32::from(u.log2) - u32::from(comp != 0);
         let count = 1usize << (2 * (whole - log2));
         let flags = head >> (4 * comp) & 15;
         if count < 4 && flags > 1 {
@@ -248,13 +251,13 @@ fn block_words(log2: u32, scan: u32, next: &mut impl FnMut() -> Option<u16>) -> 
             g.odd ^= level & 1 != 0;
         }
     }
-    let good = |g: &Group| g.some == 0 || hidden_sign_is_right(g, scan);
+    let good = |g: &Group| g.some == 0 || hidden_sign_is_right(*g, scan);
     groups[..runs].iter().all(good).then_some(())
 }
 
 /// The sign the writer leaves out has to be what a decoder makes of the
 /// parity of the levels (7.4.9.11).
-fn hidden_sign_is_right(g: &Group, scan: u32) -> bool {
+fn hidden_sign_is_right(g: Group, scan: u32) -> bool {
     let order = SCANS[scan as usize];
     let place = |i: u32| 1u16 << (order >> (4 * i) & 15);
     let mut there = (0..16).filter(|i| g.some & place(*i) != 0);

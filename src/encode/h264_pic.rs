@@ -56,6 +56,10 @@ pub(crate) mod device;
 /// Generic over the sample type, so an 8-bit encoder holds the 8-bit
 /// kernel tables (the SIMD tiers) and a deeper one the 16-bit tables —
 /// the decoder's own split, made once at construction.
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "tools and formats, switched one by one"
+)]
 pub struct IntraTools<S: Sample> {
     pub(crate) dsp: H264Dsp<S>,
     pub(crate) enc: H264EncDsp,
@@ -123,6 +127,7 @@ impl<S: Sample> IntraTools<S> {
     /// matrices, which makes flat the lists a decoder will derive — and
     /// that is as true of the 8x8 lists as of the 4x4 ones, since the
     /// PPS declares `pic_scaling_matrix_present_flag` zero either way.
+    #[must_use]
     pub fn new(transform_8x8: bool, subparts: bool, bit_depth: u32) -> Self {
         let lists = ScalingLists {
             list4x4: [[16; 16]; 6],
@@ -191,7 +196,7 @@ impl<S: Sample> IntraTools<S> {
         field: bool,
     ) -> Option<[u8; 1024]> {
         (self.cabac && !field && self.analysis.is_some_and(|a| a.trellis))
-            .then(|| crate::h264::cabac_mb::CabacState::new(kind, 0, qp as i32).ctx)
+            .then(|| crate::h264::cabac_mb::CabacState::new(kind, 0, i32::from(qp)).ctx)
     }
 
     /// The same tools with adaptive quantisation at `strength` (0 off).
@@ -616,16 +621,16 @@ impl<'a, S: Sample> PicCoding<'a, S> {
         // scaling tables. The PPS writes both chroma QP offsets as zero,
         // and the chroma map clips at `-QpBdOffset_C` below (8.5.8).
         let bd_off = 6 * (g.bit_depth as i32 - 8);
-        let qpc = chroma_qp(qp as i32, 0, bd_off);
+        let qpc = chroma_qp(i32::from(qp), 0, bd_off);
         let ctx = IntraCtx {
             dsp: &tools.dsp,
             enc: &tools.enc,
             dist: &tools.dist,
             quant: &tools.quant,
             dequant: &tools.dequant,
-            qp: qp as i32,
+            qp: i32::from(qp),
             qpc: [qpc; 2],
-            qp_prime: qp as i32 + bd_off,
+            qp_prime: i32::from(qp) + bd_off,
             qpc_prime: [qpc + bd_off; 2],
             bit_depth: g.bit_depth,
             max: (1i32 << g.bit_depth) - 1,
@@ -880,8 +885,8 @@ pub(crate) fn code_intra_picture<S: Sample>(
                     [src_cb, src_cr],
                     pc.chroma_stride,
                     mb,
-                    &left_modes,
-                    &top_modes[mb_x],
+                    left_modes,
+                    top_modes[mb_x],
                 )
             };
             let q = chain.settle(
@@ -936,7 +941,7 @@ pub(crate) fn code_intra_picture<S: Sample>(
 ///   `MotionCache`, so there is no neighbour bookkeeping left to get
 ///   subtly wrong.
 /// - **Intra modes**: `Some(2)` for every available macroblock that is
-///   not `I_NxN` — skip and P_16x16 included — because that is the DC the
+///   not `I_NxN` — skip and `P_16x16` included — because that is the DC the
 ///   reader's mode prediction derives for them (8.3.1.1).
 /// - **The loop filter's inputs**, which are simply the `MbInfo` a
 ///   decoder would store, committed as each macroblock is coded and
@@ -1181,8 +1186,8 @@ pub(crate) fn code_p_picture<S: Sample>(
                                 [src_cb, src_cr],
                                 pc.chroma_stride,
                                 mb,
-                                &left_modes,
-                                &top_modes[mb_x],
+                                left_modes,
+                                top_modes[mb_x],
                             );
                             (&mut coded.0, coded.1)
                         }
@@ -1478,8 +1483,8 @@ pub(crate) fn code_b_picture<S: Sample>(
                             [src_cb, src_cr],
                             pc.chroma_stride,
                             mb,
-                            &left_modes,
-                            &top_modes[mb_x],
+                            left_modes,
+                            top_modes[mb_x],
                         );
                         (&mut coded.0, coded.1)
                     }
@@ -1543,7 +1548,7 @@ pub(crate) fn code_b_picture<S: Sample>(
             // its ref_idx and mvd contexts (src/h264/cabac_mb.rs), and
             // what `derive` stores (src/h264/recon.rs).
             let sub_direct = if dec.kind == BMbKind::B8x8 {
-                (0..4).map(|p| (dec.is_direct_part(p) as u8) << p).sum()
+                (0..4).map(|p| u8::from(dec.is_direct_part(p)) << p).sum()
             } else {
                 0
             };
@@ -1969,9 +1974,9 @@ impl<S: Sample> MbaffWalk<'_, '_, S> {
                     [cbs, crs],
                     cs,
                     avail,
-                    &left4,
-                    &top4,
-                    &left8,
+                    left4,
+                    top4,
+                    left8,
                 );
                 PairMb::Intra(commit_intra(
                     &mut self.pm,
@@ -2016,9 +2021,9 @@ impl<S: Sample> MbaffWalk<'_, '_, S> {
                             [cbs, crs],
                             cs,
                             avail,
-                            &left4,
-                            &top4,
-                            &left8,
+                            left4,
+                            top4,
+                            left8,
                         );
                         PairMb::PIntra(commit_intra(
                             &mut self.pm,
@@ -2105,9 +2110,9 @@ impl<S: Sample> MbaffWalk<'_, '_, S> {
                         [cbs, crs],
                         cs,
                         avail,
-                        &left4,
-                        &top4,
-                        &left8,
+                        left4,
+                        top4,
+                        left8,
                     );
                     PairMb::BIntra(commit_intra(
                         &mut self.pm,
@@ -2126,7 +2131,7 @@ impl<S: Sample> MbaffWalk<'_, '_, S> {
                     let mut rects = [(0usize, 0usize, 0usize, 0usize); 16];
                     let n = dec.rects(&mut rects);
                     let sub_direct = if dec.kind == BMbKind::B8x8 {
-                        (0..4).map(|p| (dec.is_direct_part(p) as u8) << p).sum()
+                        (0..4).map(|p| u8::from(dec.is_direct_part(p)) << p).sum()
                     } else {
                         0
                     };
@@ -2252,7 +2257,7 @@ pub(crate) fn code_mbaff_picture<S: Sample, W: PairWriter>(
                 walk.restore(&snap, x, pr);
                 walk.code_pair(x, pr, false)
             };
-            walk.pm.pairs[pair.field as usize] += 1;
+            walk.pm.pairs[usize::from(pair.field)] += 1;
             writer.write_pair(&pair, &walk.pm);
         }
     }

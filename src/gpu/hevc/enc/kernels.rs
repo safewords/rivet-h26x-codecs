@@ -447,6 +447,7 @@ impl Block {
 
 /// The items of a kernel that has one per block of each unit size.
 #[inline(always)]
+#[must_use]
 pub fn every_block(p: &HevcEncPicture) -> u32 {
     let of = |log2| blocks(p.pic.width[0], log2) * blocks(p.pic.height[0], log2);
     of(3) + of(4) + if p.pic.log2_ctb > 4 { of(5) } else { 0 }
@@ -472,6 +473,7 @@ pub(crate) fn block_of_all(p: &HevcEncPicture, item: u32) -> Option<Block> {
 /// The items of a kernel that has one per 8x8 luma samples for each unit
 /// size.
 #[inline(always)]
+#[must_use]
 pub fn every_tile(p: &HevcEncPicture) -> u32 {
     cells(p) * (p.pic.log2_ctb - 2)
 }

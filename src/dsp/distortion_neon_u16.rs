@@ -1,4 +1,4 @@
-//! AArch64 NEON versions of the distortion metrics for 16-bit samples — the
+//! `AArch64` NEON versions of the distortion metrics for 16-bit samples — the
 //! kernels of [`super::distortion_x86_u16`], exact for every `u16` input as
 //! those are, on the instructions this architecture has for them. Two of the
 //! three need none of the x86 file's folding tricks, because NEON widens:
@@ -19,6 +19,10 @@
 
 #![cfg(target_arch = "aarch64")]
 
+#[allow(
+    clippy::wildcard_imports,
+    reason = "SIMD intrinsics are used by name throughout"
+)]
 use std::arch::aarch64::*;
 
 use super::Cpu;

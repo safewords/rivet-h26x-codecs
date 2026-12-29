@@ -29,7 +29,7 @@ unsafe fn block_words(levels: *const i16, log2: u32, put: &mut impl FnMut(u16)) 
         let mut m = 0u16;
         let mut i = 0;
         while i < 16 {
-            m |= ((unsafe { *levels.add(16 * g + i) } != 0) as u16) << i;
+            m |= u16::from(unsafe { *levels.add(16 * g + i) } != 0) << i;
             i += 1;
         }
         m
@@ -39,7 +39,7 @@ unsafe fn block_words(levels: *const i16, log2: u32, put: &mut impl FnMut(u16)) 
         let mut which = 0u16;
         let mut i = 0;
         while i < 16 && 16 * w + i < groups {
-            which |= ((mask(16 * w + i) != 0) as u16) << i;
+            which |= u16::from(mask(16 * w + i) != 0) << i;
             i += 1;
         }
         put(which);
@@ -81,12 +81,12 @@ unsafe fn ctb_words(p: &HevcEncPicture, ctb: u32, put: &mut impl FnMut(u16)) {
         unsafe {
             let cell = (y >> 3) as usize * cells_wide(p) + (x >> 3) as usize;
             let u = &*p.units.add(cell);
-            let log2 = u.log2 as u32;
+            let log2 = u32::from(u.log2);
             let cbf = p.cbf.add(cell * CBF_CELL);
             let mut head = 0u16;
             let mut i = 0;
             while i < CBF_CELL {
-                head |= ((*cbf.add(i) != 0) as u16) << i;
+                head |= u16::from(*cbf.add(i) != 0) << i;
                 i += 1;
             }
             put(head
@@ -97,20 +97,20 @@ unsafe fn ctb_words(p: &HevcEncPicture, ctb: u32, put: &mut impl FnMut(u16)) {
                 });
             if u.kind == INTRA {
                 let (a, b, c, d) = (u.modes[0], u.modes[1], u.modes[2], u.modes[3]);
-                put(a as u16 | (b as u16) << 6 | (u.chroma as u16) << 12);
+                put(u16::from(a) | u16::from(b) << 6 | u16::from(u.chroma) << 12);
                 if u.shape == NXN {
-                    put(c as u16 | (d as u16) << 6);
+                    put(u16::from(c) | u16::from(d) << 6);
                 }
             }
             let at = place(log2_ctb, p.pic.ctbs_wide, x, y) as usize;
             let mut comp = 0;
             while comp < 3 {
-                let split = if comp == 0 {
+                let split = u32::from(if comp == 0 {
                     u.shape != WHOLE
                 } else {
                     u.shape != WHOLE && u.shape != NXN && log2 > 3
-                } as u32;
-                let size = log2 - split - (comp != 0) as u32;
+                });
+                let size = log2 - split - u32::from(comp != 0);
                 let at = at >> if comp == 0 { 0 } else { 2 };
                 let mut i = 0;
                 while i < 4 {

@@ -2,9 +2,9 @@
 //!
 //! Rust, no C, no system libraries, no build script: the software decode tier
 //! for the two codecs every camera, phone and broadcast chain emits. The SIMD
-//! kernels are intrinsics rather than assembly, with one exception — AArch64's
+//! kernels are intrinsics rather than assembly, with one exception — `AArch64`'s
 //! `sdot`, whose intrinsic is not on stable Rust yet, goes through an `asm!`
-//! wrapper (`dsp::neon_dotprod`, AArch64 only). Written from the
+//! wrapper (`dsp::neon_dotprod`, `AArch64` only). Written from the
 //! ITU-T specifications (H.264 and H.265, decoding processes in clauses 7–9)
 //! with libavcodec's decoder *architecture* as the model — parameter-set
 //! tables, a slice-driven decode loop over a decoded-picture buffer, entropy
@@ -37,7 +37,7 @@
 //! # Provenance
 //!
 //! This is not a translation of libavcodec's C (which is LGPL and could not be
-//! carried under this crate's license). The structure follows FFmpeg because
+//! carried under this crate's license). The structure follows `FFmpeg` because
 //! it is the right structure; the code follows the standard.
 
 #![warn(missing_docs)]

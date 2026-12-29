@@ -115,6 +115,10 @@ use crate::sample::Sample;
 ///   writer derives `split_transform_flag` from `split_tu`, `split_child`
 ///   and `nxn` against the SPS it wrote.
 #[derive(Clone)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "flags of the syntax, each coded by itself"
+)]
 pub struct CuDecision {
     /// log2 of the CU size this decision describes: 3, 4 or 5 — the CTB's,
     /// or smaller under the coding quadtree.
@@ -306,6 +310,7 @@ impl CuDecision {
     /// the CU's tree (`transform_unit`: the first unit with a coded luma
     /// or chroma cbf), and therefore whether the CU can carry a
     /// quantiser of its own at all.
+    #[must_use]
     pub fn any_cbf(&self) -> bool {
         self.cbf_luma.iter().any(|&f| f)
             || self.cbf_chroma.iter().any(|&f| f)
@@ -362,6 +367,10 @@ pub struct LumaModeSyntax {
 }
 
 /// Everything the mode decision needs that does not change per CTU.
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "tools of the search, switched one by one"
+)]
 pub struct IntraCtx<'a, S: Sample> {
     /// Decode-side kernels: the inverse transforms and residual add the
     /// reconstruction goes through.
@@ -499,6 +508,7 @@ impl<S: Sample> IntraPicture<S> {
     /// above. Kept as-is so existing callers stay source- and
     /// bit-identical; other chroma formats go through
     /// [`IntraPicture::new_with_chroma`].
+    #[must_use]
     pub fn new(width: usize, height: usize, log2_cu: u32, bit_depth: u32) -> Self {
         Self::new_with_chroma(width, height, log2_cu, bit_depth, ChromaFormat::Yuv420)
     }
@@ -506,6 +516,12 @@ impl<S: Sample> IntraPicture<S> {
     /// [`IntraPicture::new`] with the chroma format spelled out.
     /// Monochrome codes no chroma at all; formats this module does not
     /// model yet are refused by name rather than mis-coded.
+    ///
+    /// # Panics
+    ///
+    /// If `log2_cu` is outside 3..=5, or a side is not a whole number of minimum
+    /// coding blocks (8 samples).
+    #[must_use]
     pub fn new_with_chroma(
         width: usize,
         height: usize,
@@ -603,6 +619,7 @@ impl<S: Sample> IntraPicture<S> {
     /// The MPM candidate list for the prediction block at luma position
     /// `(xp, yp)` — exposed for a replaying test or writer that needs to
     /// re-derive what [`LumaModeSyntax`] indexes into.
+    #[must_use]
     pub fn mpm_list(&self, xp: usize, yp: usize) -> [u32; 3] {
         mpm_candidates(self.geo, &self.modes, None, xp, yp)
     }
@@ -1050,7 +1067,7 @@ pub(crate) fn restore4<T: Copy>(
 /// On a picture that may be predicted from (`free_to_trim` false), chroma
 /// is weighted by `2^((QpY - QpC) / 3)`, HM's chroma distortion weight: the
 /// squared ratio of the two quantisers' step sizes. It is 1 in 4:2:2 and
-/// 4:4:4, and in 4:2:0 below QP 30, where QpC is QpY. A reference's chroma
+/// 4:4:4, and in 4:2:0 below QP 30, where `QpC` is `QpY`. A reference's chroma
 /// error is carried on by the skip and merge units that predict from it,
 /// which code no chroma residual. Measured 2026-09-14, per-plane BD-rate
 /// against depth 0, mean of ten clips, IP: every plane gained at QP
@@ -1245,6 +1262,10 @@ pub(crate) fn code_cu_2nx2n_intra<S: Sample>(
         let lam = base_lambda(ctx.qp) * ssd_lambda_scale(ctx.bit_depth);
         let mut best = (f32::INFINITY, mode);
         for &(c, m) in top.iter().take(k) {
+            #[allow(
+                clippy::float_cmp,
+                reason = "`f32::MAX` marks an empty place, and is stored, not computed"
+            )]
             if c == f32::MAX {
                 break;
             }
@@ -1676,9 +1697,7 @@ pub(crate) fn luma_tbs(d: &CuDecision, x0: usize, y0: usize) -> Vec<(usize, usiz
         let h = 1usize << (d.log2_cu - 1);
         for (i, &deeper) in d.split_child.iter().enumerate() {
             let (tx, ty) = (x0 + (i & 1) * h, y0 + (i >> 1) * h);
-            if !deeper {
-                out.push((tx, ty, d.log2_cu - 1, d.cbf_luma[4 * i]));
-            } else {
+            if deeper {
                 let hh = h / 2;
                 for j in 0..4 {
                     out.push((
@@ -1688,6 +1707,8 @@ pub(crate) fn luma_tbs(d: &CuDecision, x0: usize, y0: usize) -> Vec<(usize, usiz
                         d.cbf_luma[4 * i + j],
                     ));
                 }
+            } else {
+                out.push((tx, ty, d.log2_cu - 1, d.cbf_luma[4 * i]));
             }
         }
     }
@@ -1804,7 +1825,7 @@ fn mpm_candidates(
         if is_above && (yn as usize) < (yp >> geo.log2_ctb) << geo.log2_ctb {
             return 1;
         }
-        modes[i] as u32
+        u32::from(modes[i])
     };
     let a = cand(xp as i32 - 1, yp as i32, false);
     let b = cand(xp as i32, yp as i32 - 1, true);
@@ -1837,14 +1858,14 @@ pub(crate) fn mpm_from_pair(a: u32, b: u32) -> [u32; 3] {
 /// the numbering — the inverse of the decoder's sorted-bump loop, which a
 /// test round-trips against.
 pub(crate) fn as_syntax(mode: u8, cands: [u32; 3]) -> LumaModeSyntax {
-    if let Some(i) = cands.iter().position(|&c| c == mode as u32) {
+    if let Some(i) = cands.iter().position(|&c| c == u32::from(mode)) {
         return LumaModeSyntax {
             prev_flag: true,
             mpm_idx: i as u8,
             rem: 0,
         };
     }
-    let below = cands.iter().filter(|&&c| c < mode as u32).count() as u8;
+    let below = cands.iter().filter(|&&c| c < u32::from(mode)).count() as u8;
     LumaModeSyntax {
         prev_flag: false,
         mpm_idx: 0,
@@ -1853,6 +1874,7 @@ pub(crate) fn as_syntax(mode: u8, cands: [u32; 3]) -> LumaModeSyntax {
 }
 
 /// How a candidate mode will be signalled, for the rate side of a cost.
+#[derive(Clone, Copy)]
 enum ModeSignal {
     /// Luma mode found in the MPM list at this index.
     LumaMpm(u8),
@@ -1942,10 +1964,9 @@ enum ModeSignal {
 fn mode_signalling_cost(qp: i32, signal: ModeSignal) -> f32 {
     let bins = match signal {
         ModeSignal::LumaMpm(0) => 2,
-        ModeSignal::LumaMpm(_) => 3,
+        ModeSignal::LumaMpm(_) | ModeSignal::ChromaExplicit => 3,
         ModeSignal::LumaEscape => 6,
         ModeSignal::ChromaDerived => 1,
-        ModeSignal::ChromaExplicit => 3,
     };
     satd_lambda(qp) * bins as f32
 }
@@ -2034,7 +2055,7 @@ fn lambda_bits(qp: i32, bins: u32, nz: u32) -> f32 {
 
 /// The signalling bins one child of a split CU costs with each
 /// structure, for the greedy per-child depth choice: its own split flag,
-/// its cbf_luma bins (one, or four leaves), and its chroma bins as this
+/// its `cbf_luma` bins (one, or four leaves), and its chroma bins as this
 /// geometry codes them — per leaf where chroma subdivides, at the child
 /// otherwise, doubled for 4:2:2 pairs. Exact syntax counts except that
 /// the parent-gate conditioning of chroma bins is ignored (counted as if
@@ -2043,16 +2064,16 @@ fn lambda_bits(qp: i32, bins: u32, nz: u32) -> f32 {
 fn child_structure_bins(cat: u32, log2_cu: u32, deeper: bool) -> u32 {
     let halves = if cat == 2 { 2 } else { 1 };
     let mut bins = 1; // the child's split_transform_flag
-    if !deeper {
-        bins += 1; // cbf_luma
-        if cat != 0 {
-            bins += halves;
-        }
-    } else {
+    if deeper {
         bins += 4; // cbf_luma per leaf
         if cat != 0 {
             let per_leaf = log2_cu - 2 > 2 || cat == 3;
             bins += if per_leaf { 4 * halves } else { halves };
+        }
+    } else {
+        bins += 1; // cbf_luma
+        if cat != 0 {
+            bins += halves;
         }
     }
     bins
@@ -2257,7 +2278,7 @@ fn search_luma_mode<S: Sample>(
                 x,
                 y,
                 n,
-                mode as u32,
+                u32::from(mode),
                 0,
                 true,
                 true,
@@ -2265,7 +2286,7 @@ fn search_luma_mode<S: Sample>(
                 ctx.strong_smoothing,
             );
             let satd = (ctx.dist.satd)(src, src_stride, &plane.data[off..], plane.stride, n, n);
-            let signal = match cands.iter().position(|&c| c == mode as u32) {
+            let signal = match cands.iter().position(|&c| c == u32::from(mode)) {
                 Some(i) => ModeSignal::LumaMpm(i as u8),
                 None => ModeSignal::LumaEscape,
             };
@@ -2399,7 +2420,7 @@ fn code_luma_tb<S: Sample>(
         x,
         y,
         n,
-        mode as u32,
+        u32::from(mode),
         0,
         true,
         true,
@@ -2554,7 +2575,9 @@ fn rdoq_trim<S: Sample>(
             e.fractional_bits() as f32
         };
         scratch[..n * n].copy_from_slice(&cand[..n * n]);
-        if !all_zero {
+        if all_zero {
+            scratch[..n * n].fill(0);
+        } else {
             scale_coefficients(
                 scratch,
                 log2,
@@ -2570,14 +2593,12 @@ fn rdoq_trim<S: Sample>(
             } else {
                 (ctx.dsp.idct[(log2 - 2) as usize])(scratch, bd_shift, n - 1, n - 1);
             }
-        } else {
-            scratch[..n * n].fill(0);
         }
         let mut ssd = 0f32;
         for yy in 0..n {
             for xx in 0..n {
                 let pred = plane.data[off + yy * stride + xx].to_i32();
-                let rec = (pred + scratch[yy * n + xx] as i32).clamp(0, max);
+                let rec = (pred + i32::from(scratch[yy * n + xx])).clamp(0, max);
                 let d = (src[yy * src_stride + xx].to_i32() - rec) as f32;
                 ssd += d * d;
             }
@@ -2731,7 +2752,7 @@ fn search_chroma_mode<S: Sample>(
             prepare(plane, sc, cx, cy, nc, ctx.bit_depth);
             let off = plane.offset(cx as isize, cy as isize);
             for syntax in 0..5u8 {
-                let mode = chroma_mode_for(geo.cat, syntax, luma0) as u32;
+                let mode = u32::from(chroma_mode_for(geo.cat, syntax, luma0));
                 predict_prepared(
                     ctx.dsp,
                     plane,
@@ -2762,7 +2783,7 @@ fn search_chroma_mode<S: Sample>(
         return (best.1, chroma_mode_for(geo.cat, best.1, luma0));
     }
     for syntax in 0..5u8 {
-        let mode = chroma_mode_for(geo.cat, syntax, luma0) as u32;
+        let mode = u32::from(chroma_mode_for(geo.cat, syntax, luma0));
         let mut satd = 0u32;
         for &(ax, ay) in &tbs[..ntb] {
             let (cx, cy) = (ax / sw, ay / sh);
@@ -2836,7 +2857,7 @@ fn code_chroma_tb<S: Sample>(
         cx,
         cy,
         nc,
-        mode as u32,
+        u32::from(mode),
         c_idx,
         geo.cat == 3,
         false,
@@ -2922,24 +2943,7 @@ fn code_child<S: Sample>(
     for s in 4 * i..4 * i + 4 {
         out.cbf_luma[s] = false;
     }
-    if !deeper {
-        let soff = (ty - y0) * y_stride + (tx - x0);
-        let nz = code_luma_tb(
-            ctx,
-            geo,
-            &mut recon.y,
-            sc,
-            tx,
-            ty,
-            log2_cu - 1,
-            mode,
-            &src_y[soff..],
-            y_stride,
-            &mut out.luma[i * q..(i + 1) * q],
-        );
-        out.cbf_luma[4 * i] = nz != 0;
-        nz_total += nz;
-    } else {
+    if deeper {
         let hh = h / 2;
         let qq = q / 4;
         for j in 0..4 {
@@ -2962,6 +2966,23 @@ fn code_child<S: Sample>(
             out.cbf_luma[4 * i + j] = nz != 0;
             nz_total += nz;
         }
+    } else {
+        let soff = (ty - y0) * y_stride + (tx - x0);
+        let nz = code_luma_tb(
+            ctx,
+            geo,
+            &mut recon.y,
+            sc,
+            tx,
+            ty,
+            log2_cu - 1,
+            mode,
+            &src_y[soff..],
+            y_stride,
+            &mut out.luma[i * q..(i + 1) * q],
+        );
+        out.cbf_luma[4 * i] = nz != 0;
+        nz_total += nz;
     }
 
     // Chroma, in the shape this geometry dictates (see the docs above).
@@ -2978,39 +2999,7 @@ fn code_child<S: Sample>(
                 out.cbf_chroma_leaf_bot[comp][s] = false;
             }
         }
-        if !per_leaf {
-            // Chroma once at the child's size: an unsplit child, or the
-            // blk_idx == 3 shape over 4x4 luma leaves.
-            let (tbs, ntb, log2c) = chroma_tbs(geo.cat, tx, ty, log2_cu - 1);
-            let qtb = 1usize << (2 * log2c);
-            for (comp, plane) in [&mut recon.cb, &mut recon.cr].into_iter().enumerate() {
-                let src = if comp == 0 { src_cb } else { src_cr };
-                for (k, &(ax, ay)) in tbs[..ntb].iter().enumerate() {
-                    let soff = (ay - y0) / sh * c_stride + (ax - x0) / sw;
-                    let base = i * ac4 + k * qtb;
-                    let nz = code_chroma_tb(
-                        ctx,
-                        geo,
-                        plane,
-                        sc,
-                        ax,
-                        ay,
-                        log2c,
-                        1 + comp,
-                        chroma_mode,
-                        &src[soff..],
-                        c_stride,
-                        &mut out.chroma[comp][base..base + qtb],
-                    );
-                    if k == 0 {
-                        out.cbf_chroma_tu[comp][i] = nz != 0;
-                    } else {
-                        out.cbf_chroma_tu_bot[comp][i] = nz != 0;
-                    }
-                    nz_total += nz;
-                }
-            }
-        } else {
+        if per_leaf {
             // Chroma per luma leaf; the child's own bin becomes the
             // depth-1 gate over its leaves' bins.
             let hh = h / 2;
@@ -3048,6 +3037,38 @@ fn code_child<S: Sample>(
                 }
                 out.cbf_chroma_tu[comp][i] = (4 * i..4 * i + 4)
                     .any(|s| out.cbf_chroma_leaf[comp][s] || out.cbf_chroma_leaf_bot[comp][s]);
+            }
+        } else {
+            // Chroma once at the child's size: an unsplit child, or the
+            // blk_idx == 3 shape over 4x4 luma leaves.
+            let (tbs, ntb, log2c) = chroma_tbs(geo.cat, tx, ty, log2_cu - 1);
+            let qtb = 1usize << (2 * log2c);
+            for (comp, plane) in [&mut recon.cb, &mut recon.cr].into_iter().enumerate() {
+                let src = if comp == 0 { src_cb } else { src_cr };
+                for (k, &(ax, ay)) in tbs[..ntb].iter().enumerate() {
+                    let soff = (ay - y0) / sh * c_stride + (ax - x0) / sw;
+                    let base = i * ac4 + k * qtb;
+                    let nz = code_chroma_tb(
+                        ctx,
+                        geo,
+                        plane,
+                        sc,
+                        ax,
+                        ay,
+                        log2c,
+                        1 + comp,
+                        chroma_mode,
+                        &src[soff..],
+                        c_stride,
+                        &mut out.chroma[comp][base..base + qtb],
+                    );
+                    if k == 0 {
+                        out.cbf_chroma_tu[comp][i] = nz != 0;
+                    } else {
+                        out.cbf_chroma_tu_bot[comp][i] = nz != 0;
+                    }
+                    nz_total += nz;
+                }
             }
         }
     }
@@ -3351,7 +3372,7 @@ mod tests {
 
     /// The quadtree's distortion weighs chroma by `2^((QpY - QpC) / 3)` on
     /// a picture that may be predicted from and counts it as it is on one
-    /// that never is — and the weight is exactly 1 wherever QpC is QpY:
+    /// that never is — and the weight is exactly 1 wherever `QpC` is `QpY`:
     /// 4:2:0 below QP 30, 4:2:2 and 4:4:4 at any QP.
     #[test]
     fn tree_distortion_weights_chroma_on_referenced_pictures_only() {
@@ -3489,7 +3510,7 @@ mod tests {
         }
         let mut sorted = cands;
         sorted.sort_unstable();
-        let mut m = s.rem as u32;
+        let mut m = u32::from(s.rem);
         for c in sorted {
             if m >= c {
                 m += 1;
@@ -3702,7 +3723,7 @@ mod tests {
                         // The decoder's loop, verbatim.
                         let mut sorted = cands;
                         sorted.sort_unstable();
-                        let mut m = s.rem as u32;
+                        let mut m = u32::from(s.rem);
                         for c in sorted {
                             if m >= c {
                                 m += 1;
@@ -3710,7 +3731,7 @@ mod tests {
                         }
                         m
                     };
-                    assert_eq!(back, mode as u32, "a={a} b={b} mode={mode}");
+                    assert_eq!(back, u32::from(mode), "a={a} b={b} mode={mode}");
                     assert!(s.prev_flag || s.rem < 32);
                 }
             }
@@ -3828,7 +3849,7 @@ mod tests {
             // one picture, so the replay covers split and unsplit CUs in
             // the same walk (at log2_cu 3 the split does not exist and
             // this is simply varied content).
-            let y = mixed_source(w, h, n, 0x5eed ^ ((log2_cu as u64) << 8) ^ qp as u64);
+            let y = mixed_source(w, h, n, 0x5eed ^ (u64::from(log2_cu) << 8) ^ qp as u64);
             let cbs = noise(w / 2, h / 2, 0xcb);
             let crs = noise(w / 2, h / 2, 0xc7);
             let (pic, decisions) =
@@ -3854,8 +3875,8 @@ mod tests {
                 let mut worst = 0i32;
                 for yy in 0..ph {
                     for xx in 0..pw {
-                        let d = plane.data[off + yy * plane.stride + xx] as i32
-                            - src[yy * pw + xx] as i32;
+                        let d = i32::from(plane.data[off + yy * plane.stride + xx])
+                            - i32::from(src[yy * pw + xx]);
                         worst = worst.max(d.abs());
                     }
                 }
@@ -3957,7 +3978,7 @@ mod tests {
         for log2_cu in 3..=5u32 {
             let n = 1usize << log2_cu;
             let (w, h) = (2 * n, 2 * n);
-            let y = noise(w, h, 99 + log2_cu as u64);
+            let y = noise(w, h, 99 + u64::from(log2_cu));
             let cbs = noise(w / 2, h / 2, 7);
             let crs = noise(w / 2, h / 2, 8);
             // The split trial runs. On uniform noise it loses — a spatial
@@ -4003,7 +4024,7 @@ mod tests {
             let ctx = kit.ctx(qp, false);
             let n = 1usize << log2_cu;
             let (w, h) = (4 * n, 2 * n);
-            let y = mixed_source(w, h, n, 0xcbf ^ log2_cu as u64);
+            let y = mixed_source(w, h, n, 0xcbf ^ u64::from(log2_cu));
             let cbs = noise(w / 2, h / 2, 1);
             let crs = noise(w / 2, h / 2, 2);
             let (_, decisions) =
@@ -4113,7 +4134,7 @@ mod tests {
             let ctx = kit.ctx(qp, false);
             let n = 1usize << log2_cu;
             let (w, h) = (4 * n, 2 * n);
-            let y = mixed_source(w, h, n, 0x400 ^ ((log2_cu as u64) << 8) ^ qp as u64);
+            let y = mixed_source(w, h, n, 0x400 ^ (u64::from(log2_cu) << 8) ^ qp as u64);
             let (pic, decisions) = code_picture(
                 &ctx,
                 w,
@@ -4148,7 +4169,8 @@ mod tests {
                         pb.data[ob + yy * pb.stride + xx],
                         "y ({xx},{yy}) log2_cu={log2_cu} qp={qp}"
                     );
-                    let dlt = pa.data[oa + yy * pa.stride + xx] as i32 - y[yy * w + xx] as i32;
+                    let dlt =
+                        i32::from(pa.data[oa + yy * pa.stride + xx]) - i32::from(y[yy * w + xx]);
                     worst = worst.max(dlt.abs());
                 }
             }
@@ -4167,7 +4189,7 @@ mod tests {
         for log2_cu in 3..=5u32 {
             let n = 1usize << log2_cu;
             let (w, h) = (2 * n, 2 * n);
-            let y = noise(w, h, 0x400b + log2_cu as u64);
+            let y = noise(w, h, 0x400b + u64::from(log2_cu));
             let (pic, _) = code_picture(
                 &ctx,
                 w,
@@ -4206,7 +4228,7 @@ mod tests {
             let ctx = kit.ctx(qp, false);
             let n = 1usize << log2_cu;
             let (w, h) = (4 * n, 2 * n);
-            let y = mixed_source(w, h, n, 0x422 ^ ((log2_cu as u64) << 8) ^ qp as u64);
+            let y = mixed_source(w, h, n, 0x422 ^ (u64::from(log2_cu) << 8) ^ qp as u64);
             let cbs = noise(w / 2, h, 0x422cb);
             let crs = noise(w / 2, h, 0x422c7);
             let (pic, decisions) =
@@ -4232,8 +4254,8 @@ mod tests {
                 let mut worst = 0i32;
                 for yy in 0..ph {
                     for xx in 0..pw {
-                        let d = plane.data[off + yy * plane.stride + xx] as i32
-                            - src[yy * pw + xx] as i32;
+                        let d = i32::from(plane.data[off + yy * plane.stride + xx])
+                            - i32::from(src[yy * pw + xx]);
                         worst = worst.max(d.abs());
                     }
                 }
@@ -4253,7 +4275,7 @@ mod tests {
         for log2_cu in 3..=5u32 {
             let n = 1usize << log2_cu;
             let (w, h) = (2 * n, 2 * n);
-            let y = noise(w, h, 0x422b + log2_cu as u64);
+            let y = noise(w, h, 0x422b + u64::from(log2_cu));
             let cbs = noise(w / 2, h, 0xb1);
             let crs = noise(w / 2, h, 0xb2);
             let (pic, _) =
@@ -4334,7 +4356,7 @@ mod tests {
             let ctx = kit.ctx(qp, false);
             let n = 1usize << log2_cu;
             let (w, h) = (4 * n, 2 * n);
-            let y = mixed_source(w, h, n, 0x422cbf ^ log2_cu as u64);
+            let y = mixed_source(w, h, n, 0x422cbf ^ u64::from(log2_cu));
             let cbs = noise(w / 2, h, 11);
             let crs = noise(w / 2, h, 12);
             let (_, decisions) =
@@ -4412,7 +4434,7 @@ mod tests {
             let ctx = kit.ctx(qp, false);
             let n = 1usize << log2_cu;
             let (w, h) = (4 * n, 2 * n);
-            let y = mixed_source(w, h, n, 0x444 ^ ((log2_cu as u64) << 8) ^ qp as u64);
+            let y = mixed_source(w, h, n, 0x444 ^ (u64::from(log2_cu) << 8) ^ qp as u64);
             let cbs = noise(w, h, 0x444cb);
             let crs = noise(w, h, 0x444c7);
             let (pic, decisions) =
@@ -4436,8 +4458,8 @@ mod tests {
                 let mut worst = 0i32;
                 for yy in 0..h {
                     for xx in 0..w {
-                        let d = plane.data[off + yy * plane.stride + xx] as i32
-                            - src[yy * w + xx] as i32;
+                        let d = i32::from(plane.data[off + yy * plane.stride + xx])
+                            - i32::from(src[yy * w + xx]);
                         worst = worst.max(d.abs());
                     }
                 }
@@ -4457,7 +4479,7 @@ mod tests {
         for log2_cu in 4..=5u32 {
             let n = 1usize << log2_cu;
             let (w, h) = (2 * n, 2 * n);
-            let y = noise(w, h, 0x444b + log2_cu as u64);
+            let y = noise(w, h, 0x444b + u64::from(log2_cu));
             let cbs = noise(w, h, 0xc1);
             let crs = noise(w, h, 0xc2);
             let (pic, _) =
@@ -4536,7 +4558,7 @@ mod tests {
         for log2_cu in 4..=5u32 {
             let n = 1usize << log2_cu;
             let (w, h) = (n, n);
-            let y = noise(w, h, 0x0451 + log2_cu as u64);
+            let y = noise(w, h, 0x0451 + u64::from(log2_cu));
             let c = vec![128u8; w * h / 4];
             let (_, decisions) =
                 code_picture(&ctx, w, h, log2_cu, 2, ChromaFormat::Yuv420, &y, &c, &c);
@@ -4566,7 +4588,7 @@ mod tests {
             let ctx = kit.ctx(qp, false);
             let n = 1usize << log2_cu;
             let (w, h) = (n, n);
-            let y = noise(w, h, 0xf0ced ^ ((log2_cu as u64) << 8) ^ qp as u64);
+            let y = noise(w, h, 0xf0ced ^ (u64::from(log2_cu) << 8) ^ qp as u64);
             let cbs = noise(w / 2, h / 2, 5);
             let crs = noise(w / 2, h / 2, 6);
             let mut pic = IntraPicture::<u8>::new(w, h, log2_cu, 8);
@@ -4679,7 +4701,7 @@ mod tests {
             let ctx = kit.ctx(qp, false);
             let n = 1usize << log2_cu;
             let (w, h) = (6 * n, 2 * n);
-            let y = mixed_source3(w, h, n, 0xdee9e4 ^ ((log2_cu as u64) << 8) ^ qp as u64);
+            let y = mixed_source3(w, h, n, 0xdee9e4 ^ (u64::from(log2_cu) << 8) ^ qp as u64);
             let cbs = noise(w / 2, h / 2, 41);
             let crs = noise(w / 2, h / 2, 42);
             let (pic, decisions) =
@@ -4712,8 +4734,8 @@ mod tests {
             let mut worst = 0i32;
             for yy in 0..h {
                 for xx in 0..w {
-                    let dd = pic.recon.y.data[off + yy * pic.recon.y.stride + xx] as i32
-                        - y[yy * w + xx] as i32;
+                    let dd = i32::from(pic.recon.y.data[off + yy * pic.recon.y.stride + xx])
+                        - i32::from(y[yy * w + xx]);
                     worst = worst.max(dd.abs());
                 }
             }
@@ -4733,10 +4755,10 @@ mod tests {
     /// children at both depths, and the replay must land byte-identical
     /// with the distortion bound holding. Runs the format sweep so the
     /// three depth-2 chroma shapes all occur: parent-level chroma under
-    /// 4x4 leaves at a 16 CTB in 4:2:0/4:2:2 (the blk_idx == 3 shape,
+    /// 4x4 leaves at a 16 CTB in 4:2:0/4:2:2 (the `blk_idx` == 3 shape,
     /// pair included), per-leaf chroma at a 32 CTB, per-leaf 4x4 chroma
     /// at 4:4:4. At the 16 CTB the subdivided children's luma leaves are
-    /// 4x4 — the DST, through the same path PART_NxN proved.
+    /// 4x4 — the DST, through the same path `PART_NxN` proved.
     #[test]
     fn a_forced_depth2_tree_replays_exactly() {
         let kit = Kit::new();
@@ -4758,7 +4780,7 @@ mod tests {
                 ChromaFormat::Yuv422 => (w / 2, h),
                 ChromaFormat::Yuv444 => (w, h),
             };
-            let y = noise(w, h, 0xdee2 ^ ((log2_cu as u64) << 8) ^ qp as u64);
+            let y = noise(w, h, 0xdee2 ^ (u64::from(log2_cu) << 8) ^ qp as u64);
             let cbs = noise(cw, chh, 21);
             let crs = noise(cw, chh, 22);
             let c_stride = cw.max(1);
@@ -4850,8 +4872,8 @@ mod tests {
             let mut worst = 0i32;
             for yy in 0..h {
                 for xx in 0..w {
-                    let dd = pic.recon.y.data[off + yy * pic.recon.y.stride + xx] as i32
-                        - y[yy * w + xx] as i32;
+                    let dd = i32::from(pic.recon.y.data[off + yy * pic.recon.y.stride + xx])
+                        - i32::from(y[yy * w + xx]);
                     worst = worst.max(dd.abs());
                 }
             }
@@ -4879,7 +4901,7 @@ mod tests {
                 ChromaFormat::Yuv422 => (w / 2, h),
                 _ => (w / 2, h / 2),
             };
-            let y = noise(w, h, 0xdee2b ^ log2_cu as u64);
+            let y = noise(w, h, 0xdee2b ^ u64::from(log2_cu));
             let cbs = noise(cw, chh, 31);
             let crs = noise(cw, chh, 32);
             let mut pic = IntraPicture::<u8>::new_with_chroma(w, h, log2_cu, 8, chroma);
@@ -4948,7 +4970,7 @@ mod tests {
         for log2_cu in 4..=5u32 {
             let n = 1usize << log2_cu;
             let (w, h) = (n, n);
-            let y = noise(w, h, 0x10551e55 + log2_cu as u64);
+            let y = noise(w, h, 0x10551e55 + u64::from(log2_cu));
             let cbs = noise(w / 2, h / 2, 3);
             let crs = noise(w / 2, h / 2, 4);
             let mut pic = IntraPicture::<u8>::new(w, h, log2_cu, 8);
@@ -5042,7 +5064,8 @@ mod tests {
                         let cands = mpm_candidates(geo, modes, None, px, py);
                         let mode = mode_from_syntax(d.luma_syntax[pb], cands);
                         assert_eq!(
-                            mode, d.luma_modes[pb] as u32,
+                            mode,
+                            u32::from(d.luma_modes[pb]),
                             "syntax and mode disagree at ({px},{py})"
                         );
                         fill_ref_avail(geo, &mut scratch.avail, px, py, 4, 1, 1);
@@ -5081,71 +5104,18 @@ mod tests {
                     let cands = mpm_candidates(geo, modes, None, x0, y0);
                     let mode = mode_from_syntax(d.luma_syntax[0], cands);
                     assert_eq!(
-                        mode, d.luma_modes[0] as u32,
+                        mode,
+                        u32::from(d.luma_modes[0]),
                         "syntax and mode disagree at ({x0},{y0})"
                     );
                     PicInfo::fill4(modes, geo.w4, x0, y0, n, n, mode as u8);
-                    if !d.split_tu {
-                        fill_ref_avail(geo, &mut scratch.avail, x0, y0, n, 1, 1);
-                        predict(
-                            ctx.dsp,
-                            &mut recon.y,
-                            scratch,
-                            x0,
-                            y0,
-                            n,
-                            mode,
-                            0,
-                            true,
-                            true,
-                            ctx.bit_depth,
-                            ctx.strong_smoothing,
-                        );
-                        add_tu(
-                            ctx,
-                            &mut recon.y,
-                            x0,
-                            y0,
-                            log2_cu,
-                            0,
-                            qp_y,
-                            d.bypass,
-                            &d.luma[..n * n],
-                        );
-                    } else {
+                    if d.split_tu {
                         // The tree walk, leaf by leaf in z-order, each TB
                         // predicted from the reconstruction as it stands.
                         let q = half * half;
                         for i in 0..4 {
                             let (tx, ty) = (x0 + (i & 1) * half, y0 + (i >> 1) * half);
-                            if !d.split_child[i] {
-                                fill_ref_avail(geo, &mut scratch.avail, tx, ty, half, 1, 1);
-                                predict(
-                                    ctx.dsp,
-                                    &mut recon.y,
-                                    scratch,
-                                    tx,
-                                    ty,
-                                    half,
-                                    mode,
-                                    0,
-                                    true,
-                                    true,
-                                    ctx.bit_depth,
-                                    ctx.strong_smoothing,
-                                );
-                                add_tu(
-                                    ctx,
-                                    &mut recon.y,
-                                    tx,
-                                    ty,
-                                    log2_cu - 1,
-                                    0,
-                                    qp_y,
-                                    d.bypass,
-                                    &d.luma[i * q..(i + 1) * q],
-                                );
-                            } else {
+                            if d.split_child[i] {
                                 let hh = half / 2;
                                 let qq = q / 4;
                                 for j in 0..4 {
@@ -5178,8 +5148,62 @@ mod tests {
                                         &d.luma[base..base + qq],
                                     );
                                 }
+                            } else {
+                                fill_ref_avail(geo, &mut scratch.avail, tx, ty, half, 1, 1);
+                                predict(
+                                    ctx.dsp,
+                                    &mut recon.y,
+                                    scratch,
+                                    tx,
+                                    ty,
+                                    half,
+                                    mode,
+                                    0,
+                                    true,
+                                    true,
+                                    ctx.bit_depth,
+                                    ctx.strong_smoothing,
+                                );
+                                add_tu(
+                                    ctx,
+                                    &mut recon.y,
+                                    tx,
+                                    ty,
+                                    log2_cu - 1,
+                                    0,
+                                    qp_y,
+                                    d.bypass,
+                                    &d.luma[i * q..(i + 1) * q],
+                                );
                             }
                         }
+                    } else {
+                        fill_ref_avail(geo, &mut scratch.avail, x0, y0, n, 1, 1);
+                        predict(
+                            ctx.dsp,
+                            &mut recon.y,
+                            scratch,
+                            x0,
+                            y0,
+                            n,
+                            mode,
+                            0,
+                            true,
+                            true,
+                            ctx.bit_depth,
+                            ctx.strong_smoothing,
+                        );
+                        add_tu(
+                            ctx,
+                            &mut recon.y,
+                            x0,
+                            y0,
+                            log2_cu,
+                            0,
+                            qp_y,
+                            d.bypass,
+                            &d.luma[..n * n],
+                        );
                     }
                 }
                 if geo.cat == 0 {
@@ -5206,7 +5230,7 @@ mod tests {
                                 px,
                                 py,
                                 4,
-                                mode as u32,
+                                u32::from(mode),
                                 1 + comp,
                                 true,
                                 false,
@@ -5240,15 +5264,11 @@ mod tests {
                 // (the blk_idx == 3 shape). Each TB predicted per-TB.
                 let ac4 = (n / sw) * (n / sh) / 4;
                 let mut holders: Vec<(usize, usize, u32, usize)> = Vec::new();
-                if !d.split_tu {
-                    holders.push((x0, y0, if d.nxn { 3 } else { log2_cu }, 0));
-                } else {
+                if d.split_tu {
                     for i in 0..4 {
                         let (tx, ty) = (x0 + (i & 1) * half, y0 + (i >> 1) * half);
                         let per_leaf = d.split_child[i] && (log2_cu - 2 > 2 || geo.cat == 3);
-                        if !per_leaf {
-                            holders.push((tx, ty, log2_cu - 1, i * ac4));
-                        } else {
+                        if per_leaf {
                             let hh = half / 2;
                             for j in 0..4 {
                                 holders.push((
@@ -5258,8 +5278,12 @@ mod tests {
                                     i * ac4 + j * (ac4 / 4),
                                 ));
                             }
+                        } else {
+                            holders.push((tx, ty, log2_cu - 1, i * ac4));
                         }
                     }
+                } else {
+                    holders.push((x0, y0, if d.nxn { 3 } else { log2_cu }, 0));
                 }
                 for &(lx, ly, llog2, lbase) in &holders {
                     let (tbs, ntb, log2c) = chroma_tbs(geo.cat, lx, ly, llog2);
@@ -5275,7 +5299,7 @@ mod tests {
                                 ax / sw,
                                 ay / sh,
                                 1 << log2c,
-                                mode as u32,
+                                u32::from(mode),
                                 1 + comp,
                                 geo.cat == 3,
                                 false,

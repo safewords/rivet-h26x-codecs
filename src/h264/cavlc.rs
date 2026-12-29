@@ -12,6 +12,7 @@ use super::mb::{
     SubMbShape,
 };
 use super::slice::SliceType;
+#[allow(clippy::wildcard_imports, reason = "the tables of 9.2, most of them")]
 use super::tables::*;
 
 /// A decoded VLC entry: `(code length, value)`; length 0 = invalid code.
@@ -79,7 +80,7 @@ fn build_table(entries: &mut [VlcEntry], bits: u32, len: u8, code: u32, a: u8, b
     if len == 0 {
         return;
     }
-    let shift = bits - len as u32;
+    let shift = bits - u32::from(len);
     let base = (code as usize) << shift;
     for i in 0..(1usize << shift) {
         entries[base + i] = VlcEntry { len, a, b };
@@ -98,7 +99,7 @@ fn tables() -> &'static VlcTables {
                 for t1 in 0..4 {
                     codes.push((
                         COEFF_TOKEN_LEN[cls][tc][t1],
-                        COEFF_TOKEN_BITS[cls][tc][t1] as u32,
+                        u32::from(COEFF_TOKEN_BITS[cls][tc][t1]),
                         tc as u8,
                         t1 as u8,
                     ));
@@ -114,7 +115,7 @@ fn tables() -> &'static VlcTables {
                 for t1 in 0..4 {
                     codes.push((
                         CHROMA_DC_COEFF_TOKEN_LEN[tc][t1],
-                        CHROMA_DC_COEFF_TOKEN_BITS[tc][t1] as u32,
+                        u32::from(CHROMA_DC_COEFF_TOKEN_BITS[tc][t1]),
                         tc as u8,
                         t1 as u8,
                     ));
@@ -131,7 +132,7 @@ fn tables() -> &'static VlcTables {
                 for t1 in 0..4 {
                     codes.push((
                         CHROMA422_DC_COEFF_TOKEN_LEN[tc][t1],
-                        CHROMA422_DC_COEFF_TOKEN_BITS[tc][t1] as u32,
+                        u32::from(CHROMA422_DC_COEFF_TOKEN_BITS[tc][t1]),
                         tc as u8,
                         t1 as u8,
                     ));
@@ -140,6 +141,7 @@ fn tables() -> &'static VlcTables {
             build_coeff_token(&mut tab, &mut coeff_token2, &codes);
             coeff_token.push(tab);
         }
+        #[allow(clippy::large_stack_arrays, reason = "the tables are built once")]
         let mut total_zeros = [[VlcEntry::default(); 512]; 15];
         for (tc1, tab) in total_zeros.iter_mut().enumerate() {
             for tz in 0..16 {
@@ -147,7 +149,7 @@ fn tables() -> &'static VlcTables {
                     tab,
                     9,
                     TOTAL_ZEROS_LEN[tc1][tz],
-                    TOTAL_ZEROS_BITS[tc1][tz] as u32,
+                    u32::from(TOTAL_ZEROS_BITS[tc1][tz]),
                     tz as u8,
                     0,
                 );
@@ -160,7 +162,7 @@ fn tables() -> &'static VlcTables {
                     tab,
                     9,
                     CHROMA_DC_TOTAL_ZEROS_LEN[tc1][tz],
-                    CHROMA_DC_TOTAL_ZEROS_BITS[tc1][tz] as u32,
+                    u32::from(CHROMA_DC_TOTAL_ZEROS_BITS[tc1][tz]),
                     tz as u8,
                     0,
                 );
@@ -173,7 +175,7 @@ fn tables() -> &'static VlcTables {
                     tab,
                     9,
                     CHROMA422_DC_TOTAL_ZEROS_LEN[tc1][tz],
-                    CHROMA422_DC_TOTAL_ZEROS_BITS[tc1][tz] as u32,
+                    u32::from(CHROMA422_DC_TOTAL_ZEROS_BITS[tc1][tz]),
                     tz as u8,
                     0,
                 );
@@ -186,7 +188,7 @@ fn tables() -> &'static VlcTables {
                     tab,
                     3,
                     RUN_BEFORE_LEN[zl1][rb],
-                    RUN_BEFORE_BITS[zl1][rb] as u32,
+                    u32::from(RUN_BEFORE_BITS[zl1][rb]),
                     rb as u8,
                     0,
                 );
@@ -217,10 +219,10 @@ fn read_coeff_token(r: &mut BitReader, t: &VlcTables, nc: i32) -> Result<(usize,
     };
     let bits = r.peek(16) as usize;
     let mut e = t.coeff_token[cls][bits >> 8];
-    let mut len = e.len as u32;
+    let mut len = u32::from(e.len);
     if e.len == ESCAPE {
         e = t.coeff_token2[e.a as usize][bits & 0xff];
-        len = 8 + e.len as u32;
+        len = 8 + u32::from(e.len);
     }
     if e.len == 0 {
         return Err(Error::bitstream("CAVLC: invalid coeff_token"));
@@ -301,6 +303,23 @@ fn residual_block_inner<const DQ: bool>(
     dq_table: &[i32],
     dq_shift: u32,
 ) -> Result<usize> {
+    // level_prefix: leading zeros before a one.
+    #[inline(always)]
+    fn level_prefix(r: &mut BitReader) -> Result<u32> {
+        let p = r.peek(32).leading_zeros();
+        if p >= 32 {
+            return Err(Error::bitstream("CAVLC: level_prefix runaway"));
+        }
+        r.skip(p + 1);
+        Ok(p)
+    }
+    // Sign from the parity of level_code: even is positive.
+    #[inline(always)]
+    fn signed(level_code: i32) -> i32 {
+        let mask = -(level_code & 1);
+        (((2 + level_code) >> 1) ^ mask) - mask
+    }
+
     // Write one level to its raster position, scaled when the block is.
     let put = |out: &mut [i32], idx: usize, level: i32| {
         out[idx] = if DQ {
@@ -330,27 +349,15 @@ fn residual_block_inner<const DQ: bool>(
         }
         i = trailing_ones;
     }
-    // level_prefix: leading zeros before a one.
-    #[inline(always)]
-    fn level_prefix(r: &mut BitReader) -> Result<u32> {
-        let p = r.peek(32).leading_zeros();
-        if p >= 32 {
-            return Err(Error::bitstream("CAVLC: level_prefix runaway"));
-        }
-        r.skip(p + 1);
-        Ok(p)
-    }
-    // Sign from the parity of level_code: even is positive.
-    #[inline(always)]
-    fn signed(level_code: i32) -> i32 {
-        let mask = -(level_code & 1);
-        (((2 + level_code) >> 1) ^ mask) - mask
-    }
     let mut suffix_length: usize;
     if i < total_coeff {
         // The first level.
         let prefix = level_prefix(r)?;
-        let sl0 = (total_coeff > 10 && trailing_ones < 3) as u32;
+        let sl0 = u32::from(total_coeff > 10 && trailing_ones < 3);
+        #[allow(
+            clippy::comparison_chain,
+            reason = "the cases of 9.2.2.1, in its order"
+        )]
         let mut level_code: i32 = if prefix < 14 {
             ((prefix << sl0) + if sl0 > 0 { r.bits(sl0) } else { 0 }) as i32
         } else if prefix == 14 {
@@ -378,7 +385,7 @@ fn residual_block_inner<const DQ: bool>(
             // suffixLength 0 -> 1, then the usual growth (magnitude > 3 -> 2).
             if v.unsigned_abs() > 3 { 2 } else { 1 }
         } else {
-            1 + (v.unsigned_abs() > 3) as usize
+            1 + usize::from(v.unsigned_abs() > 3)
         };
         // The remaining levels: suffixLength >= 1.
         while i < total_coeff {
@@ -415,7 +422,7 @@ fn residual_block_inner<const DQ: bool>(
         if e.len == 0 {
             return Err(Error::bitstream("CAVLC: invalid total_zeros"));
         }
-        r.skip(e.len as u32);
+        r.skip(u32::from(e.len));
         zeros_left = e.a as usize;
     }
     // Scan position (from start_idx) of the highest-frequency coefficient.
@@ -449,7 +456,7 @@ fn residual_block_inner<const DQ: bool>(
             if e.len == 0 {
                 return Err(Error::bitstream("CAVLC: invalid run_before"));
             }
-            r.skip(e.len as u32);
+            r.skip(u32::from(e.len));
             e.a as usize
         };
         if run > zeros_left {
@@ -478,9 +485,9 @@ fn residual_block_inner<const DQ: bool>(
 
 /// nC for the 4x4 block at raster `(bx, by)` of colour plane `p` (luma, or
 /// Cb / Cr in 4:4:4, whose neighbours are the same plane's blocks): the
-/// rounded mean of the left and above blocks' TotalCoeff (9.2.1), from
+/// rounded mean of the left and above blocks' `TotalCoeff` (9.2.1), from
 /// this macroblock's blocks decoded so far or the neighbours gathered in
-/// [`MbNeighbours::gather_nz`] (skip 0, I_PCM 16, unavailable left out).
+/// [`MbNeighbours::gather_nz`] (skip 0, `I_PCM` 16, unavailable left out).
 #[inline]
 pub fn plane_nc(layer: &MbLayer, nb: &MbNeighbours, p: usize, bx: usize, by: usize) -> i32 {
     let a = if bx > 0 {
@@ -498,9 +505,9 @@ pub fn plane_nc(layer: &MbLayer, nb: &MbNeighbours, p: usize, bx: usize, by: usi
         None
     };
     match (a, b) {
-        (Some(a), Some(b)) => (a as i32 + b as i32 + 1) >> 1,
-        (Some(a), None) => a as i32,
-        (None, Some(b)) => b as i32,
+        (Some(a), Some(b)) => (i32::from(a) + i32::from(b) + 1) >> 1,
+        (Some(a), None) => i32::from(a),
+        (None, Some(b)) => i32::from(b),
         (None, None) => 0,
     }
 }
@@ -525,9 +532,9 @@ pub fn chroma_nc(layer: &MbLayer, nb: &MbNeighbours, comp: usize, bx: usize, by:
         None
     };
     match (a, b) {
-        (Some(a), Some(b)) => (a as i32 + b as i32 + 1) >> 1,
-        (Some(a), None) => a as i32,
-        (None, Some(b)) => b as i32,
+        (Some(a), Some(b)) => (i32::from(a) + i32::from(b) + 1) >> 1,
+        (Some(a), None) => i32::from(a),
+        (None, Some(b)) => i32::from(b),
         (None, None) => 0,
     }
 }
@@ -1046,7 +1053,7 @@ pub(crate) fn parse_mb_cavlc_parts<'a>(
         // residual(): category 3 for I and SI macroblocks, 4 for P and B.
         let intra = layer.kind.is_intra();
         let res: &mut BitReader = match parts.as_deref_mut() {
-            Some(p) => &mut p[if intra { 0 } else { 1 }],
+            Some(p) => &mut p[usize::from(!intra)],
             None => &mut *r,
         };
         parse_residual_cavlc(res, ctx, nb, layer, mbdq.as_ref())?;
@@ -1144,7 +1151,7 @@ pub(crate) fn sub_block_counts_8x8_scan(levels: &[i16], field: bool) -> [u8; 4] 
         // The same counts as the sub-scans' gathers, as vector ANDs and
         // sums over the raster.
         let masks = if field { &SUB_MASKS_FIELD } else { &SUB_MASKS };
-        let nz: [u8; 64] = std::array::from_fn(|i| (levels[i] != 0) as u8);
+        let nz: [u8; 64] = std::array::from_fn(|i| u8::from(levels[i] != 0));
         return std::array::from_fn(|k| {
             nz.iter()
                 .zip(&masks[k])
@@ -1217,7 +1224,27 @@ fn parse_residual_luma_like(
         if layer.cbp & (1 << blk8) == 0 {
             continue;
         }
-        if !layer.transform_8x8 {
+        if layer.transform_8x8 {
+            // 8x8 transform with CAVLC: four interleaved 4x4 blocks.
+            let base = blk8 * 64;
+            for sub in 0..4 {
+                let (bx, by) = (bx8 + (sub & 1), by8 + (sub >> 1));
+                let raster = by * 4 + bx;
+                let nc = plane_nc(layer, nb, p, bx, by);
+                let n = residual_block(
+                    r,
+                    t,
+                    nc,
+                    &mut layer.coef[p][base..base + 64],
+                    &scan8sub[sub],
+                    0,
+                    15,
+                    16,
+                    dq8,
+                )?;
+                layer.nz[p][raster] = n as u8;
+            }
+        } else {
             for sub in 0..4 {
                 let (bx, by) = (bx8 + (sub & 1), by8 + (sub >> 1));
                 let raster = by * 4 + bx;
@@ -1255,26 +1282,6 @@ fn parse_residual_luma_like(
                         r.position()
                     );
                 }
-                layer.nz[p][raster] = n as u8;
-            }
-        } else {
-            // 8x8 transform with CAVLC: four interleaved 4x4 blocks.
-            let base = blk8 * 64;
-            for sub in 0..4 {
-                let (bx, by) = (bx8 + (sub & 1), by8 + (sub >> 1));
-                let raster = by * 4 + bx;
-                let nc = plane_nc(layer, nb, p, bx, by);
-                let n = residual_block(
-                    r,
-                    t,
-                    nc,
-                    &mut layer.coef[p][base..base + 64],
-                    &scan8sub[sub],
-                    0,
-                    15,
-                    16,
-                    dq8,
-                )?;
                 layer.nz[p][raster] = n as u8;
             }
         }
@@ -1408,22 +1415,22 @@ pub(crate) fn write_residual_block_cavlc(
     let (len, code) = match cls {
         4 => (
             CHROMA_DC_COEFF_TOKEN_LEN[total_coeff][t1],
-            CHROMA_DC_COEFF_TOKEN_BITS[total_coeff][t1] as u32,
+            u32::from(CHROMA_DC_COEFF_TOKEN_BITS[total_coeff][t1]),
         ),
         5 => (
             CHROMA422_DC_COEFF_TOKEN_LEN[total_coeff][t1],
-            CHROMA422_DC_COEFF_TOKEN_BITS[total_coeff][t1] as u32,
+            u32::from(CHROMA422_DC_COEFF_TOKEN_BITS[total_coeff][t1]),
         ),
         _ => (
             COEFF_TOKEN_LEN[cls][total_coeff][t1],
-            COEFF_TOKEN_BITS[cls][total_coeff][t1] as u32,
+            u32::from(COEFF_TOKEN_BITS[cls][total_coeff][t1]),
         ),
     };
     debug_assert!(
         len > 0,
         "no coeff_token for class {cls} total {total_coeff} t1 {t1}"
     );
-    w.bits(len as u32, code);
+    w.bits(u32::from(len), code);
     if total_coeff == 0 {
         return 0;
     }
@@ -1431,7 +1438,7 @@ pub(crate) fn write_residual_block_cavlc(
     // The trailing ones, highest frequency first: one bit each, set for
     // negative.
     for k in 0..t1 {
-        w.bit((val[total_coeff - 1 - k] < 0) as u32);
+        w.bit(u32::from(val[total_coeff - 1 - k] < 0));
     }
 
     // The remaining levels, still highest frequency first. suffixLength
@@ -1446,7 +1453,7 @@ pub(crate) fn write_residual_block_cavlc(
             // The first coded level. Fewer than three trailing ones means a
             // magnitude of one is impossible here — it would have been a
             // trailing one — so the code number is shifted down by two.
-            let sl0 = (total_coeff > 10 && t1 < 3) as u32;
+            let sl0 = u32::from(total_coeff > 10 && t1 < 3);
             if t1 < 3 {
                 debug_assert!(
                     level_code >= 2,
@@ -1477,7 +1484,7 @@ pub(crate) fn write_residual_block_cavlc(
             suffix_length = if sl0 == 0 {
                 if v.unsigned_abs() > 3 { 2 } else { 1 }
             } else {
-                1 + (v.unsigned_abs() > 3) as usize
+                1 + usize::from(v.unsigned_abs() > 3)
             };
         } else {
             if (level_code >> suffix_length) < 15 {
@@ -1502,24 +1509,24 @@ pub(crate) fn write_residual_block_cavlc(
         let (len, code) = if max_num_coeff == 4 {
             (
                 CHROMA_DC_TOTAL_ZEROS_LEN[total_coeff - 1][total_zeros],
-                CHROMA_DC_TOTAL_ZEROS_BITS[total_coeff - 1][total_zeros] as u32,
+                u32::from(CHROMA_DC_TOTAL_ZEROS_BITS[total_coeff - 1][total_zeros]),
             )
         } else if max_num_coeff == 8 {
             (
                 CHROMA422_DC_TOTAL_ZEROS_LEN[total_coeff - 1][total_zeros],
-                CHROMA422_DC_TOTAL_ZEROS_BITS[total_coeff - 1][total_zeros] as u32,
+                u32::from(CHROMA422_DC_TOTAL_ZEROS_BITS[total_coeff - 1][total_zeros]),
             )
         } else {
             (
                 TOTAL_ZEROS_LEN[total_coeff - 1][total_zeros],
-                TOTAL_ZEROS_BITS[total_coeff - 1][total_zeros] as u32,
+                u32::from(TOTAL_ZEROS_BITS[total_coeff - 1][total_zeros]),
             )
         };
         debug_assert!(
             len > 0,
             "no total_zeros code for {total_coeff} coefficients, {total_zeros} zeros"
         );
-        w.bits(len as u32, code);
+        w.bits(u32::from(len), code);
     } else {
         debug_assert_eq!(
             total_zeros, 0,
@@ -1541,7 +1548,7 @@ pub(crate) fn write_residual_block_cavlc(
     total_coeff
 }
 
-/// The coeff_token VLC class for a `nC` predictor (9.2.1): two of the six are
+/// The `coeff_token` VLC class for a `nC` predictor (9.2.1): two of the six are
 /// the chroma DC tables, chosen by the negative sentinels.
 #[inline]
 fn coeff_token_class(nc: i32) -> usize {
@@ -1601,8 +1608,8 @@ fn write_run_before(w: &mut BitWriter, run: usize, zeros_left: usize) {
         "no run_before code for run {run} with {zeros_left} left"
     );
     w.bits(
-        RUN_BEFORE_LEN[row][run] as u32,
-        RUN_BEFORE_BITS[row][run] as u32,
+        u32::from(RUN_BEFORE_LEN[row][run]),
+        u32::from(RUN_BEFORE_BITS[row][run]),
     );
 }
 
@@ -1616,7 +1623,7 @@ mod cavlc_round_trip {
         let mut seed = 3u64;
         for trial in 0..2000 {
             let mut levels = [0i16; 64];
-            for v in levels.iter_mut() {
+            for v in &mut levels {
                 seed = seed
                     .wrapping_mul(6364136223846793005)
                     .wrapping_add(1442695040888963407);
@@ -1636,13 +1643,13 @@ mod cavlc_round_trip {
         }
     }
 
-    /// One I_16x16 macroblock with nothing coded, written by hand —
-    /// `intra_chroma_pred_mode`, `mb_qp_delta`, then the DC coeff_token for
+    /// One `I_16x16` macroblock with nothing coded, written by hand —
+    /// `intra_chroma_pred_mode`, `mb_qp_delta`, then the DC `coeff_token` for
     /// no coefficients (nC = 0: a single 1) — read by the production parser
     /// as macroblock 0 of an I slice at `bit_depth` whose QP so far is
     /// `prev_qp`. `mb_type` is the caller's to read, so it is passed (3:
-    /// I_16x16_2_0_0, DC prediction, no cbp) rather than written. Returns
-    /// the delta read and the QP_Y it produced.
+    /// `I_16x16_2_0_0`, DC prediction, no cbp) rather than written. Returns
+    /// the delta read and the `QP_Y` it produced.
     fn parse_lone_i16x16(bit_depth: u32, prev_qp: i32, qp_delta: i32) -> Result<(i32, i32)> {
         let mut w = BitWriter::new();
         w.ue(0);
@@ -1687,7 +1694,7 @@ mod cavlc_round_trip {
     }
 
     /// 7.4.5: `mb_qp_delta` runs from `-(26 + QpBdOffsetY / 2)` to
-    /// `25 + QpBdOffsetY / 2`, and QP_Y wraps in `-QpBdOffsetY..=51`. At
+    /// `25 + QpBdOffsetY / 2`, and `QP_Y` wraps in `-QpBdOffsetY..=51`. At
     /// 10 bits a step of 30 is legal and takes a QP of 40 to 6; at 8 bits
     /// the same step is a broken stream. x264's mb-tree takes such steps
     /// on the I picture of every 10-bit encode.
@@ -1708,7 +1715,7 @@ mod cavlc_round_trip {
     }
 
     /// Write a block, read it back with the production reader, and require
-    /// the coefficients and TotalCoeff to match. CAVLC carries no adaptive
+    /// the coefficients and `TotalCoeff` to match. CAVLC carries no adaptive
     /// state between blocks, so those two are the whole of the state and the
     /// check is complete rather than merely strong.
     fn round_trip(nc: i32, start_idx: usize, end_idx: usize, max_num_coeff: usize, levels: &[i32]) {

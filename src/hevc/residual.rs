@@ -10,7 +10,12 @@ use crate::cabac::Cabac;
 use crate::cabac_enc::CabacEncoder;
 use crate::{Error, Result};
 
-use super::ctx::*;
+use super::ctx::{
+    COEFF_ABS_LEVEL_GREATER1_FLAG_OFFSET, COEFF_ABS_LEVEL_GREATER2_FLAG_OFFSET, Contexts,
+    EXPLICIT_RDPCM_DIR_FLAG_OFFSET, EXPLICIT_RDPCM_FLAG_OFFSET,
+    LAST_SIGNIFICANT_COEFF_X_PREFIX_OFFSET, LAST_SIGNIFICANT_COEFF_Y_PREFIX_OFFSET,
+    SIGNIFICANT_COEFF_FLAG_OFFSET, SIGNIFICANT_COEFF_GROUP_FLAG_OFFSET, TRANSFORM_SKIP_FLAG_OFFSET,
+};
 use super::tables::{DIAG_SCAN4X4_X, DIAG_SCAN4X4_Y, DIAG_SCAN8X8_X, DIAG_SCAN8X8_Y};
 
 /// The scan of positions inside a 4x4 sub-block, and of sub-blocks inside
@@ -42,6 +47,7 @@ pub(crate) fn scan_pos(scan_idx: u32, log2_size: u32, i: usize) -> (usize, usize
             let n = 1usize << l;
             (i / n, i % n)
         }
+        #[allow(clippy::match_same_arms, reason = "no other scan exists")]
         _ => (0, 0),
     }
 }
@@ -80,6 +86,7 @@ pub(crate) fn sub_block_tables() -> &'static SubBlockTables {
             inv4: [[0; 16]; 3],
             ctx4: [[0; 16]; 3],
             inv_sb: [[[0; 64]; 4]; 3],
+            #[allow(clippy::large_stack_arrays, reason = "the tables are built once")]
             key: [[[0; 1024]; 4]; 3],
         };
         for scan in 0..3 {
@@ -105,28 +112,22 @@ pub(crate) fn sub_block_tables() -> &'static SubBlockTables {
                         0 => {
                             if xp + yp == 0 {
                                 2
-                            } else if xp + yp < 3 {
-                                1
                             } else {
-                                0
+                                u8::from(xp + yp < 3)
                             }
                         }
                         1 => {
                             if yp == 0 {
                                 2
-                            } else if yp == 1 {
-                                1
                             } else {
-                                0
+                                u8::from(yp == 1)
                             }
                         }
                         2 => {
                             if xp == 0 {
                                 2
-                            } else if xp == 1 {
-                                1
                             } else {
-                                0
+                                u8::from(xp == 1)
                             }
                         }
                         _ => 2,
@@ -244,10 +245,8 @@ pub(crate) fn residual_scan_idx(
     if intra && (log2 == 2 || (log2 == 3 && (c_idx == 0 || chroma_array_type == 3))) {
         if (6..=14).contains(&pred_mode) {
             2
-        } else if (22..=30).contains(&pred_mode) {
-            1
         } else {
-            0
+            u32::from((22..=30).contains(&pred_mode))
         }
     } else {
         0
@@ -293,6 +292,10 @@ impl Coeff for i32 {
 }
 
 /// What the transform block needs from its surroundings.
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "flags of the syntax, each by itself"
+)]
 pub struct ResidualParams {
     /// `log2TrafoSize`.
     pub log2_size: u32,
@@ -372,7 +375,7 @@ pub(crate) fn parse_residual<C: Coeff, const ALIGN: bool>(
     cabac: &mut Cabac,
     cx: &mut Contexts,
     p: &ResidualParams,
-    range: &ResidualRange,
+    range: ResidualRange,
     coeffs: &mut [C],
 ) -> Result<ResidualInfo> {
     let log2 = p.log2_size;
@@ -394,14 +397,14 @@ pub(crate) fn parse_residual<C: Coeff, const ALIGN: bool>(
     let mut transform_skip = false;
     if p.transform_skip_allowed && !p.bypass {
         transform_skip =
-            cabac.decision(&mut cx.c[TRANSFORM_SKIP_FLAG_OFFSET + (c_idx > 0) as usize]) != 0;
+            cabac.decision(&mut cx.c[TRANSFORM_SKIP_FLAG_OFFSET + usize::from(c_idx > 0)]) != 0;
     }
     let ts_or_bypass = transform_skip || p.bypass;
     // Residual DPCM: explicit for inter blocks, implicit for intra blocks
     // predicted purely horizontally / vertically (range extension).
     let mut rdpcm = None;
     if !p.intra && p.explicit_rdpcm && ts_or_bypass {
-        let cinc = (c_idx > 0) as usize;
+        let cinc = usize::from(c_idx > 0);
         if cabac.decision(&mut cx.c[EXPLICIT_RDPCM_FLAG_OFFSET + cinc]) != 0 {
             rdpcm = Some(cabac.decision(&mut cx.c[EXPLICIT_RDPCM_DIR_FLAG_OFFSET + cinc]) != 0);
         }
@@ -420,7 +423,7 @@ pub(crate) fn parse_residual<C: Coeff, const ALIGN: bool>(
         None
     };
     // Persistent Rice adaptation: the sub-block type's running statistic.
-    let sb_type = (c_idx == 0) as usize * 2 + ts_or_bypass as usize;
+    let sb_type = usize::from(c_idx == 0) * 2 + usize::from(ts_or_bypass);
 
     // last_sig_coeff_{x,y}_prefix / suffix.
     let (ctx_offset, ctx_shift) = last_sig_ctx(c_idx, log2);
@@ -493,10 +496,10 @@ pub(crate) fn parse_residual<C: Coeff, const ALIGN: bool>(
         if i < last_sub_block && i > 0 {
             let mut csbf_ctx = 0u32;
             if xs < sb_w - 1 {
-                csbf_ctx += csbf[ys * sb_w + xs + 1] as u32;
+                csbf_ctx += u32::from(csbf[ys * sb_w + xs + 1]);
             }
             if ys < sb_w - 1 {
-                csbf_ctx += csbf[(ys + 1) * sb_w + xs] as u32;
+                csbf_ctx += u32::from(csbf[(ys + 1) * sb_w + xs]);
             }
             let inc = if c_idx == 0 {
                 csbf_ctx.min(1)
@@ -509,7 +512,7 @@ pub(crate) fn parse_residual<C: Coeff, const ALIGN: bool>(
         } else {
             coded = true; // the first and last sub-blocks are inferred coded
         }
-        csbf[ys * sb_w + xs] = coded as u8;
+        csbf[ys * sb_w + xs] = u8::from(coded);
 
         // Significance flags of this sub-block, in reverse scan; the
         // significant positions are kept as a list (reverse scan order).
@@ -567,14 +570,12 @@ pub(crate) fn parse_residual<C: Coeff, const ALIGN: bool>(
                 nn -= 1;
             }
             if nn == 0 {
-                if !infer_sb_dc_sig {
-                    if cabac.decision(&mut cx.c[ctx_of[0] as usize]) != 0 {
-                        sig_pos[n_sig] = 0;
-                        n_sig += 1;
-                    }
-                } else {
+                if infer_sb_dc_sig {
                     // DC of a coded sub-block with no other significant
                     // coefficient: inferred 1.
+                    sig_pos[n_sig] = 0;
+                    n_sig += 1;
+                } else if cabac.decision(&mut cx.c[ctx_of[0] as usize]) != 0 {
                     sig_pos[n_sig] = 0;
                     n_sig += 1;
                 }
@@ -619,8 +620,8 @@ pub(crate) fn parse_residual<C: Coeff, const ALIGN: bool>(
             }
         }
         greater1_ctx_state = greater1_ctx;
-        let first_sig_scan_pos = sig_pos[n_sig - 1] as i32;
-        let last_sig_scan_pos = sig_pos[0] as i32;
+        let first_sig_scan_pos = i32::from(sig_pos[n_sig - 1]);
+        let last_sig_scan_pos = i32::from(sig_pos[0]);
         let sign_hidden = !p.bypass
             && p.sign_hiding
             && rdpcm.is_none()
@@ -634,7 +635,7 @@ pub(crate) fn parse_residual<C: Coeff, const ALIGN: bool>(
         }
         // Signs: one bypass read for all of them (MSB = first in reverse
         // scan); the hidden sign, if any, is the last position's.
-        let n_signs = n_sig - sign_hidden as usize;
+        let n_signs = n_sig - usize::from(sign_hidden);
         if ALIGN {
             // escapeDataPresent (7.3.8.11): a level of this sub-block will be
             // coded as coeff_abs_level_remaining — a ninth significant
@@ -657,7 +658,7 @@ pub(crate) fn parse_residual<C: Coeff, const ALIGN: bool>(
         let mut c_last_rice: u32 = 0;
         let mut first_remaining = true;
         let rice_init: u32 = if p.persistent_rice {
-            (cx.stat_coeff[sb_type] / 4) as u32
+            u32::from(cx.stat_coeff[sb_type] / 4)
         } else {
             0
         };
@@ -673,7 +674,7 @@ pub(crate) fn parse_residual<C: Coeff, const ALIGN: bool>(
                 let rice = if first_remaining {
                     rice_init
                 } else {
-                    let up = c_last_rice + (c_last_abs > 3 * (1 << c_last_rice)) as u32;
+                    let up = c_last_rice + u32::from(c_last_abs > 3 * (1 << c_last_rice));
                     if p.persistent_rice { up } else { up.min(4) }
                 };
                 let rem = if range.extended_precision {
@@ -822,8 +823,8 @@ pub(crate) fn write_residual(
         if v <= 3 {
             return v;
         }
-        let msb = 31 - v.leading_zeros();
-        2 * msb + ((v - (1 << msb) >= (1 << (msb - 1))) as u32)
+        let msb = v.ilog2();
+        2 * msb + u32::from(v - (1 << msb) >= (1 << (msb - 1)))
     };
     let (px, py) = (prefix_of(lx), prefix_of(ly));
     for i in 0..px {
@@ -885,10 +886,10 @@ pub(crate) fn write_residual(
         if i < last_sub_block && i > 0 {
             let mut csbf_ctx = 0u32;
             if xs < sb_w - 1 {
-                csbf_ctx += csbf[ys * sb_w + xs + 1] as u32;
+                csbf_ctx += u32::from(csbf[ys * sb_w + xs + 1]);
             }
             if ys < sb_w - 1 {
-                csbf_ctx += csbf[(ys + 1) * sb_w + xs] as u32;
+                csbf_ctx += u32::from(csbf[(ys + 1) * sb_w + xs]);
             }
             let inc = if c_idx == 0 {
                 csbf_ctx.min(1)
@@ -898,13 +899,13 @@ pub(crate) fn write_residual(
             coded = (0..16).any(|sp| coeffs[coord(xs, ys, sp)] != 0);
             e.encode_decision(
                 &mut cx.c[SIGNIFICANT_COEFF_GROUP_FLAG_OFFSET + inc as usize],
-                coded as u32,
+                u32::from(coded),
             );
             infer_sb_dc_sig = true;
         } else {
             coded = true; // the first and last sub-blocks are inferred coded
         }
-        csbf[ys * sb_w + xs] = coded as u8;
+        csbf[ys * sb_w + xs] = u8::from(coded);
         if !coded {
             continue;
         }
@@ -948,24 +949,18 @@ pub(crate) fn write_residual(
         let mut nn = start_n;
         while nn > 0 {
             let sig = coeffs[coord(xs, ys, nn as usize)] != 0;
-            e.encode_decision(&mut cx.c[ctx_of[nn as usize] as usize], sig as u32);
+            e.encode_decision(&mut cx.c[ctx_of[nn as usize] as usize], u32::from(sig));
             // Collected without a branch on the value: the slot is
             // written whatever `sig`, and kept only if it is. At most 15
             // positions precede this one, so the slot is in range.
             sig_pos[n_sig] = nn as u8;
-            n_sig += sig as usize;
+            n_sig += usize::from(sig);
             infer_sb_dc_sig &= !sig;
             nn -= 1;
         }
         if nn == 0 {
             let dc_sig = coeffs[coord(xs, ys, 0)] != 0;
-            if !infer_sb_dc_sig {
-                e.encode_decision(&mut cx.c[ctx_of[0] as usize], dc_sig as u32);
-                if dc_sig {
-                    sig_pos[n_sig] = 0;
-                    n_sig += 1;
-                }
-            } else {
+            if infer_sb_dc_sig {
                 // A coded sub-block with no other significant coefficient:
                 // the reader infers the DC significant, so no flag may be
                 // written — and the DC really is nonzero, because `coded`
@@ -976,13 +971,20 @@ pub(crate) fn write_residual(
                 );
                 sig_pos[n_sig] = 0;
                 n_sig += 1;
+            } else {
+                e.encode_decision(&mut cx.c[ctx_of[0] as usize], u32::from(dc_sig));
+                if dc_sig {
+                    sig_pos[n_sig] = 0;
+                    n_sig += 1;
+                }
             }
         }
         if n_sig == 0 {
             continue;
         }
         let sig_pos = &sig_pos[..n_sig];
-        let abs_of = |k: usize| coeffs[coord(xs, ys, sig_pos[k] as usize)].unsigned_abs() as i32;
+        let abs_of =
+            |k: usize| i32::from(coeffs[coord(xs, ys, sig_pos[k] as usize)].unsigned_abs());
 
         // Levels: greater1 (up to 8), greater2 (one), signs, remaining —
         // with the context-set selection and greater1Ctx carry of 9.3.4.2.6,
@@ -1001,7 +1003,7 @@ pub(crate) fn write_residual(
             let g1 = abs_of(k) > 1;
             e.encode_decision(
                 &mut cx.c[g1_ctx_base + greater1_ctx.min(3) as usize],
-                g1 as u32,
+                u32::from(g1),
             );
             if greater1_ctx > 0 {
                 greater1_ctx = if g1 { 0 } else { greater1_ctx + 1 };
@@ -1015,7 +1017,7 @@ pub(crate) fn write_residual(
             let inc = ctx_set as usize + if c_idx > 0 { 4 } else { 0 };
             e.encode_decision(
                 &mut cx.c[COEFF_ABS_LEVEL_GREATER2_FLAG_OFFSET + inc],
-                (abs_of(last_greater1_idx as usize) > 2) as u32,
+                u32::from(abs_of(last_greater1_idx as usize) > 2),
             );
         }
         // Signs: one bypass run, MSB = first in reverse scan order. No sign
@@ -1028,7 +1030,7 @@ pub(crate) fn write_residual(
         // `rdpcm.is_none()` holds for every block this writer spells: no
         // transform skip, and RDPCM needs it or a bypassed block.)
         let sign_hidden =
-            p.sign_hiding && !p.bypass && sig_pos[0] as i32 - sig_pos[n_sig - 1] as i32 > 3;
+            p.sign_hiding && !p.bypass && i32::from(sig_pos[0]) - i32::from(sig_pos[n_sig - 1]) > 3;
         debug_assert!(
             !sign_hidden || {
                 let sum: i32 = (0..n_sig).map(abs_of).sum();
@@ -1036,10 +1038,10 @@ pub(crate) fn write_residual(
             },
             "a hidden sign disagrees with its sub-block's parity"
         );
-        let n_signs = n_sig - sign_hidden as usize;
+        let n_signs = n_sig - usize::from(sign_hidden);
         let mut signs = 0u32;
         for k in 0..n_signs {
-            signs = (signs << 1) | (coeffs[coord(xs, ys, sig_pos[k] as usize)] < 0) as u32;
+            signs = (signs << 1) | u32::from(coeffs[coord(xs, ys, sig_pos[k] as usize)] < 0);
         }
         e.encode_bypass_bits(n_signs as u32, signs);
         // Remaining levels: coded exactly where the flags saturated. The
@@ -1054,9 +1056,9 @@ pub(crate) fn write_residual(
             let a = abs_of(k);
             let (base_level, threshold) = if k < 8 {
                 if k as i32 == last_greater1_idx {
-                    (1 + (a > 1) as i32 + (a > 2) as i32, 3)
+                    (1 + i32::from(a > 1) + i32::from(a > 2), 3)
                 } else {
-                    (1 + (a > 1) as i32, 2)
+                    (1 + i32::from(a > 1), 2)
                 }
             } else {
                 (1, 1)
@@ -1065,7 +1067,7 @@ pub(crate) fn write_residual(
                 let rice = if first_remaining {
                     0 // StatCoeff initialisation is a range-extension tool
                 } else {
-                    let up = c_last_rice + (c_last_abs > 3 * (1 << c_last_rice)) as u32;
+                    let up = c_last_rice + u32::from(c_last_abs > 3 * (1 << c_last_rice));
                     up.min(4)
                 };
                 write_abs_level_remaining(e, rice, (a - base_level) as u32);
@@ -1080,7 +1082,7 @@ pub(crate) fn write_residual(
 /// `coeff_abs_level_remaining`: the inverse of [`decode_abs_level_remaining`].
 /// A truncated-Rice prefix of up to four ones — the fourth is not followed
 /// by a terminating zero, the reader's loop stops there on its own — then
-/// either `rice` suffix bits, or an EGk escape with `k = rice + 1` for what
+/// either `rice` suffix bits, or an `EGk` escape with `k = rice + 1` for what
 /// lies beyond the four groups.
 #[allow(dead_code)]
 #[inline]
@@ -1197,15 +1199,16 @@ fn decode_abs_level_remaining_limited(
     if bits > 32 {
         return Err(Error::bitstream("coeff_abs_level_remaining runaway"));
     }
-    let v = cabac.bypass_bits_wide(bits) as i64;
+    let v = i64::from(cabac.bypass_bits_wide(bits));
     let base = (((1i64 << pl) - 1 + 3) << rice) + v;
-    if base > i32::MAX as i64 {
+    if base > i64::from(i32::MAX) {
         return Err(Error::bitstream("coeff_abs_level_remaining out of range"));
     }
     Ok(base as i32)
 }
 
 /// The scaling factor `m[x][y]` source for a transform block.
+#[derive(Clone, Copy)]
 pub enum ScalingSource<'a> {
     /// Flat 16.
     Flat,
@@ -1234,7 +1237,7 @@ pub fn scale_coefficients(
     let n = 1usize << log2;
     let bd_shift = bit_depth as i32 + log2 as i32 - 5;
     let round = 1i64 << (bd_shift - 1);
-    let ls = LEVEL_SCALE[(qp % 6) as usize] as i64;
+    let ls = i64::from(LEVEL_SCALE[(qp % 6) as usize]);
     let q6 = qp / 6;
     let flat = matches!(scaling, ScalingSource::Flat) || (transform_skip && n > 4);
     // Flat scaling with a factor that keeps `c * factor` in i32: a branchless
@@ -1244,9 +1247,9 @@ pub fn scale_coefficients(
         let factor = factor as i32;
         let round = round as i32;
         for y in 0..=max_y {
-            let row = &mut coeffs[y * n..y * n + max_x + 1];
+            let row = &mut coeffs[(y * n)..=(y * n + max_x)];
             for c in row.iter_mut() {
-                *c = ((*c as i32 * factor + round) >> bd_shift).clamp(-32768, 32767) as i16;
+                *c = ((i32::from(*c) * factor + round) >> bd_shift).clamp(-32768, 32767) as i16;
             }
         }
         return;
@@ -1263,20 +1266,20 @@ pub fn scale_coefficients(
                 match &scaling {
                     ScalingSource::List(list, dc) => {
                         if n == 4 {
-                            list[y * 4 + x] as i64
+                            i64::from(list[y * 4 + x])
                         } else if n == 8 {
-                            list[y * 8 + x] as i64
+                            i64::from(list[y * 8 + x])
                         } else if x == 0 && y == 0 {
-                            *dc as i64
+                            i64::from(*dc)
                         } else {
                             let r = n / 8;
-                            list[(y / r) * 8 + x / r] as i64
+                            i64::from(list[(y / r) * 8 + x / r])
                         }
                     }
                     ScalingSource::Flat => 16,
                 }
             };
-            let v = ((c as i64 * m * ls) << q6) + round;
+            let v = ((i64::from(c) * m * ls) << q6) + round;
             coeffs[y * n + x] = (v >> bd_shift).clamp(-32768, 32767) as i16;
         }
     }
@@ -1304,7 +1307,7 @@ pub fn scale_coefficients_i32(
     let bd_shift = bit_depth as i32 + log2 as i32 + 10 - log2_range as i32;
     let round = 1i64 << (bd_shift - 1);
     let (cmin, cmax) = (-(1i64 << log2_range), (1i64 << log2_range) - 1);
-    let ls = LEVEL_SCALE[(qp % 6) as usize] as i64;
+    let ls = i64::from(LEVEL_SCALE[(qp % 6) as usize]);
     let q6 = qp / 6;
     let flat = matches!(scaling, ScalingSource::Flat) || (transform_skip && n > 4);
     for y in 0..=max_y {
@@ -1317,18 +1320,18 @@ pub fn scale_coefficients_i32(
                 (_, true) | (ScalingSource::Flat, _) => 16,
                 (ScalingSource::List(list, dc), false) => {
                     if n == 4 {
-                        list[y * 4 + x] as i64
+                        i64::from(list[y * 4 + x])
                     } else if n == 8 {
-                        list[y * 8 + x] as i64
+                        i64::from(list[y * 8 + x])
                     } else if x == 0 && y == 0 {
-                        *dc as i64
+                        i64::from(*dc)
                     } else {
                         let r = n / 8;
-                        list[(y / r) * 8 + x / r] as i64
+                        i64::from(list[(y / r) * 8 + x / r])
                     }
                 }
             };
-            let v = ((c as i64 * m * ls) << q6) + round;
+            let v = ((i64::from(c) * m * ls) << q6) + round;
             coeffs[y * n + x] = (v >> bd_shift).clamp(cmin, cmax) as i32;
         }
     }
@@ -1346,7 +1349,7 @@ pub fn transform_skip_residual_i32(coeffs: &mut [i32], log2: u32, bit_depth: u32
     let ts_shift = (if extended { 5.min(bd_shift - 2) } else { 5 }) + log2 as i32;
     let round = 1i64 << (bd_shift - 1);
     for v in coeffs.iter_mut().take(n * n) {
-        *v = ((((*v as i64) << ts_shift) + round) >> bd_shift) as i32;
+        *v = (((i64::from(*v) << ts_shift) + round) >> bd_shift) as i32;
     }
 }
 
@@ -1357,7 +1360,7 @@ pub fn transform_skip_residual(coeffs: &mut [i16], log2: u32, bit_depth: u32) {
     let bd_shift = 20 - bit_depth as i32;
     let round = 1i32 << (bd_shift - 1);
     for v in coeffs.iter_mut().take(n * n) {
-        *v = ((((*v as i32) << ts_shift) + round) >> bd_shift).clamp(-32768, 32767) as i16;
+        *v = (((i32::from(*v) << ts_shift) + round) >> bd_shift).clamp(-32768, 32767) as i16;
     }
 }
 
@@ -1416,7 +1419,7 @@ mod write_round_trip {
                 &mut d,
                 &mut dec_cx,
                 p,
-                &ResidualRange::PLAIN,
+                ResidualRange::PLAIN,
                 &mut out,
             )
             .unwrap_or_else(|e| {
@@ -1474,7 +1477,7 @@ mod write_round_trip {
 
     /// Single coefficients at telling positions, with magnitudes either side
     /// of every rule boundary: 1 (no flags), 2 and 3 (the greater1/greater2
-    /// flags), 4..6 (a remaining under the Rice prefix), 7.. (the EGk
+    /// flags), 4..6 (a remaining under the Rice prefix), 7.. (the `EGk`
     /// escape), up to the full i16 range — including `i16::MIN`, whose
     /// magnitude is the one value that does not fit an i16.
     #[test]
@@ -1562,7 +1565,7 @@ mod write_round_trip {
         }
     }
 
-    /// The coded_sub_block_flag machinery of blocks larger than 4x4: holes
+    /// The `coded_sub_block_flag` machinery of blocks larger than 4x4: holes
     /// (sub-blocks skipped entirely), and coded sub-blocks whose only
     /// nonzero coefficient is their DC — the case where the reader *infers*
     /// the DC significant and the writer must not spell it.
@@ -1611,9 +1614,7 @@ mod write_round_trip {
                 };
             }
             one(26, params(log2, c_idx, scan), c.clone());
-            for v in c.iter_mut() {
-                *v = 1;
-            }
+            c.fill(1);
             one(26, params(log2, c_idx, scan), c);
         }
     }
@@ -1689,7 +1690,7 @@ mod write_round_trip {
         for qp in [0i32, 17, 26, 39, 51] {
             for _ in 0..30 {
                 let mut blocks = Vec::new();
-                for _ in 0..(1 + lcg() % 8) {
+                for _ in 0..=(lcg() % 8) {
                     let (log2, c_idx, scan) = shapes[lcg() as usize % shapes.len()];
                     // Chroma components share contexts; alternate 1 and 2 to
                     // prove the writer treats them identically.
@@ -1701,7 +1702,7 @@ mod write_round_trip {
                     let n = 1usize << log2;
                     let mut c = vec![0i16; n * n];
                     let mut any = false;
-                    for v in c.iter_mut() {
+                    for v in &mut c {
                         if lcg() % 5 == 0 {
                             let m = 1 + (lcg() % 60) as i16;
                             let m = if lcg() % 19 == 0 { m * 500 } else { m };

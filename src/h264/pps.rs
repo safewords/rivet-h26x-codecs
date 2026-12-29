@@ -28,6 +28,10 @@ pub struct SliceGroups {
 
 /// A parsed PPS.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "flags of the syntax, each coded by itself"
+)]
 pub struct Pps {
     /// `pic_parameter_set_id` (0..=255).
     pub id: u32,
@@ -73,6 +77,11 @@ pub struct Pps {
 impl Pps {
     /// Parse a PPS RBSP. Needs the SPS table because the extension part
     /// (scaling matrices) depends on the SPS's chroma format and lists.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Bitstream`] if a syntax element is out of its range or the
+    /// SPS it names is not there.
     pub fn parse(rbsp: &[u8], sps_lookup: &dyn Fn(u32) -> Option<Sps>) -> Result<Pps> {
         let mut r = BitReader::new(rbsp);
         let id = r.ue();

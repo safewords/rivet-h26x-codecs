@@ -164,7 +164,7 @@ pub const T_IDCT8: u32 = 4;
 pub const T_ADD4: u32 = 5;
 /// Add 64 values.
 pub const T_ADD8: u32 = 6;
-/// Store 64 samples (I_PCM).
+/// Store 64 samples (`I_PCM`).
 pub const T_SET8: u32 = 7;
 /// An SP / SI luma block: QP, QS and whether it switches, then 16 levels.
 pub const T_SP4: u32 = 8;
@@ -176,11 +176,11 @@ pub const WIDE: u32 = 1 << 4;
 pub const S_PLANE: u32 = 5;
 /// Shift of the prediction class (3 bits).
 pub const S_PRED: u32 = 8;
-/// Intra_4x4.
+/// `Intra_4x4`.
 pub const P_4X4: u32 = 1;
-/// Intra_8x8.
+/// `Intra_8x8`.
 pub const P_8X8: u32 = 2;
-/// One 4x4 block of an Intra_16x16 macroblock.
+/// One 4x4 block of an `Intra_16x16` macroblock.
 pub const P_16X16: u32 = 3;
 /// One 4x4 block of an 8x8 chroma prediction.
 pub const P_C8: u32 = 4;
@@ -323,7 +323,7 @@ pub(crate) fn split(a: u32, b: u32) -> (u32, u32) {
 /// The sample at `p + i`.
 #[inline(always)]
 pub(crate) unsafe fn at(p: *const u16, i: isize) -> i32 {
-    unsafe { *p.offset(i) as i32 }
+    unsafe { i32::from(*p.offset(i)) }
 }
 
 // ----------------------------------------------------------------------
@@ -381,33 +381,33 @@ unsafe fn luma(
     let mut win = [0u16; WIN * WIN];
     // SAFETY: the caller's.
     unsafe { src.window(x - 2, y - 2, w + 5, h + 5, &mut win) };
-    let g = |i: usize, j: usize| win[(j + 2) * WIN + i + 2] as i32;
+    let g = |i: usize, j: usize| i32::from(win[(j + 2) * WIN + i + 2]);
     // The horizontal filter at block column `i`, window row `j`.
     let b1 = |i: usize, j: usize| {
         let o = j * WIN + i;
         tap6(
-            win[o] as i32,
-            win[o + 1] as i32,
-            win[o + 2] as i32,
-            win[o + 3] as i32,
-            win[o + 4] as i32,
-            win[o + 5] as i32,
+            i32::from(win[o]),
+            i32::from(win[o + 1]),
+            i32::from(win[o + 2]),
+            i32::from(win[o + 3]),
+            i32::from(win[o + 4]),
+            i32::from(win[o + 5]),
         )
     };
     // The vertical one at window column `i`, block row `j`.
     let h1 = |i: usize, j: usize| {
         let o = j * WIN + i;
         tap6(
-            win[o] as i32,
-            win[o + WIN] as i32,
-            win[o + 2 * WIN] as i32,
-            win[o + 3 * WIN] as i32,
-            win[o + 4 * WIN] as i32,
-            win[o + 5 * WIN] as i32,
+            i32::from(win[o]),
+            i32::from(win[o + WIN]),
+            i32::from(win[o + 2 * WIN]),
+            i32::from(win[o + 3 * WIN]),
+            i32::from(win[o + 4 * WIN]),
+            i32::from(win[o + 5 * WIN]),
         )
     };
     // Where the odd fractions look: the nearer row and column.
-    let (right, below) = ((fx == 3) as usize, (fy == 3) as usize);
+    let (right, below) = (usize::from(fx == 3), usize::from(fy == 3));
     if (fx == 2 && fy != 0) || (fy == 2 && fx != 0) {
         // The centre sample, filtered down over the rows' intermediates;
         // averaged with a half sample beside it where the other is odd.
@@ -521,11 +521,11 @@ pub unsafe fn h264_inter(p: &Pic, item: u32) {
     let (index, sub) = split(item, p.planes);
     // SAFETY: the caller's.
     let c = unsafe { *p.mc.add(index as usize) };
-    let plane = (sub + (c.flags as u32 >> 2 & 3)) as usize;
+    let plane = (sub + (u32::from(c.flags) >> 2 & 3)) as usize;
     if plane > 2 {
         return;
     }
-    let (w, h) = ((c.size & 15) as u32, (c.size >> 4) as u32);
+    let (w, h) = (u32::from(c.size & 15), u32::from(c.size >> 4));
     let as_luma = plane == 0 || p.luma_style != 0;
     let (sx, sy) = if as_luma { (0, 0) } else { (p.sub_x, p.sub_y) };
     let (pw, ph) = ((w >> sx) as usize, (h >> sy) as usize);
@@ -533,7 +533,7 @@ pub unsafe fn h264_inter(p: &Pic, item: u32) {
         return;
     }
     let max = p.max[plane];
-    let field_mb = (c.flags & 3) as u32;
+    let field_mb = u32::from(c.flags & 3);
     // The parity the chroma vector offset compares the reference's with.
     let parity = if field_mb < 2 { field_mb } else { p.parity };
     let mut pred = [[0u16; 64]; 2];
@@ -544,7 +544,7 @@ pub unsafe fn h264_inter(p: &Pic, item: u32) {
             let v = unsafe { *p.views.add(c.refs[list] as usize) };
             let stride = p.stride[plane];
             let base = p.plane_off[plane] + if v.parity == 1 { stride } else { 0 };
-            let field = (v.parity < 2) as u32;
+            let field = u32::from(v.parity < 2);
             let src = Src {
                 // SAFETY: inside the reference's buffer.
                 data: unsafe { v.data.add(base as usize) },
@@ -552,9 +552,9 @@ pub unsafe fn h264_inter(p: &Pic, item: u32) {
                 width: p.width[plane] as i32,
                 height: (p.height[plane] >> field) as i32,
             };
-            let (mx, my) = (c.mv[list][0] as i32, c.mv[list][1] as i32);
+            let (mx, my) = (i32::from(c.mv[list][0]), i32::from(c.mv[list][1]));
             if as_luma {
-                let pos = (c.x as i32 + (mx >> 2), c.y as i32 + (my >> 2));
+                let pos = (i32::from(c.x) + (mx >> 2), i32::from(c.y) + (my >> 2));
                 // SAFETY: `src` is a live plane.
                 unsafe { luma(&src, pos, (mx & 3, my & 3), (pw, ph), max, &mut pred[list]) };
             } else {
@@ -564,11 +564,11 @@ pub unsafe fn h264_inter(p: &Pic, item: u32) {
                     // chroma row apart.
                     my += if parity == 1 { 2 } else { -2 };
                 }
-                let x = (c.x as i32 >> 1) + (mx >> 3);
+                let x = (i32::from(c.x) >> 1) + (mx >> 3);
                 let (y, fy) = if sy == 1 {
-                    ((c.y as i32 >> 1) + (my >> 3), my & 7)
+                    ((i32::from(c.y) >> 1) + (my >> 3), my & 7)
                 } else {
-                    (c.y as i32 + (my >> 2), (my & 3) << 1)
+                    (i32::from(c.y) + (my >> 2), (my & 3) << 1)
                 };
                 // SAFETY: as above.
                 unsafe { chroma(&src, (x, y), (mx & 7, fy), (pw, ph), &mut pred[list]) };
@@ -577,7 +577,7 @@ pub unsafe fn h264_inter(p: &Pic, item: u32) {
         list += 1;
     }
     // Where it goes: a field macroblock's rows are every other of the frame.
-    let own = (p.parity < 2) as u32 + (field_mb < 2) as u32;
+    let own = u32::from(p.parity < 2) + u32::from(field_mb < 2);
     let first = if own > 0 { parity } else { 0 };
     let stride = (p.stride[plane] << own) as usize;
     let off = p.plane_off[plane] as usize
@@ -587,7 +587,7 @@ pub unsafe fn h264_inter(p: &Pic, item: u32) {
     // SAFETY: the block is inside the picture.
     let dst = unsafe { p.cur.add(off) };
     let both = c.refs[0] != NO_REF && c.refs[1] != NO_REF;
-    let one = (c.refs[0] == NO_REF) as usize;
+    let one = usize::from(c.refs[0] == NO_REF);
     let weight = if c.weight != 0 {
         // SAFETY: the recorder made the entry.
         let w = unsafe { &*p.weights.add(c.weight as usize - 1) };
@@ -599,8 +599,8 @@ pub unsafe fn h264_inter(p: &Pic, item: u32) {
     while j < ph {
         let mut i = 0;
         while i < pw {
-            let (a, b) = (pred[0][j * 8 + i] as i32, pred[1][j * 8 + i] as i32);
-            let s = pred[one][j * 8 + i] as i32;
+            let (a, b) = (i32::from(pred[0][j * 8 + i]), i32::from(pred[1][j * 8 + i]));
+            let s = i32::from(pred[one][j * 8 + i]);
             let v = match (both, weight) {
                 (false, None) => s,
                 (true, None) => (a + b + 1) >> 1,
@@ -640,9 +640,9 @@ unsafe fn coef(c: *const i16, wide: bool, i: usize) -> i32 {
     // SAFETY: the caller's.
     unsafe {
         if wide {
-            (*c.add(2 * i) as u16 as i32) | ((*c.add(2 * i + 1) as i32) << 16)
+            i32::from(*c.add(2 * i) as u16) | (i32::from(*c.add(2 * i + 1)) << 16)
         } else {
-            *c.add(i) as i32
+            i32::from(*c.add(i))
         }
     }
 }
@@ -651,7 +651,7 @@ unsafe fn coef(c: *const i16, wide: bool, i: usize) -> i32 {
 /// as the software kernels have it.
 #[inline(always)]
 pub(crate) fn reg(v: i32, narrow: bool) -> i32 {
-    if narrow { v as i16 as i32 } else { v }
+    if narrow { i32::from(v as i16) } else { v }
 }
 
 /// One dimension of the 4x4 inverse transform.
@@ -1022,7 +1022,7 @@ pub unsafe fn h264_residual(p: &Pic, item: u32) {
         if kind != T_SET8 {
             let mut i = 0;
             while i < n * n {
-                s[((i / n) * 8 + i % n) & 63] = *dst.add((i / n) * stride + i % n) as i32;
+                s[((i / n) * 8 + i % n) & 63] = i32::from(*dst.add((i / n) * stride + i % n));
                 i += 1;
             }
         }
@@ -1036,7 +1036,7 @@ pub unsafe fn h264_residual(p: &Pic, item: u32) {
 // Intra prediction (8.3)
 // ----------------------------------------------------------------------
 
-/// Intra_4x4 and Intra_8x8 (8.3.1.2, 8.3.2.2) for an `n x n` block, from
+/// `Intra_4x4` and `Intra_8x8` (8.3.1.2, 8.3.2.2) for an `n x n` block, from
 /// its (for 8x8, filtered) neighbours: `e[16]` is the corner, `e[(17 + x) & 63]`
 /// the samples above, `e[(15 - y) & 63]` those to the left.
 #[inline(always)]
@@ -1136,7 +1136,7 @@ pub(crate) fn predict_nxn(
     }
 }
 
-/// The reference sample filter of Intra_8x8 (8.3.2.2.1).
+/// The reference sample filter of `Intra_8x8` (8.3.2.2.1).
 #[inline(always)]
 pub(crate) fn filter_edge(e: &[i32; 64], avail: u32) -> [i32; 64] {
     let (top, left, tl) = (avail & A_TOP != 0, avail & A_LEFT != 0, avail & A_TL != 0);
@@ -1145,6 +1145,10 @@ pub(crate) fn filter_edge(e: &[i32; 64], avail: u32) -> [i32; 64] {
     while i < 33 {
         // The ends, and the sides of a corner that is not there, repeat
         // the sample itself.
+        #[allow(
+            clippy::comparison_chain,
+            reason = "a comparison in place of `match` on an `Ordering`, in code that is compiled for the device"
+        )]
         let side_ok = if i == 16 {
             tl
         } else if i > 16 {
@@ -1178,7 +1182,7 @@ pub(crate) fn filter_edge(e: &[i32; 64], avail: u32) -> [i32; 64] {
     f
 }
 
-/// Intra_4x4 or Intra_8x8 from the picture.
+/// `Intra_4x4` or `Intra_8x8` from the picture.
 #[inline(always)]
 unsafe fn intra_nxn(
     dst: *const u16,
@@ -1223,7 +1227,7 @@ unsafe fn intra_nxn(
     predict_nxn(&e, n as i32, flags >> S_MODE & 15, flags, mid, s);
 }
 
-/// The 4x4 block `(bx, by)` of an Intra_16x16 (8.3.3) or chroma (8.3.4)
+/// The 4x4 block `(bx, by)` of an `Intra_16x16` (8.3.3) or chroma (8.3.4)
 /// prediction `w` wide and `h` high.
 #[inline(always)]
 pub(crate) unsafe fn intra_big(
@@ -1379,7 +1383,7 @@ pub unsafe fn h264_intra(p: &Pic, item: u32) {
                 n = side(b.flags & 15);
                 let mut i = 0;
                 while i < n * n {
-                    s[((i / n) * 8 + i % n) & 63] = *dst.add((i / n) * stride + i % n) as i32;
+                    s[((i / n) * 8 + i % n) & 63] = i32::from(*dst.add((i / n) * stride + i % n));
                     i += 1;
                 }
             }
@@ -1485,17 +1489,17 @@ impl Filter {
     /// The thresholds of 8.7.2.2 for the average QP `qp`.
     #[inline(always)]
     fn new(qp: i32, offset_a: i8, offset_b: i8, max: i32, chroma: bool) -> Filter {
-        let a = clip(qp + offset_a as i32, 0, 51) as usize;
-        let b = clip(qp + offset_b as i32, 0, 51) as usize;
+        let a = clip(qp + i32::from(offset_a), 0, 51) as usize;
+        let b = clip(qp + i32::from(offset_b), 0, 51) as usize;
         // 2^(BitDepth - 8).
         let scale = (max + 1) >> 8;
         Filter {
-            alpha: ALPHA[a] as i32 * scale,
-            beta: BETA[b] as i32 * scale,
+            alpha: i32::from(ALPHA[a]) * scale,
+            beta: i32::from(BETA[b]) * scale,
             tc0: [
-                TC0[a][0] as i32 * scale,
-                TC0[a][1] as i32 * scale,
-                TC0[a][2] as i32 * scale,
+                i32::from(TC0[a][0]) * scale,
+                i32::from(TC0[a][1]) * scale,
+                i32::from(TC0[a][2]) * scale,
             ],
             max,
             chroma,
@@ -1545,7 +1549,7 @@ impl Filter {
             let (ap, aq) = (abs(p2 - p0) < beta, abs(q2 - q0) < beta);
             if bs < 4 {
                 let tc0 = self.tc0[bs as usize - 1];
-                let tc = tc0 + ap as i32 + aq as i32;
+                let tc = tc0 + i32::from(ap) + i32::from(aq);
                 let d = clip((((q0 - p0) << 2) + (p1 - q1) + 4) >> 3, -tc, tc);
                 set(-1, clip(p0 + d, 0, max));
                 set(0, clip(q0 - d, 0, max));
@@ -1611,12 +1615,12 @@ unsafe fn deblock_line(p: &Pic, item: u32, down: bool) {
     let (index, sub) = split(item / DEBLOCK_LINES, p.planes);
     // SAFETY: the caller's.
     let m = unsafe { *p.deblock.add(index as usize) };
-    let plane = (sub + (m.flags as u32 >> 1 & 3)) as usize;
+    let plane = (sub + (u32::from(m.flags) >> 1 & 3)) as usize;
     if plane > 2 {
         return;
     }
     let chroma = plane != 0 && p.luma_style == 0;
-    let field = (p.parity < 2) as u32;
+    let field = u32::from(p.parity < 2);
     let stride = (p.stride[plane] << field) as isize;
     let (mb_w, mb_h) = (if chroma { 8 } else { 16 }, p.mb_h[plane] as isize);
     // Along the edges, and across them.
@@ -1633,8 +1637,8 @@ unsafe fn deblock_line(p: &Pic, item: u32, down: bool) {
         + m.y as isize * mb_h * stride
         + m.x as isize * mb_w
         + line * along;
-    let qp = m.qp[plane] as i32;
-    let other = if down { m.qp_above } else { m.qp_left }[plane] as i32;
+    let qp = i32::from(m.qp[plane]);
+    let other = i32::from(if down { m.qp_above } else { m.qp_left }[plane]);
     let odd = m.flags & 1 == 0;
     // The horizontal edges of 4:2:2's tall chroma: all four, as far apart as
     // luma's.
@@ -1643,7 +1647,7 @@ unsafe fn deblock_line(p: &Pic, item: u32, down: bool) {
     let quarter = 4 * (4 * line / length);
     let mut e = 0;
     while e < 4 {
-        let bs = if down { m.h[e] } else { m.v[e] } as u32 >> quarter & 15;
+        let bs = u32::from(if down { m.h[e] } else { m.v[e] }) >> quarter & 15;
         // Chroma has the even edges, at half the distance.
         let has = e & 1 == 0 || if chroma { tall } else { odd };
         if bs != 0 && has {
@@ -1675,11 +1679,11 @@ pub unsafe fn h264_deblock_mbaff(p: &Pic, item: u32) {
         while i < r.count {
             let e = *p.edges.add((r.first + i) as usize);
             let max = p.max[e.plane as usize % 3];
-            Filter::new(e.qp as i32, e.offset_a, e.offset_b, max, e.chroma != 0).edge(
+            Filter::new(i32::from(e.qp), e.offset_a, e.offset_b, max, e.chroma != 0).edge(
                 p.cur.add(e.off as usize),
                 e.along as isize,
                 e.across as isize,
-                e.bs as u32,
+                u32::from(e.bs),
                 e.lines as isize,
             );
             i += 1;
@@ -1729,7 +1733,7 @@ pub unsafe fn h264_double_field(p: &Copy2, item: u32) {
         // SAFETY: the caller's.
         unsafe {
             *p.src.add((base + to * p.stride[k] + x) as usize) =
-                *p.src.add((base + from * p.stride[k] + x) as usize)
+                *p.src.add((base + from * p.stride[k] + x) as usize);
         };
         x += 1;
     }
@@ -1739,6 +1743,10 @@ pub unsafe fn h264_double_field(p: &Copy2, item: u32) {
 ///
 /// # Safety
 /// `p` describes a live picture and output.
+#[allow(
+    clippy::cast_ptr_alignment,
+    reason = "whole words are read and written only where both addresses are checked to be aligned"
+)]
 pub unsafe fn h264_pack(p: &Copy2, item: u32) {
     let Some((k, row, x0)) = locate(p, item) else {
         return;

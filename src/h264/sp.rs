@@ -250,7 +250,7 @@ mod tests {
         assert_eq!(c[0], 7 * 16);
         assert!(c[1..].iter().all(|&v| v == 0));
         // The inverse expects the 8.5.12 scaling: DC * 16 * 4 = 7 * 64 * 16 / 16.
-        for v in c.iter_mut() {
+        for v in &mut c {
             *v *= 4;
         }
         inverse4x4(&mut c);
@@ -269,7 +269,7 @@ mod tests {
         let dc = (q * 10) << 4; // 6400
         let expect = ((dc + 32) >> 6).clamp(0, 255); // 100
         assert_eq!(q, 40);
-        assert!(dst.iter().all(|&v| v as i32 == expect), "{dst:?}");
+        assert!(dst.iter().all(|&v| i32::from(v) == expect), "{dst:?}");
         // The switching path at the same QS gives the same answer with no
         // levels, since both quantise the same coefficient with QS.
         let mut dst2 = [100u8; 16];
@@ -290,7 +290,7 @@ mod tests {
         let dc = (q * 16) << 4;
         let expect = (dc + 32) >> 6;
         assert!(
-            flat.iter().all(|&v| v as i32 == expect),
+            flat.iter().all(|&v| i32::from(v) == expect),
             "{flat:?} vs {expect}"
         );
     }
@@ -318,8 +318,8 @@ mod tests {
             assert!((0..4).all(|j| b[i * 8 + j] == b[i * 8]));
             assert!((4..8).all(|j| b[i * 8 + j] == b[i * 8 + 4]));
         }
-        let d_left = b[0] as i32 - a[0] as i32;
-        let d_right = b[4] as i32 - a[4] as i32;
+        let d_left = i32::from(b[0]) - i32::from(a[0]);
+        let d_right = i32::from(b[4]) - i32::from(a[4]);
         assert!(d_left > 0 && d_right < 0, "{d_left} {d_right}");
         assert!((d_left + d_right).abs() <= 1);
         assert_eq!(b[0], b[4 * 8]);
@@ -327,8 +327,8 @@ mod tests {
         // bottom instead, leaving the columns of each half uniform.
         let mut c = pred;
         chroma_420(&mut c, 8, &[0, 0, 1, 0], &ac, 28, 28, true, 255);
-        let d_top = c[0] as i32 - a[0] as i32;
-        let d_bottom = c[4 * 8] as i32 - a[4 * 8] as i32;
+        let d_top = i32::from(c[0]) - i32::from(a[0]);
+        let d_bottom = i32::from(c[4 * 8]) - i32::from(a[4 * 8]);
         assert!(d_top > 0 && d_bottom < 0, "{d_top} {d_bottom}");
         assert!((d_top + d_bottom).abs() <= 1);
         assert_eq!(c[0], c[3]);

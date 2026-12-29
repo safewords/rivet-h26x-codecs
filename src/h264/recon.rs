@@ -67,7 +67,7 @@ pub struct SliceRefs<'a, S: Sample = u8> {
     pub bit_depth_chroma: u32,
 }
 
-impl<'a, S: Sample> SliceRefs<'a, S> {
+impl<S: Sample> SliceRefs<'_, S> {
     /// The list entry and picture parity a reference index names: the entry
     /// itself for a frame macroblock (or a field picture); for a field
     /// macroblock of an MBAFF frame, entry `ref_idx >> 1` read as the field
@@ -290,7 +290,7 @@ pub(crate) fn explicit_weighting_depths(
 
 /// Per-slice quantisation state.
 pub struct QpState {
-    /// `QP_Y,PRED` — the previous macroblock's QP_Y in decoding order.
+    /// `QP_Y,PRED` — the previous macroblock's `QP_Y` in decoding order.
     pub prev_qp: i32,
     /// `chroma_qp_index_offset`, `second_chroma_qp_index_offset`.
     pub chroma_offset: [i32; 2],
@@ -299,7 +299,7 @@ pub struct QpState {
 use super::mb::chroma_qp;
 
 /// Whether the macroblock at `addr` may supply intra prediction samples
-/// (available, and intra when constrained_intra_pred is on).
+/// (available, and intra when `constrained_intra_pred` is on).
 pub(crate) fn intra_ok(info: &PicInfo, ctx: &SliceCtx, addr: Option<usize>) -> bool {
     match addr {
         Some(a) => !ctx.constrained_intra_pred || info.mbs[a].kind.is_intra(),
@@ -401,6 +401,9 @@ pub fn derive<S: Sample>(
     refs: &SliceRefs<S>,
     scratch: &mut DeriveScratch,
 ) -> Result<()> {
+    // `H26X_TRACE=<mbaddr>`, read once: getenv per macroblock was measurable.
+    static TRACE_MB: std::sync::OnceLock<Option<usize>> = std::sync::OnceLock::new();
+
     #[cfg(test)]
     MV_CENSUS.with(|c| {
         if let Some(log) = c.borrow_mut().as_mut() {
@@ -436,8 +439,6 @@ pub fn derive<S: Sample>(
 
     let intra = layer.kind.is_intra();
     cur.mb_intra[addr] = intra;
-    // `H26X_TRACE=<mbaddr>`, read once: getenv per macroblock was measurable.
-    static TRACE_MB: std::sync::OnceLock<Option<usize>> = std::sync::OnceLock::new();
     let trace_mb = *TRACE_MB.get_or_init(|| {
         std::env::var("H26X_TRACE").ok().and_then(|t| {
             if t == "all" {
@@ -513,7 +514,7 @@ pub fn derive<S: Sample>(
     } else {
         let mut nzm = 0u16;
         for b in 0..16 {
-            nzm |= ((layer.nz[0][b] != 0) as u16) << b;
+            nzm |= u16::from(layer.nz[0][b] != 0) << b;
         }
         if layer.transform_8x8 {
             // Spread each 8x8's bit over its four 4x4s.
@@ -538,7 +539,7 @@ pub fn derive<S: Sample>(
     m.dc_cbf = layer.dc_cbf;
     m.sub_direct = if layer.kind == MbKind::Inter8x8 {
         (0..4)
-            .map(|p| ((layer.sub_shape[p] == SubMbShape::Direct) as u8) << p)
+            .map(|p| u8::from(layer.sub_shape[p] == SubMbShape::Direct) << p)
             .sum()
     } else {
         0
@@ -628,7 +629,7 @@ pub fn reconstruct<S: Sample>(
                         .iter_mut()
                         .zip(&layer.pcm[y * 16..y * 16 + 16])
                     {
-                        *d = S::from_i32(v as i32);
+                        *d = S::from_i32(i32::from(v));
                     }
                 }
                 let (mbw_c, mbh_c) = match cur.chroma {
@@ -648,13 +649,13 @@ pub fn reconstruct<S: Sample>(
                             .iter_mut()
                             .zip(&layer.pcm[256 + y * mbw_c..256 + (y + 1) * mbw_c])
                         {
-                            *d = S::from_i32(v as i32);
+                            *d = S::from_i32(i32::from(v));
                         }
                         for (d, &v) in cur.cr.data[coff + y * cstride..coff + y * cstride + mbw_c]
                             .iter_mut()
                             .zip(&layer.pcm[256 + n + y * mbw_c..256 + n + (y + 1) * mbw_c])
                         {
-                            *d = S::from_i32(v as i32);
+                            *d = S::from_i32(i32::from(v));
                         }
                     }
                 }
@@ -933,7 +934,7 @@ pub fn reconstruct<S: Sample>(
     Ok(())
 }
 
-/// Availability for Intra_4x4 block `(bx, by)` (raster) of the current MB.
+/// Availability for `Intra_4x4` block `(bx, by)` (raster) of the current MB.
 pub(crate) fn intra_avail_4x4(
     info: &PicInfo,
     ctx: &SliceCtx,
@@ -977,7 +978,7 @@ pub(crate) fn intra_avail_4x4(
     }
 }
 
-/// Availability for Intra_8x8 block `blk8`.
+/// Availability for `Intra_8x8` block `blk8`.
 pub(crate) fn intra_avail_8x8(
     info: &PicInfo,
     ctx: &SliceCtx,
@@ -1452,9 +1453,9 @@ fn predict_jobs<S: Sample>(
             }
             let (fi, rpar) = refs.resolve(list, ri, field_mb, geom.parity);
             let yb = (py + y) as i32;
-            let yi = yb + (mv.y as i32 >> 2);
+            let yi = yb + (i32::from(mv.y) >> 2);
             let need_l = yi + h as i32 + 3;
-            let yci = (yb >> 1) + (mv.y as i32 >> 3);
+            let yci = (yb >> 1) + (i32::from(mv.y) >> 3);
             let need_c = 2 * (yci + (h as i32 >> 1) + 1);
             let need = need_l.max(need_c).clamp(1, pic_h);
             // A field reference's progress counts frame rows (two per field row).
@@ -1486,7 +1487,7 @@ pub(crate) struct ColBlock {
     pub(crate) scale: VertScale,
 }
 
-/// For a frame picture whose RefPicList1[0] is a field-coded frame: the
+/// For a frame picture whose `RefPicList1[0]` is a field-coded frame: the
 /// field of it that is colPic (Table 8-6 — the one closer in POC).
 fn col_field_of_frame<S: Sample>(refs: &SliceRefs<S>, col: &Frame<S>) -> u8 {
     col_field_by_poc(refs.cur_poc, col)
@@ -1496,7 +1497,7 @@ fn col_field_of_frame<S: Sample>(refs: &SliceRefs<S>, col: &Frame<S>) -> u8 {
 fn col_field_by_poc<S: Sample>(cur_poc: i32, col: &Frame<S>) -> u8 {
     let top = (col.field_poc[0] - cur_poc).abs();
     let bottom = (col.field_poc[1] - cur_poc).abs();
-    if top < bottom { 0 } else { 1 }
+    u8::from(top >= bottom)
 }
 
 /// What the colocated derivation reads of the current picture: which
@@ -1863,7 +1864,7 @@ fn direct_partitions<S: Sample>(
                     let opposite = scale == VertScale::OneToOne
                         && ref_par_col != PARITY_FRAME
                         && ref_par_col != mb_parity;
-                    (frm << 1) + opposite as i8
+                    (frm << 1) + i8::from(opposite)
                 } else {
                     let want_par = match scale {
                         VertScale::OneToOne => ref_par_col,
@@ -1891,8 +1892,8 @@ fn direct_partitions<S: Sample>(
                     let td = (poc1 - poc0).clamp(-128, 127);
                     let tx = (16384 + (td / 2).abs()) / td;
                     let dsf = ((tb * tx + 32) >> 6).clamp(-1024, 1023);
-                    let sx = ((dsf * mv_col.x as i32 + 128) >> 8) as i16;
-                    let sy = ((dsf * mv_col.y as i32 + 128) >> 8) as i16;
+                    let sx = ((dsf * i32::from(mv_col.x) + 128) >> 8) as i16;
+                    let sy = ((dsf * i32::from(mv_col.y) + 128) >> 8) as i16;
                     (
                         Mv::new(sx, sy),
                         Mv::new(sx.wrapping_sub(mv_col.x), sy.wrapping_sub(mv_col.y)),
@@ -1965,7 +1966,7 @@ fn plane_mut<S: Sample>(cur: &mut Frame<S>, p: usize) -> &mut super::frame::Padd
     }
 }
 
-/// Whether an Intra_NxN / Intra_16x16 mode is vertical (`Some(false)`) or
+/// Whether an `Intra_NxN` / `Intra_16x16` mode is vertical (`Some(false)`) or
 /// horizontal (`Some(true)`) — the modes whose transform-bypass residual is
 /// accumulated (8.5.15).
 #[inline(always)]

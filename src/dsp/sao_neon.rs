@@ -15,6 +15,10 @@
 
 #![cfg(target_arch = "aarch64")]
 
+#[allow(
+    clippy::wildcard_imports,
+    reason = "SIMD intrinsics are used by name throughout"
+)]
 use std::arch::aarch64::*;
 
 use super::Cpu;
@@ -26,9 +30,9 @@ use crate::sample::Sample;
 unsafe fn load8<S: Sample>(p: *const S) -> int16x8_t {
     unsafe {
         if S::BYTES == 1 {
-            vreinterpretq_s16_u16(vmovl_u8(vld1_u8(p as *const u8)))
+            vreinterpretq_s16_u16(vmovl_u8(vld1_u8(p.cast::<u8>())))
         } else {
-            vld1q_s16(p as *const i16)
+            vld1q_s16(p.cast::<i16>())
         }
     }
 }
@@ -65,7 +69,7 @@ pub(crate) fn sao_edge_stats<S: Sample>(
     unsafe {
         edge_impl(
             rec, origin, stride, src, src_stride, w, h, na, nb, max, reach, tally, near,
-        )
+        );
     }
 }
 
@@ -134,7 +138,7 @@ unsafe fn edge_impl<S: Sample>(
                     vst1q_u16(mv.as_mut_ptr(), rail);
                     for l in 0..8 {
                         if mv[l] != 0 {
-                            near.push((ev[l] as u8, rv[l] as u16, dv[l] as i32));
+                            near.push((ev[l] as u8, rv[l] as u16, i32::from(dv[l])));
                         }
                     }
                 }
@@ -244,7 +248,7 @@ mod tests {
                                 &mut got,
                                 &mut near,
                             );
-                            near.sort();
+                            near.sort_unstable();
                             (got, near)
                         };
                         assert_eq!(

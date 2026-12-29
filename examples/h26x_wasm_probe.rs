@@ -36,7 +36,7 @@ impl Hasher {
 
     fn write(&mut self, bytes: &[u8]) {
         for &b in bytes {
-            self.0 ^= b as u64;
+            self.0 ^= u64::from(b);
             self.0 = self.0.wrapping_mul(0x100_0000_01b3);
         }
     }
@@ -68,6 +68,10 @@ pub extern "C" fn h26x_rung(out: *mut u8) -> u32 {
 /// the stream into and to read the hash out of.
 ///
 /// Never freed: the module decodes one stream and is thrown away.
+///
+/// # Panics
+///
+/// If `len`, rounded up to 8, is more than `isize::MAX`.
 #[unsafe(no_mangle)]
 pub extern "C" fn h26x_scratch(len: usize) -> *mut u8 {
     unsafe { alloc(Layout::from_size_align(len.max(1), 8).unwrap()) }
@@ -173,7 +177,7 @@ macro_rules! intra_check {
             u32,
         ) = ($s, $d, $max);
         let mut fails = 0u32;
-        let mut seed = 0x1a7a_u64 + max as u64;
+        let mut seed = 0x1a7a_u64 + u64::from(max);
         let stride = 40;
         for n in [4usize, 8, 16, 32] {
             let refs: Vec<u16> = (0..3 * 64 + 1 + 32)
@@ -184,17 +188,17 @@ macro_rules! intra_check {
             let mut b = vec![<$t>::default(); stride * 33];
             (s.intra_planar)(&mut a, stride, left, top, n);
             (d.intra_planar)(&mut b, stride, left, top, n);
-            fails += (a != b) as u32;
+            fails += u32::from(a != b);
             for edge in [false, true] {
                 (s.intra_dc)(&mut a, stride, left, top, n, edge);
                 (d.intra_dc)(&mut b, stride, left, top, n, edge);
-                fails += (a != b) as u32;
+                fails += u32::from(a != b);
             }
             for angle in ANGLES {
                 for transposed in [false, true] {
                     (s.intra_angular)(&mut a, stride, &refs, n, angle, transposed);
                     (d.intra_angular)(&mut b, stride, &refs, n, angle, transposed);
-                    fails += (a != b) as u32;
+                    fails += u32::from(a != b);
                 }
             }
         }
@@ -217,9 +221,7 @@ macro_rules! intra_check {
 #[unsafe(no_mangle)]
 pub extern "C" fn h26x_hevc_dsp_check() -> u32 {
     use h26x::dsp::hevc::HevcDsp;
-    let s = HevcDsp::<u8>::SCALAR;
-    let d = HevcDsp::<u8>::new(h26x::dsp::Cpu::detect());
-    let mut fails = 0u32;
+
     // Every PU width the dispatch serves, including the AMP widths (12, 24,
     // 48) and the odd chroma one (6).
     const SIZES: [(usize, usize); 12] = [
@@ -236,6 +238,13 @@ pub extern "C" fn h26x_hevc_dsp_check() -> u32 {
         (48, 64),
         (64, 64),
     ];
+    const CORNERS: [i16; 12] = [
+        -32768, -32767, -16384, -64, -1, 0, 1, 63, 16383, 16384, 32766, 32767,
+    ];
+
+    let s = HevcDsp::<u8>::SCALAR;
+    let d = HevcDsp::<u8>::new(h26x::dsp::Cpu::detect());
+    let mut fails = 0u32;
 
     // Interpolation: first stage over bytes, second stage over 14-bit
     // intermediates — the latter in both the contiguous (stride == w, the
@@ -249,55 +258,52 @@ pub extern "C" fn h26x_hevc_dsp_check() -> u32 {
         for frac in 0..4 {
             (s.qpel_h)(&mut a, &src, stride, w, h, frac, 0);
             (d.qpel_h)(&mut b, &src, stride, w, h, frac, 0);
-            fails += (a != b) as u32;
+            fails += u32::from(a != b);
             (s.qpel_v)(&mut a, &src, stride, w, h, frac, 0);
             (d.qpel_v)(&mut b, &src, stride, w, h, frac, 0);
-            fails += (a != b) as u32;
+            fails += u32::from(a != b);
             let mid: Vec<i16> = (0..stride * 96)
                 .map(|_| (lcg(&mut seed) % 30000) as i16 - 15000)
                 .collect();
             (s.qpel_v2)(&mut a, &mid, stride, w, h, frac);
             (d.qpel_v2)(&mut b, &mid, stride, w, h, frac);
-            fails += (a != b) as u32;
+            fails += u32::from(a != b);
             let flat: Vec<i16> = (0..w * (h + 7))
                 .map(|_| (lcg(&mut seed) % 30000) as i16 - 15000)
                 .collect();
             (s.qpel_v2)(&mut a, &flat, w, w, h, frac);
             (d.qpel_v2)(&mut b, &flat, w, w, h, frac);
-            fails += (a != b) as u32;
+            fails += u32::from(a != b);
         }
         for frac in 0..8 {
             (s.epel_h)(&mut a, &src, stride, w, h, frac, 0);
             (d.epel_h)(&mut b, &src, stride, w, h, frac, 0);
-            fails += (a != b) as u32;
+            fails += u32::from(a != b);
             (s.epel_v)(&mut a, &src, stride, w, h, frac, 0);
             (d.epel_v)(&mut b, &src, stride, w, h, frac, 0);
-            fails += (a != b) as u32;
+            fails += u32::from(a != b);
             let mid: Vec<i16> = (0..stride * 96)
                 .map(|_| (lcg(&mut seed) % 30000) as i16 - 15000)
                 .collect();
             (s.epel_v2)(&mut a, &mid, stride, w, h, frac);
             (d.epel_v2)(&mut b, &mid, stride, w, h, frac);
-            fails += (a != b) as u32;
+            fails += u32::from(a != b);
             let flat: Vec<i16> = (0..w * (h + 3))
                 .map(|_| (lcg(&mut seed) % 30000) as i16 - 15000)
                 .collect();
             (s.epel_v2)(&mut a, &flat, w, w, h, frac);
             (d.epel_v2)(&mut b, &flat, w, w, h, frac);
-            fails += (a != b) as u32;
+            fails += u32::from(a != b);
         }
         (s.qpel_copy)(&mut a, &src, stride, w, h, 6);
         (d.qpel_copy)(&mut b, &src, stride, w, h, 6);
-        fails += (a != b) as u32;
+        fails += u32::from(a != b);
     }
 
     // Combination and weighting, over the 14-bit domain and over the
     // saturation corners (the extreme palette drives the saturating-add
     // shortcut through every branch of its exactness argument).
     let mut seed = 41u64;
-    const CORNERS: [i16; 12] = [
-        -32768, -32767, -16384, -64, -1, 0, 1, 63, 16383, 16384, 32766, 32767,
-    ];
     for &(w, h) in &SIZES {
         for corner in [false, true] {
             let draw = |seed: &mut u64| -> i16 {
@@ -314,10 +320,10 @@ pub extern "C" fn h26x_hevc_dsp_check() -> u32 {
             let mut b = vec![0u8; stride * h];
             (s.uni)(&mut a, stride, &pa, w, h, 6, 255);
             (d.uni)(&mut b, stride, &pa, w, h, 6, 255);
-            fails += (a != b) as u32;
+            fails += u32::from(a != b);
             (s.bi)(&mut a, stride, &pa, &pb, w, h, 7, 255);
             (d.bi)(&mut b, stride, &pa, &pb, w, h, 7, 255);
-            fails += (a != b) as u32;
+            fails += u32::from(a != b);
             for &(lwd, wt, o) in &[
                 (6i32, 64i32, 0i32),
                 (0, 1, 3),
@@ -327,10 +333,10 @@ pub extern "C" fn h26x_hevc_dsp_check() -> u32 {
             ] {
                 (s.weighted_uni)(&mut a, stride, &pa, w, h, lwd, wt, o, 255);
                 (d.weighted_uni)(&mut b, stride, &pa, w, h, lwd, wt, o, 255);
-                fails += (a != b) as u32;
+                fails += u32::from(a != b);
                 (s.weighted_bi)(&mut a, stride, &pa, &pb, w, h, lwd, wt, 64 - wt, o, -o, 255);
                 (d.weighted_bi)(&mut b, stride, &pa, &pb, w, h, lwd, wt, 64 - wt, o, -o, 255);
-                fails += (a != b) as u32;
+                fails += u32::from(a != b);
             }
         }
     }
@@ -355,7 +361,7 @@ pub extern "C" fn h26x_hevc_dsp_check() -> u32 {
             let mut b = base.clone();
             (s.add_residual)(&mut a, stride, &res, n, 255);
             (d.add_residual)(&mut b, stride, &res, n, 255);
-            fails += (a != b) as u32;
+            fails += u32::from(a != b);
         }
     }
 
@@ -383,13 +389,13 @@ pub extern "C" fn h26x_hevc_dsp_check() -> u32 {
                 let mut b = c.clone();
                 (s.idst4)(&mut a, bd_shift, 3, 3);
                 (d.idst4)(&mut b, bd_shift, 3, 3);
-                fails += (a != b) as u32;
+                fails += u32::from(a != b);
             }
             let mut a = c.clone();
             let mut b = c;
             (s.idct[(log2 - 2) as usize])(&mut a, bd_shift, mx, my);
             (d.idct[(log2 - 2) as usize])(&mut b, bd_shift, mx, my);
-            fails += (a != b) as u32;
+            fails += u32::from(a != b);
         }
     }
 
@@ -407,7 +413,7 @@ pub extern "C" fn h26x_hevc_dsp_check() -> u32 {
         let mut b = vec![0u8; src.len()];
         (s.sao_band)(&mut a, stride, &src, stride, w, h, &table, 3, 255);
         (d.sao_band)(&mut b, stride, &src, stride, w, h, &table, 3, 255);
-        fails += (a != b) as u32;
+        fails += u32::from(a != b);
         let mut off = [0i16; 5];
         for k in [0usize, 1, 3, 4] {
             off[k] = (lcg(&mut seed) % 15) as i16 - 7;
@@ -423,7 +429,7 @@ pub extern "C" fn h26x_hevc_dsp_check() -> u32 {
             let mut b = src.clone();
             (s.sao_edge)(&mut a, &src, origin, stride, w, h, na, nb, &off, 255);
             (d.sao_edge)(&mut b, &src, origin, stride, w, h, na, nb, &off, 255);
-            fails += (a != b) as u32;
+            fails += u32::from(a != b);
         }
     }
 
@@ -445,20 +451,20 @@ pub extern "C" fn h26x_hevc_dsp_check() -> u32 {
                 for fy in 0..4 {
                     (s.qpel_uni)(&mut a, ds, &src, stride, w, h, fx, fy, &mut ta, 8);
                     (d.qpel_uni)(&mut b, ds, &src, stride, w, h, fx, fy, &mut tb, 8);
-                    fails += (a != b) as u32;
+                    fails += u32::from(a != b);
                     (s.qpel_bi)(&mut a, ds, &src, stride, w, h, fx, fy, &mut ta, &other, 8);
                     (d.qpel_bi)(&mut b, ds, &src, stride, w, h, fx, fy, &mut tb, &other, 8);
-                    fails += (a != b) as u32;
+                    fails += u32::from(a != b);
                 }
             }
             for fx in 0..8 {
                 for fy in 0..8 {
                     (s.epel_uni)(&mut a, ds, &src, stride, w, h, fx, fy, &mut ta, 8);
                     (d.epel_uni)(&mut b, ds, &src, stride, w, h, fx, fy, &mut tb, 8);
-                    fails += (a != b) as u32;
+                    fails += u32::from(a != b);
                     (s.epel_bi)(&mut a, ds, &src, stride, w, h, fx, fy, &mut ta, &other, 8);
                     (d.epel_bi)(&mut b, ds, &src, stride, w, h, fx, fy, &mut tb, &other, 8);
-                    fails += (a != b) as u32;
+                    fails += u32::from(a != b);
                 }
             }
         }
@@ -508,7 +514,7 @@ pub extern "C" fn h26x_hevc_dsp_check() -> u32 {
                 (d.deblock_chroma_h)(&mut b, off, stride, tc4, np4, nq4, 255);
             }
         }
-        fails += (a != b) as u32;
+        fails += u32::from(a != b);
     }
 
     // ------------------------------------------------------------------
@@ -523,7 +529,7 @@ pub extern "C" fn h26x_hevc_dsp_check() -> u32 {
         let shift1 = bd.min(12) as i32 - 8;
 
         // Interpolation.
-        let mut seed = 61u64 + bd as u64;
+        let mut seed = 61u64 + u64::from(bd);
         let stride = 96;
         let src: Vec<u16> = (0..stride * 96)
             .map(|_| (lcg(&mut seed) % (max as u32 + 1)) as u16)
@@ -534,38 +540,38 @@ pub extern "C" fn h26x_hevc_dsp_check() -> u32 {
             for frac in 0..4 {
                 (s.qpel_h)(&mut a, &src, stride, w, h, frac, shift1);
                 (d.qpel_h)(&mut b, &src, stride, w, h, frac, shift1);
-                fails += (a != b) as u32;
+                fails += u32::from(a != b);
                 (s.qpel_v)(&mut a, &src, stride, w, h, frac, shift1);
                 (d.qpel_v)(&mut b, &src, stride, w, h, frac, shift1);
-                fails += (a != b) as u32;
+                fails += u32::from(a != b);
                 let mid: Vec<i16> = (0..stride * 96)
                     .map(|_| (lcg(&mut seed) % 30000) as i16 - 15000)
                     .collect();
                 (s.qpel_v2)(&mut a, &mid, stride, w, h, frac);
                 (d.qpel_v2)(&mut b, &mid, stride, w, h, frac);
-                fails += (a != b) as u32;
+                fails += u32::from(a != b);
             }
             for frac in 0..8 {
                 (s.epel_h)(&mut a, &src, stride, w, h, frac, shift1);
                 (d.epel_h)(&mut b, &src, stride, w, h, frac, shift1);
-                fails += (a != b) as u32;
+                fails += u32::from(a != b);
                 (s.epel_v)(&mut a, &src, stride, w, h, frac, shift1);
                 (d.epel_v)(&mut b, &src, stride, w, h, frac, shift1);
-                fails += (a != b) as u32;
+                fails += u32::from(a != b);
                 let mid: Vec<i16> = (0..stride * 96)
                     .map(|_| (lcg(&mut seed) % 30000) as i16 - 15000)
                     .collect();
                 (s.epel_v2)(&mut a, &mid, stride, w, h, frac);
                 (d.epel_v2)(&mut b, &mid, stride, w, h, frac);
-                fails += (a != b) as u32;
+                fails += u32::from(a != b);
             }
             (s.qpel_copy)(&mut a, &src, stride, w, h, 14 - bd as i32);
             (d.qpel_copy)(&mut b, &src, stride, w, h, 14 - bd as i32);
-            fails += (a != b) as u32;
+            fails += u32::from(a != b);
         }
 
         // Combination and weighting, with the corner palette again.
-        let mut seed = 67u64 + bd as u64;
+        let mut seed = 67u64 + u64::from(bd);
         for &(w, h) in &SIZES {
             for corner in [false, true] {
                 let draw = |seed: &mut u64| -> i16 {
@@ -582,10 +588,10 @@ pub extern "C" fn h26x_hevc_dsp_check() -> u32 {
                 let mut b = vec![0u16; stride * h];
                 (s.uni)(&mut a, stride, &pa, w, h, 14 - bd as i32, max);
                 (d.uni)(&mut b, stride, &pa, w, h, 14 - bd as i32, max);
-                fails += (a != b) as u32;
+                fails += u32::from(a != b);
                 (s.bi)(&mut a, stride, &pa, &pb, w, h, 15 - bd as i32, max);
                 (d.bi)(&mut b, stride, &pa, &pb, w, h, 15 - bd as i32, max);
-                fails += (a != b) as u32;
+                fails += u32::from(a != b);
                 for &(lwd, wt, o) in &[
                     (6i32, 64i32, 0i32),
                     (0, 1, 3),
@@ -596,16 +602,16 @@ pub extern "C" fn h26x_hevc_dsp_check() -> u32 {
                     let lwd = lwd + 14 - bd as i32;
                     (s.weighted_uni)(&mut a, stride, &pa, w, h, lwd, wt, o, max);
                     (d.weighted_uni)(&mut b, stride, &pa, w, h, lwd, wt, o, max);
-                    fails += (a != b) as u32;
+                    fails += u32::from(a != b);
                     (s.weighted_bi)(&mut a, stride, &pa, &pb, w, h, lwd, wt, 64 - wt, o, -o, max);
                     (d.weighted_bi)(&mut b, stride, &pa, &pb, w, h, lwd, wt, 64 - wt, o, -o, max);
-                    fails += (a != b) as u32;
+                    fails += u32::from(a != b);
                 }
             }
         }
 
         // Residual add.
-        let mut seed = 71u64 + bd as u64;
+        let mut seed = 71u64 + u64::from(bd);
         for &n in &[4usize, 8, 16, 32] {
             for corner in [false, true] {
                 let stride = n + 7;
@@ -625,12 +631,12 @@ pub extern "C" fn h26x_hevc_dsp_check() -> u32 {
                 let mut b = base;
                 (s.add_residual)(&mut a, stride, &res, n, max);
                 (d.add_residual)(&mut b, stride, &res, n, max);
-                fails += (a != b) as u32;
+                fails += u32::from(a != b);
             }
         }
 
         // Fused interpolation + prediction.
-        let mut seed = 73u64 + bd as u64;
+        let mut seed = 73u64 + u64::from(bd);
         {
             let stride = 128;
             let src: Vec<u16> = (0..stride * 128)
@@ -649,27 +655,27 @@ pub extern "C" fn h26x_hevc_dsp_check() -> u32 {
                     for fy in 0..4 {
                         (s.qpel_uni)(&mut a, ds, &src, stride, w, h, fx, fy, &mut ta, bd);
                         (d.qpel_uni)(&mut b, ds, &src, stride, w, h, fx, fy, &mut tb, bd);
-                        fails += (a != b) as u32;
+                        fails += u32::from(a != b);
                         (s.qpel_bi)(&mut a, ds, &src, stride, w, h, fx, fy, &mut ta, &other, bd);
                         (d.qpel_bi)(&mut b, ds, &src, stride, w, h, fx, fy, &mut tb, &other, bd);
-                        fails += (a != b) as u32;
+                        fails += u32::from(a != b);
                     }
                 }
                 for fx in 0..8 {
                     for fy in 0..8 {
                         (s.epel_uni)(&mut a, ds, &src, stride, w, h, fx, fy, &mut ta, bd);
                         (d.epel_uni)(&mut b, ds, &src, stride, w, h, fx, fy, &mut tb, bd);
-                        fails += (a != b) as u32;
+                        fails += u32::from(a != b);
                         (s.epel_bi)(&mut a, ds, &src, stride, w, h, fx, fy, &mut ta, &other, bd);
                         (d.epel_bi)(&mut b, ds, &src, stride, w, h, fx, fy, &mut tb, &other, bd);
-                        fails += (a != b) as u32;
+                        fails += u32::from(a != b);
                     }
                 }
             }
         }
 
         // SAO.
-        let mut seed = 79u64 + bd as u64;
+        let mut seed = 79u64 + u64::from(bd);
         let stride = 72;
         let src: Vec<u16> = (0..stride * 80)
             .map(|_| (lcg(&mut seed) % (max as u32 + 1)) as u16)
@@ -704,7 +710,7 @@ pub extern "C" fn h26x_hevc_dsp_check() -> u32 {
                 bd as i32 - 5,
                 max,
             );
-            fails += (a != b) as u32;
+            fails += u32::from(a != b);
             let mut off = [0i16; 5];
             for k in [0usize, 1, 3, 4] {
                 off[k] = (lcg(&mut seed) % 15) as i16 - 7;
@@ -719,12 +725,12 @@ pub extern "C" fn h26x_hevc_dsp_check() -> u32 {
                 let mut b = src.clone();
                 (s.sao_edge)(&mut a, &src, origin, stride, w, h, na, nb, &off, max);
                 (d.sao_edge)(&mut b, &src, origin, stride, w, h, na, nb, &off, max);
-                fails += (a != b) as u32;
+                fails += u32::from(a != b);
             }
         }
 
         // Deblocking, with bit-depth-scaled beta/tc as the spec derives them.
-        let mut seed = 83u64 + bd as u64;
+        let mut seed = 83u64 + u64::from(bd);
         let stride = 48;
         let sh = bd - 8;
         for trial in 0..300 {
@@ -763,7 +769,7 @@ pub extern "C" fn h26x_hevc_dsp_check() -> u32 {
                     (d.deblock_chroma_h)(&mut b, off, stride, tc4, np4, nq4, max);
                 }
             }
-            fails += (a != b) as u32;
+            fails += u32::from(a != b);
         }
     }
 
@@ -815,6 +821,10 @@ pub extern "C" fn h26x_hevc_dsp_check() -> u32 {
 /// `tools/wasm.sh` checks the rung separately, which is what makes the
 /// simd128 run's zero meaningful.
 #[unsafe(no_mangle)]
+#[allow(
+    clippy::missing_panics_doc,
+    reason = "the slices made into arrays have the length of the array"
+)]
 pub extern "C" fn h26x_selftest() -> u32 {
     use h26x::dsp::Cpu;
     use h26x::dsp::h264::{H264Dsp, NO_DC, PRED_STRIDE};
@@ -922,7 +932,7 @@ pub extern "C" fn h26x_selftest() -> u32 {
             let alpha = (lcg(&mut seed) % 256) as i32;
             let beta = (lcg(&mut seed) % 20) as i32;
             let mut tc0 = [0i16; 4];
-            for t in tc0.iter_mut() {
+            for t in &mut tc0 {
                 *t = (lcg(&mut seed) % 6) as i16 - 1;
             }
             let off = 8 * stride + 8;
@@ -1093,26 +1103,26 @@ pub extern "C" fn h26x_enc_installed() -> u32 {
     let hs = hevc_enc_table(h26x::dsp::Cpu::SCALAR);
     let h = hevc_enc_table(cpu);
     let mut m = 0;
-    m |= (d.sad as usize != ds.sad as usize) as u32;
-    m |= ((d.satd as usize != ds.satd as usize) as u32) << 1;
-    m |= ((d.ssd as usize != ds.ssd as usize) as u32) << 2;
-    m |= ((0..4).all(|i| h.fdct[i] as usize != hs.fdct[i] as usize) as u32) << 3;
-    m |= ((h.fdst4 as usize != hs.fdst4 as usize) as u32) << 4;
-    m |= ((h.quant as usize != hs.quant as usize) as u32) << 5;
+    m |= u32::from(d.sad as usize != ds.sad as usize);
+    m |= u32::from(d.satd as usize != ds.satd as usize) << 1;
+    m |= u32::from(d.ssd as usize != ds.ssd as usize) << 2;
+    m |= u32::from((0..4).all(|i| h.fdct[i] as usize != hs.fdct[i] as usize)) << 3;
+    m |= u32::from(h.fdst4 as usize != hs.fdst4 as usize) << 4;
+    m |= u32::from(h.quant as usize != hs.quant as usize) << 5;
     let d16s = dist16_table(h26x::dsp::Cpu::SCALAR);
     let d16 = dist16_table(cpu);
-    m |= ((d16.sad as usize != d16s.sad as usize) as u32) << 6;
-    m |= ((d16.satd as usize != d16s.satd as usize) as u32) << 7;
-    m |= ((d16.ssd as usize != d16s.ssd as usize) as u32) << 8;
+    m |= u32::from(d16.sad as usize != d16s.sad as usize) << 6;
+    m |= u32::from(d16.satd as usize != d16s.satd as usize) << 7;
+    m |= u32::from(d16.ssd as usize != d16s.ssd as usize) << 8;
     let es = h264_enc_table(h26x::dsp::Cpu::SCALAR);
     let e = h264_enc_table(cpu);
     let t = e.fdct4 as usize != es.fdct4 as usize
         && e.fdct8 as usize != es.fdct8 as usize
         && e.hadamard4 as usize != es.hadamard4 as usize;
-    m |= (t as u32) << 9;
-    m |= ((e.quant4 as usize != es.quant4 as usize && e.quant8 as usize != es.quant8 as usize)
-        as u32)
-        << 10;
+    m |= u32::from(t) << 9;
+    m |= u32::from(
+        e.quant4 as usize != es.quant4 as usize && e.quant8 as usize != es.quant8 as usize,
+    ) << 10;
     m
 }
 
@@ -1236,10 +1246,10 @@ pub extern "C" fn h26x_enc_dsp_check() -> u32 {
             let oa = lcg(&mut seed) as usize % 64;
             let ob = lcg(&mut seed) as usize % 64;
             let (pa, pb) = (&a[oa..], &b[ob..]);
-            fail |= ((d.sad)(pa, sa, pb, sb, w, h) != (s.sad)(pa, sa, pb, sb, w, h)) as u32;
+            fail |= u32::from((d.sad)(pa, sa, pb, sb, w, h) != (s.sad)(pa, sa, pb, sb, w, h));
             fail |=
-                (((d.satd)(pa, sa, pb, sb, w, h) != (s.satd)(pa, sa, pb, sb, w, h)) as u32) << 1;
-            fail |= (((d.ssd)(pa, sa, pb, sb, w, h) != (s.ssd)(pa, sa, pb, sb, w, h)) as u32) << 2;
+                u32::from((d.satd)(pa, sa, pb, sb, w, h) != (s.satd)(pa, sa, pb, sb, w, h)) << 1;
+            fail |= u32::from((d.ssd)(pa, sa, pb, sb, w, h) != (s.ssd)(pa, sa, pb, sb, w, h)) << 2;
         }
     }
     // The saturating extremes as a closed form, so the sweep does not rest
@@ -1247,9 +1257,9 @@ pub extern "C" fn h26x_enc_dsp_check() -> u32 {
     {
         let a = vec![0u8; 64 * 64];
         let b = vec![255u8; 64 * 64];
-        fail |= ((d.sad)(&a, 64, &b, 64, 64, 64) != 255 * 4096) as u32;
-        fail |= (((d.satd)(&a, 64, &b, 64, 64, 64) != 256 * ((16 * 255 + 1) >> 1)) as u32) << 1;
-        fail |= (((d.ssd)(&a, 64, &b, 64, 64, 64) != 255u64 * 255 * 4096) as u32) << 2;
+        fail |= u32::from((d.sad)(&a, 64, &b, 64, 64, 64) != 255 * 4096);
+        fail |= u32::from((d.satd)(&a, 64, &b, 64, 64, 64) != 256 * ((16 * 255 + 1) >> 1)) << 1;
+        fail |= u32::from((d.ssd)(&a, 64, &b, 64, 64, 64) != 255u64 * 255 * 4096) << 2;
     }
     // The 16-bit table, through the sweep its native tiers' tests run, at 9
     // to 16 bits.
@@ -1269,13 +1279,13 @@ pub extern "C" fn h26x_enc_dsp_check() -> u32 {
                 let mut got = src.clone();
                 (s.fdct[(log2 - 2) as usize])(&mut want, log2, bit_depth);
                 (d.fdct[(log2 - 2) as usize])(&mut got, log2, bit_depth);
-                fail |= ((got != want) as u32) << 3;
+                fail |= u32::from(got != want) << 3;
                 if log2 == 2 {
                     let mut want = src.clone();
                     let mut got = src.clone();
                     (s.fdst4)(&mut want, bit_depth);
                     (d.fdst4)(&mut got, bit_depth);
-                    fail |= ((got != want) as u32) << 4;
+                    fail |= u32::from(got != want) << 4;
                 }
             }
         }
@@ -1294,7 +1304,7 @@ pub extern "C" fn h26x_enc_dsp_check() -> u32 {
                     let mut got = vec![0i16; n * n];
                     let nw = (s.quant)(&coeffs, &mut want, n, scale, qb, off);
                     let ng = (d.quant)(&coeffs, &mut got, n, scale, qb, off);
-                    fail |= ((got != want || ng != nw) as u32) << 5;
+                    fail |= u32::from(got != want || ng != nw) << 5;
                 }
             }
         }
@@ -1327,7 +1337,7 @@ pub extern "C" fn h26x_enc_dsp_check() -> u32 {
                 let (mut wh, mut gh) = (w4, w4);
                 (s.hadamard4)(&mut wh);
                 (d.hadamard4)(&mut gh);
-                fail |= ((g4 != w4 || g8 != w8 || gh != wh) as u32) << 7;
+                fail |= u32::from(g4 != w4 || g8 != w8 || gh != wh) << 7;
             }
         }
         // Multipliers over the range scaling lists give them: the flat
@@ -1353,7 +1363,7 @@ pub extern "C" fn h26x_enc_dsp_check() -> u32 {
                     let ng4 = (d.quant4)(&c4, &mut g4, mf4, qb4, quant_offset(qb4, intra));
                     let nw8 = (s.quant8)(&c8, &mut w8, mf8, qb8, quant_offset(qb8, intra));
                     let ng8 = (d.quant8)(&c8, &mut g8, mf8, qb8, quant_offset(qb8, intra));
-                    fail |= ((g4 != w4 || ng4 != nw4 || g8 != w8 || ng8 != nw8) as u32) << 8;
+                    fail |= u32::from(g4 != w4 || ng4 != nw4 || g8 != w8 || ng8 != nw8) << 8;
                 }
             }
         }
@@ -1381,8 +1391,8 @@ pub extern "C" fn h26x_enc_bench(group: u32, shape: u32, iters: u32) -> u32 {
         for i in 0..iters as usize {
             let o = (i & 31) * 3;
             sink = sink
-                .wrapping_add((d.sad)(&a[o..], 96, &b[o..], 96, n, n) as u64)
-                .wrapping_add((d.satd)(&a[o..], 96, &b[o..], 96, n, n) as u64)
+                .wrapping_add(u64::from((d.sad)(&a[o..], 96, &b[o..], 96, n, n)))
+                .wrapping_add(u64::from((d.satd)(&a[o..], 96, &b[o..], 96, n, n)))
                 .wrapping_add((d.ssd)(&a[o..], 96, &b[o..], 96, n, n));
         }
     } else {
@@ -1395,14 +1405,14 @@ pub extern "C" fn h26x_enc_bench(group: u32, shape: u32, iters: u32) -> u32 {
         for _ in 0..iters {
             work.copy_from_slice(&src);
             (d.fdct[(log2 - 2) as usize])(&mut work, log2, 8);
-            sink = sink.wrapping_add((d.quant)(
+            sink = sink.wrapping_add(u64::from((d.quant)(
                 &work,
                 &mut levels,
                 n,
                 20560,
                 qbits(26, log2, 8),
                 1 << 10,
-            ) as u64);
+            )));
         }
     }
     (sink ^ (sink >> 32)) as u32
@@ -1460,9 +1470,8 @@ pub extern "C" fn h26x_encode(
     let recon: Vec<Vec<u8>>;
     macro_rules! drive {
         ($enc:expr) => {{
-            let mut enc = match $enc {
-                Ok(e) => e,
-                Err(_) => return u32::MAX,
+            let Ok(mut enc) = $enc else {
+                return u32::MAX;
             };
             for chunk in data.chunks_exact(fb) {
                 match enc.push(chunk) {

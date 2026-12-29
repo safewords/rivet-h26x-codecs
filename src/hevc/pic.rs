@@ -84,9 +84,9 @@ pub struct PicInfo {
     /// Per 4x4: bit 0 = a transform block edge lies on this block's left side,
     /// bit 1 = a prediction block edge does; bits 2/3 the same for the top.
     pub edges: Vec<u8>,
-    /// Per CTB: index into `slices` (u16::MAX = not decoded).
+    /// Per CTB: index into `slices` (`u16::MAX` = not decoded).
     pub ctb_slice: Vec<u16>,
-    /// Per CTB: `SliceAddrRs` (u32::MAX = not decoded).
+    /// Per CTB: `SliceAddrRs` (`u32::MAX` = not decoded).
     pub ctb_slice_addr: Vec<u32>,
     /// SAO parameters per CTB per component.
     pub sao: Vec<[SaoParams; 3]>,
@@ -383,17 +383,17 @@ impl PicInfo {
             let word = u64::from_ne_bytes([b; 8]);
             for by in (y >> 2)..((y + h) >> 2) {
                 let row = &mut arr[by * w4 + bx0..by * w4 + bx1];
-                let p = row.as_mut_ptr() as *mut u8;
+                let p = row.as_mut_ptr().cast::<u8>();
                 // SAFETY: `row` holds `n` bytes; each store stays inside it.
                 unsafe {
                     match n {
                         1 => *p = b,
-                        2 => std::ptr::write_unaligned(p as *mut u16, word as u16),
-                        4 => std::ptr::write_unaligned(p as *mut u32, word as u32),
-                        8 => std::ptr::write_unaligned(p as *mut u64, word),
+                        2 => std::ptr::write_unaligned(p.cast::<u16>(), word as u16),
+                        4 => std::ptr::write_unaligned(p.cast::<u32>(), word as u32),
+                        8 => std::ptr::write_unaligned(p.cast::<u64>(), word),
                         _ => {
-                            std::ptr::write_unaligned(p as *mut u64, word);
-                            std::ptr::write_unaligned(p.add(8) as *mut u64, word);
+                            std::ptr::write_unaligned(p.cast::<u64>(), word);
+                            std::ptr::write_unaligned(p.add(8).cast::<u64>(), word);
                         }
                     }
                 }

@@ -24,7 +24,15 @@
 //! Bit-exact against the scalar reference in the tests below.
 
 #![cfg(target_arch = "x86_64")]
+#![allow(
+    clippy::cast_ptr_alignment,
+    reason = "every load and store here is an unaligned one"
+)]
 
+#[allow(
+    clippy::wildcard_imports,
+    reason = "SIMD intrinsics are used by name throughout"
+)]
 use std::arch::x86_64::*;
 
 use super::hevc::HevcDsp;
@@ -102,7 +110,7 @@ unsafe fn emit_span16<const MODE: u8>(out: &Out16, row: usize, x: usize, v: __m5
             return w8::store_i16(out.i16.add(row * out.w + x), v, n);
         }
         let r = finish::<MODE>(out, v, out.other.add(row * out.w + x), n);
-        w8::store_i16(out.dst.add(row * out.stride + x) as *mut i16, r, n);
+        w8::store_i16(out.dst.add(row * out.stride + x).cast::<i16>(), r, n);
     }
 }
 
@@ -120,10 +128,10 @@ unsafe fn emit_block16<const MODE: u8>(out: &Out16, y0: usize, rows: usize, w: u
         let dst = out.dst.add(y0 * out.stride);
         match w {
             16 => {
-                _mm256_storeu_si256(dst as *mut __m256i, _mm512_castsi512_si256(r));
+                _mm256_storeu_si256(dst.cast::<__m256i>(), _mm512_castsi512_si256(r));
                 if rows > 1 {
                     _mm256_storeu_si256(
-                        dst.add(out.stride) as *mut __m256i,
+                        dst.add(out.stride).cast::<__m256i>(),
                         _mm512_extracti64x4_epi64::<1>(r),
                     );
                 }
@@ -137,12 +145,12 @@ unsafe fn emit_block16<const MODE: u8>(out: &Out16, y0: usize, rows: usize, w: u
                     _mm512_extracti32x4_epi32::<3>(r),
                 ];
                 for (k, l) in lanes.iter().enumerate().take(rows) {
-                    _mm_storeu_si128(dst.add(k * out.stride) as *mut __m128i, *l);
+                    _mm_storeu_si128(dst.add(k * out.stride).cast::<__m128i>(), *l);
                 }
             }
             _ => {
                 let mut t = [0u16; 32];
-                _mm512_storeu_si512(t.as_mut_ptr() as *mut __m512i, r);
+                _mm512_storeu_si512(t.as_mut_ptr().cast::<__m512i>(), r);
                 for k in 0..rows {
                     std::ptr::copy_nonoverlapping(
                         t.as_ptr().add(k * w),
@@ -185,8 +193,8 @@ unsafe fn fir16<const TAPS: usize, const MODE: u8>(
                 let mut lo = _mm512_setzero_si512();
                 let mut hi = _mm512_setzero_si512();
                 for (k, &ck) in c.iter().enumerate().take(TAPS / 2) {
-                    let a = _mm512_loadu_si512(s.add(x + 2 * k * step) as *const __m512i);
-                    let b = _mm512_loadu_si512(s.add(x + (2 * k + 1) * step) as *const __m512i);
+                    let a = _mm512_loadu_si512(s.add(x + 2 * k * step).cast::<__m512i>());
+                    let b = _mm512_loadu_si512(s.add(x + (2 * k + 1) * step).cast::<__m512i>());
                     lo = _mm512_add_epi32(lo, _mm512_madd_epi16(_mm512_unpacklo_epi16(a, b), ck));
                     hi = _mm512_add_epi32(hi, _mm512_madd_epi16(_mm512_unpackhi_epi16(a, b), ck));
                 }
@@ -217,8 +225,8 @@ unsafe fn fir_v2_16<const TAPS: usize, const MODE: u8>(
         let sum = |at: usize| {
             let (mut lo, mut hi) = (_mm512_setzero_si512(), _mm512_setzero_si512());
             for (k, &ck) in c.iter().enumerate().take(TAPS / 2) {
-                let a = _mm512_loadu_si512(src.add(at + 2 * k * w) as *const __m512i);
-                let b = _mm512_loadu_si512(src.add(at + (2 * k + 1) * w) as *const __m512i);
+                let a = _mm512_loadu_si512(src.add(at + 2 * k * w).cast::<__m512i>());
+                let b = _mm512_loadu_si512(src.add(at + (2 * k + 1) * w).cast::<__m512i>());
                 lo = _mm512_add_epi32(lo, _mm512_madd_epi16(_mm512_unpacklo_epi16(a, b), ck));
                 hi = _mm512_add_epi32(hi, _mm512_madd_epi16(_mm512_unpackhi_epi16(a, b), ck));
             }
@@ -265,7 +273,7 @@ fn qpel_h16(
             h,
             &QPEL_FILTERS[frac][..8],
             shift,
-        )
+        );
     }
 }
 
@@ -291,7 +299,7 @@ fn qpel_v16(
             h,
             &QPEL_FILTERS[frac][..8],
             shift,
-        )
+        );
     }
 }
 
@@ -472,9 +480,9 @@ unsafe fn idct32_impl(coeffs: &mut [i16], bd_shift: i32, max_x: usize, max_y: us
                 let mut hi = lo;
                 for p in 0..npairs {
                     let j = 2 * p;
-                    let a = _mm512_loadu_si512(coeffs.as_ptr().add(j * N) as *const __m512i);
+                    let a = _mm512_loadu_si512(coeffs.as_ptr().add(j * N).cast::<__m512i>());
                     let b = if j + 1 < nzy {
-                        _mm512_loadu_si512(coeffs.as_ptr().add((j + 1) * N) as *const __m512i)
+                        _mm512_loadu_si512(coeffs.as_ptr().add((j + 1) * N).cast::<__m512i>())
                     } else {
                         _mm512_setzero_si512()
                     };
@@ -483,7 +491,7 @@ unsafe fn idct32_impl(coeffs: &mut [i16], bd_shift: i32, max_x: usize, max_y: us
                     hi = _mm512_add_epi32(hi, _mm512_madd_epi16(_mm512_unpackhi_epi16(a, b), c));
                 }
                 let r = _mm512_packs_epi32(_mm512_srai_epi32::<7>(lo), _mm512_srai_epi32::<7>(hi));
-                _mm512_storeu_si512(tmp.as_mut_ptr().add(y * N) as *mut __m512i, r);
+                _mm512_storeu_si512(tmp.as_mut_ptr().add(y * N).cast::<__m512i>(), r);
             }
         } else {
             // Nothing past column 15 to transform. The AVX2 kernel's 16-lane
@@ -524,29 +532,29 @@ unsafe fn idct32_impl(coeffs: &mut [i16], bd_shift: i32, max_x: usize, max_y: us
             let mut hi = round2;
             for p in 0..npairs {
                 let j = 2 * p;
-                let t0 = *row.add(j) as i32;
+                let t0 = i32::from(*row.add(j));
                 let t1 = if j + 1 < nzx {
-                    *row.add(j + 1) as i32
+                    i32::from(*row.add(j + 1))
                 } else {
                     0
                 };
-                let tv = _mm512_set1_epi32((t0 as u16 as i32) | ((t1 as u16 as i32) << 16));
+                let tv = _mm512_set1_epi32(i32::from(t0 as u16) | (i32::from(t1 as u16) << 16));
                 let pr = w16::pair_row(N, p);
                 lo = _mm512_add_epi32(
                     lo,
-                    _mm512_madd_epi16(_mm512_loadu_si512(pr.as_ptr() as *const __m512i), tv),
+                    _mm512_madd_epi16(_mm512_loadu_si512(pr.as_ptr().cast::<__m512i>()), tv),
                 );
                 hi = _mm512_add_epi32(
                     hi,
                     _mm512_madd_epi16(
-                        _mm512_loadu_si512(pr.as_ptr().add(32) as *const __m512i),
+                        _mm512_loadu_si512(pr.as_ptr().add(32).cast::<__m512i>()),
                         tv,
                     ),
                 );
             }
             let r = _mm512_packs_epi32(_mm512_sra_epi32(lo, sh), _mm512_sra_epi32(hi, sh));
             _mm512_storeu_si512(
-                coeffs.as_mut_ptr().add(y * N) as *mut __m512i,
+                coeffs.as_mut_ptr().add(y * N).cast::<__m512i>(),
                 _mm512_permutexvar_epi64(idx, r),
             );
         }

@@ -17,7 +17,15 @@
 //! (`super::u16_sweep`) runs inside the module, from `examples/h26x_wasm_probe.rs`.
 
 #![cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+#![allow(
+    clippy::cast_ptr_alignment,
+    reason = "a load or store of WebAssembly may be at any address"
+)]
 
+#[allow(
+    clippy::wildcard_imports,
+    reason = "SIMD intrinsics are used by name throughout"
+)]
 use std::arch::wasm32::*;
 
 use super::distortion::{DistortionDsp, sad_scalar, satd_scalar, ssd_scalar};
@@ -31,12 +39,12 @@ pub fn install(d: &mut DistortionDsp<u16>) {
 
 #[inline]
 unsafe fn load8(p: *const u16) -> v128 {
-    unsafe { v128_load(p as *const v128) }
+    unsafe { v128_load(p.cast::<v128>()) }
 }
 
 #[inline]
 unsafe fn load4(p: *const u16) -> v128 {
-    unsafe { v128_load64_zero(p as *const u64) }
+    unsafe { v128_load64_zero(p.cast::<u64>()) }
 }
 
 #[inline]
@@ -109,7 +117,7 @@ unsafe fn sad_impl(a: *const u16, sa: usize, b: *const u16, sb: usize, w: usize,
 }
 
 fn sad(a: &[u16], a_stride: usize, b: &[u16], b_stride: usize, w: usize, h: usize) -> u32 {
-    if w % 4 != 0 || h == 0 {
+    if !w.is_multiple_of(4) || h == 0 {
         return sad_scalar(a, a_stride, b, b_stride, w, h);
     }
     assert!(
@@ -155,7 +163,7 @@ unsafe fn ssd_impl(a: *const u16, sa: usize, b: *const u16, sb: usize, w: usize,
 }
 
 fn ssd(a: &[u16], a_stride: usize, b: &[u16], b_stride: usize, w: usize, h: usize) -> u64 {
-    if w % 4 != 0 || h == 0 {
+    if !w.is_multiple_of(4) || h == 0 {
         return ssd_scalar(a, a_stride, b, b_stride, w, h);
     }
     assert!(
@@ -259,10 +267,7 @@ fn pair(ra: [v128; 4], rb: [v128; 4]) -> v128 {
         v128_or(v128_or(ra[0], ra[1]), v128_or(ra[2], ra[3])),
         v128_or(v128_or(rb[0], rb[1]), v128_or(rb[2], rb[3])),
     );
-    if !v128_any_true(v128_and(seen, i16x8_splat(!2047))) {
-        let d = |k: usize| i16x8_sub(ra[k], rb[k]);
-        pair16(d(0), d(1), d(2), d(3))
-    } else {
+    if v128_any_true(v128_and(seen, i16x8_splat(!2047))) {
         let lo = std::array::from_fn(|k| {
             i32x4_sub(u32x4_extend_low_u16x8(ra[k]), u32x4_extend_low_u16x8(rb[k]))
         });
@@ -273,6 +278,9 @@ fn pair(ra: [v128; 4], rb: [v128; 4]) -> v128 {
             )
         });
         zip_lo64(tile32(lo), tile32(hi))
+    } else {
+        let d = |k: usize| i16x8_sub(ra[k], rb[k]);
+        pair16(d(0), d(1), d(2), d(3))
     }
 }
 
@@ -321,7 +329,7 @@ unsafe fn satd_impl(a: *const u16, sa: usize, b: *const u16, sb: usize, w: usize
 }
 
 fn satd(a: &[u16], a_stride: usize, b: &[u16], b_stride: usize, w: usize, h: usize) -> u32 {
-    if w % 4 != 0 || h % 4 != 0 || h == 0 {
+    if !w.is_multiple_of(4) || !h.is_multiple_of(4) || h == 0 {
         return satd_scalar(a, a_stride, b, b_stride, w, h);
     }
     assert!(

@@ -30,7 +30,7 @@ mod syntax;
 mod tests;
 
 use gpu::{Gpu, Levelled, Quality, Surface};
-use kernels::*;
+use kernels::{HevcEncPicture, hevc_enc_kernels};
 use syntax::{Job, Motion};
 
 /// Wraps the kernels as functions of a parameter block's address.
@@ -39,6 +39,7 @@ macro_rules! host_kernels {
         /// Every kernel, in the order of `KernelId`.
         pub static KERNELS: [Kernel; [$(stringify!($name)),*].len()] = [$({
             unsafe fn host(p: *const u8, item: u32) {
+                #[allow(clippy::cast_ptr_alignment, reason = "the parameter block is the kernel's own, passed by its address")]
                 unsafe { kernels::$name(&*p.cast::<$params>(), item) }
             }
             Kernel { name: stringify!($name), host }
@@ -397,7 +398,7 @@ impl DeviceEncoder {
             BEHIND
         };
         for c in ready {
-            while self.flight.len() + self.deciding.is_some() as usize >= behind {
+            while self.flight.len() + usize::from(self.deciding.is_some()) >= behind {
                 out.push(self.land()?);
             }
             self.code_decided()?;
@@ -566,7 +567,7 @@ impl DeviceEncoder {
 
         let sao = self.cfg.sao && (c.reference || self.tune.sao_nonref);
         let up = 4f32.powi(self.cfg.bit_depth as i32 - 8);
-        let base = 2f32.powf((qp as f32 - 12.0) / 3.0) * up;
+        let base = 2f32.powf((f32::from(qp) - 12.0) / 3.0) * up;
         let quality = Quality {
             qp: qp.into(),
             lambda: 0.85 * base * self.tune.lambda_of(&c),

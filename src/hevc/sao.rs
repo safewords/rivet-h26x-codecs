@@ -193,7 +193,8 @@ pub fn sao_ctb_row<S: Sample>(
 
 /// Whether each neighbouring CTB (l, r, t, b, tl, tr, bl, br) may be read by
 /// this CTB's SAO (8.7.3.2: inside the picture, same slice or the flags of
-/// the later slice allow it, same tile or loop_filter_across_tiles).
+/// the later slice allow it, same tile or `loop_filter_across_tiles`).
+#[allow(clippy::struct_excessive_bools, reason = "one flag per neighbour")]
 pub(crate) struct Neighbours {
     l: bool,
     r: bool,
@@ -214,7 +215,7 @@ impl Neighbours {
         ]
         .iter()
         .enumerate()
-        .map(|(i, &on)| (on as u16) << i)
+        .map(|(i, &on)| u16::from(on) << i)
         .sum()
     }
 
@@ -301,7 +302,20 @@ fn sao_ctb<S: Sample>(
                 table[(k + p.band_or_class as usize) & 31] = p.offsets[k];
             }
             let off = at(x0, y0);
-            if !exempt_any {
+            if exempt_any {
+                for y in 0..h {
+                    for x in 0..w {
+                        if exempt(x0 + x, y0 + y) {
+                            continue;
+                        }
+                        let i = off + y * stride + x;
+                        let v = src.data[i].to_i32();
+                        dst[i] = S::from_i32(
+                            (v + i32::from(table[(v >> shift) as usize])).clamp(0, max),
+                        );
+                    }
+                }
+            } else {
                 (dsp.sao_band)(
                     &mut dst[off..],
                     stride,
@@ -313,18 +327,6 @@ fn sao_ctb<S: Sample>(
                     shift,
                     max,
                 );
-            } else {
-                for y in 0..h {
-                    for x in 0..w {
-                        if exempt(x0 + x, y0 + y) {
-                            continue;
-                        }
-                        let i = off + y * stride + x;
-                        let v = src.data[i].to_i32();
-                        dst[i] =
-                            S::from_i32((v + table[(v >> shift) as usize] as i32).clamp(0, max));
-                    }
-                }
             }
         }
         2 => {
@@ -407,7 +409,7 @@ fn sao_ctb<S: Sample>(
                 let a = src.data[(i as isize + na) as usize].to_i32();
                 let b = src.data[(i as isize + nbb) as usize].to_i32();
                 let e = (2 + (v - a).signum() + (v - b).signum()) as usize;
-                dst[i] = S::from_i32((v + off_tab[e] as i32).clamp(0, max));
+                dst[i] = S::from_i32((v + i32::from(off_tab[e])).clamp(0, max));
             };
             if interior_ok {
                 // Only the ring around the interior: the rows above and

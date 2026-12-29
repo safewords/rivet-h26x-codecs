@@ -28,7 +28,15 @@
 //! it.
 
 #![cfg(target_arch = "x86_64")]
+#![allow(
+    clippy::cast_ptr_alignment,
+    reason = "every load and store here is an unaligned one"
+)]
 
+#[allow(
+    clippy::wildcard_imports,
+    reason = "SIMD intrinsics are used by name throughout"
+)]
 use std::arch::x86_64::*;
 
 use super::h264::simd16::{DEEPEST, normal_in_range, strong_in_range, weights_in_range};
@@ -73,26 +81,26 @@ pub fn install(d: &mut H264Dsp<u16>) {
 #[target_feature(enable = "avx2")]
 #[inline]
 unsafe fn load16(p: *const u16) -> __m256i {
-    unsafe { _mm256_loadu_si256(p as *const __m256i) }
+    unsafe { _mm256_loadu_si256(p.cast::<__m256i>()) }
 }
 
 /// Eight samples at `p`.
 #[target_feature(enable = "avx2")]
 #[inline]
 unsafe fn load8(p: *const u16) -> __m128i {
-    unsafe { _mm_loadu_si128(p as *const __m128i) }
+    unsafe { _mm_loadu_si128(p.cast::<__m128i>()) }
 }
 
 #[target_feature(enable = "avx2")]
 #[inline]
 unsafe fn store16(p: *mut u16, v: __m256i) {
-    unsafe { _mm256_storeu_si256(p as *mut __m256i, v) }
+    unsafe { _mm256_storeu_si256(p.cast::<__m256i>(), v) }
 }
 
 #[target_feature(enable = "avx2")]
 #[inline]
 unsafe fn store8(p: *mut u16, v: __m128i) {
-    unsafe { _mm_storeu_si128(p as *mut __m128i, v) }
+    unsafe { _mm_storeu_si128(p.cast::<__m128i>(), v) }
 }
 
 /// Store the first `n` (≤ 16) lanes of `v` as samples.
@@ -103,7 +111,7 @@ unsafe fn store_n(dst: *mut u16, v: __m256i, n: usize) {
         match n {
             16 => store16(dst, v),
             8 => store8(dst, _mm256_castsi256_si128(v)),
-            4 => _mm_storel_epi64(dst as *mut __m128i, _mm256_castsi256_si128(v)),
+            4 => _mm_storel_epi64(dst.cast::<__m128i>(), _mm256_castsi256_si128(v)),
             _ => {
                 let mut t = [0u16; 16];
                 store16(t.as_mut_ptr(), v);
@@ -129,7 +137,7 @@ unsafe fn clip128(v: __m128i, maxv: __m128i) -> __m128i {
 /// A tap pair as one i32 lane, for `pmaddwd`.
 #[inline(always)]
 fn pair(a: i16, b: i16) -> i32 {
-    (a as u16 as i32) | ((b as u16 as i32) << 16)
+    i32::from(a as u16) | (i32::from(b as u16) << 16)
 }
 
 // ----------------------------------------------------------------------
@@ -285,9 +293,9 @@ fn qpel<const XF: usize, const YF: usize>(
     }
     unsafe {
         if max <= 1023 {
-            qpel_narrow::<XF, YF>(dst, src, stride, h, max)
+            qpel_narrow::<XF, YF>(dst, src, stride, h, max);
         } else {
-            qpel_wide::<XF, YF>(dst, src, stride, h, max)
+            qpel_wide::<XF, YF>(dst, src, stride, h, max);
         }
     }
 }
@@ -300,7 +308,7 @@ unsafe fn qpel_narrow<const XF: usize, const YF: usize>(
     h: usize,
     max: i32,
 ) {
-    if matches!((XF, YF), (2, 2) | (2, 1) | (2, 3) | (1, 2) | (3, 2)) {
+    if matches!((XF, YF), (1..=3, 2) | (2, 1 | 3)) {
         return unsafe { qpel_centre_narrow::<XF, YF>(dst, src, stride, h, max) };
     }
     unsafe {
@@ -372,7 +380,7 @@ unsafe fn qpel_wide<const XF: usize, const YF: usize>(
     h: usize,
     max: i32,
 ) {
-    if matches!((XF, YF), (2, 2) | (2, 1) | (2, 3) | (1, 2) | (3, 2)) {
+    if matches!((XF, YF), (1..=3, 2) | (2, 1 | 3)) {
         return unsafe { qpel_centre_wide::<XF, YF>(dst, src, stride, h, max) };
     }
     unsafe {
@@ -494,7 +502,7 @@ fn weighted_uni(
             wt,
             o,
             max,
-        )
+        );
     }
 }
 
@@ -572,7 +580,7 @@ fn weighted_bi(
             o0,
             o1,
             max,
-        )
+        );
     }
 }
 
@@ -745,7 +753,7 @@ unsafe fn luma_filter_intra(v: &mut LumaLines, alpha: i32, beta: i32) {
 /// tC0 per lane for sixteen luma lines (four per segment).
 #[target_feature(enable = "avx2")]
 #[inline]
-unsafe fn tc0_luma(tc0: &[i16; 4]) -> __m256i {
+unsafe fn tc0_luma(tc0: [i16; 4]) -> __m256i {
     let t = |k: usize| tc0[k];
     _mm256_setr_epi16(
         t(0),
@@ -868,7 +876,7 @@ unsafe fn deblock_luma_v_impl(
             &mut v,
             alpha,
             beta,
-            tc0_luma(tc0),
+            tc0_luma(*tc0),
             _mm256_set1_epi16(max as i16),
         );
         store_transposed_16x8(data, stride, &v);
@@ -935,7 +943,7 @@ unsafe fn deblock_luma_h_impl(
             &mut v,
             alpha,
             beta,
-            tc0_luma(tc0),
+            tc0_luma(*tc0),
             _mm256_set1_epi16(max as i16),
         );
         store16(data.offset(-2 * stride as isize), v[2]);
@@ -1079,7 +1087,7 @@ fn idct8_add(dst: &mut [u16], stride: usize, coeffs: &[i16; 64], max: i32) {
 unsafe fn idct8_add_impl(dst: *mut u16, stride: usize, c: &[i16; 64], max: i32) {
     unsafe {
         let rows: [__m256i; 8] = std::array::from_fn(|i| {
-            _mm256_cvtepi16_epi32(_mm_loadu_si128(c.as_ptr().add(8 * i) as *const __m128i))
+            _mm256_cvtepi16_epi32(_mm_loadu_si128(c.as_ptr().add(8 * i).cast::<__m128i>()))
         });
         idct8_rows(dst, stride, &rows, max);
     }
@@ -1098,7 +1106,7 @@ unsafe fn residual8_impl(dst: *mut u16, stride: usize, coefs: &[i32; 64], max: i
     unsafe {
         let p = coefs.as_ptr();
         let rows: [__m256i; 8] =
-            std::array::from_fn(|i| _mm256_loadu_si256(p.add(8 * i) as *const __m256i));
+            std::array::from_fn(|i| _mm256_loadu_si256(p.add(8 * i).cast::<__m256i>()));
         let mut ac = _mm256_andnot_si256(_mm256_setr_epi32(-1, 0, 0, 0, 0, 0, 0, 0), rows[0]);
         for r in &rows[1..] {
             ac = _mm256_or_si256(ac, *r);

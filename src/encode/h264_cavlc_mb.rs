@@ -120,7 +120,7 @@ struct NzState {
     /// Chroma AC block rows: 2 (4:2:0), 4 (4:2:2), 0 (monochrome and
     /// 4:4:4 — the latter flagged separately below).
     rows: usize,
-    /// ChromaArrayType 3: planes 1 and 2 of the luma-like state are live.
+    /// `ChromaArrayType` 3: planes 1 and 2 of the luma-like state are live.
     c444: bool,
     /// The picture is a field: its blocks are read in the field scans —
     /// `FIELD_SCAN4X4` and the field 8x8 sub-scans — which is what
@@ -151,9 +151,9 @@ impl NzState {
 /// is, none is zero.
 fn nc_of(a: Option<u8>, b: Option<u8>) -> i32 {
     match (a, b) {
-        (Some(a), Some(b)) => (a as i32 + b as i32 + 1) >> 1,
-        (Some(a), None) => a as i32,
-        (None, Some(b)) => b as i32,
+        (Some(a), Some(b)) => (i32::from(a) + i32::from(b) + 1) >> 1,
+        (Some(a), None) => i32::from(a),
+        (None, Some(b)) => i32::from(b),
         (None, None) => 0,
     }
 }
@@ -164,7 +164,7 @@ fn nc_of(a: Option<u8>, b: Option<u8>) -> i32 {
 fn widen(levels: &[i16; 16]) -> [i32; 16] {
     let mut out = [0i32; 16];
     for (o, &v) in out.iter_mut().zip(levels) {
-        *o = v as i32;
+        *o = i32::from(v);
     }
     out
 }
@@ -174,7 +174,7 @@ fn widen(levels: &[i16; 16]) -> [i32; 16] {
 fn widen_dc(levels: &[i16; 16]) -> [i32; 8] {
     let mut out = [0i32; 8];
     for (o, &v) in out.iter_mut().zip(levels) {
-        *o = v as i32;
+        *o = i32::from(v);
     }
     out
 }
@@ -209,9 +209,9 @@ fn write_macroblock(
         MbKind::I4x4 | MbKind::I8x8 => w.ue(mb_type_offset),
         MbKind::I16x16 => w.ue(mb_type_offset
             + 1
-            + dec.intra16_mode as u32
-            + 4 * dec.cbp_chroma as u32
-            + 12 * (dec.cbp_luma == 15) as u32),
+            + u32::from(dec.intra16_mode)
+            + 4 * u32::from(dec.cbp_chroma)
+            + 12 * u32::from(dec.cbp_luma == 15)),
     }
 
     // `transform_size_8x8_flag`, before `mb_pred()` and only for I_NxN:
@@ -236,7 +236,7 @@ fn write_macroblock(
                 let p = dec.luma_pred[raster_of_blk(blk)];
                 w.flag(p.use_predicted);
                 if !p.use_predicted {
-                    w.bits(3, p.rem as u32);
+                    w.bits(3, u32::from(p.rem));
                 }
             }
         }
@@ -249,14 +249,14 @@ fn write_macroblock(
                 let p = dec.luma_pred[raster];
                 w.flag(p.use_predicted);
                 if !p.use_predicted {
-                    w.bits(3, p.rem as u32);
+                    w.bits(3, u32::from(p.rem));
                 }
             }
         }
         MbKind::I16x16 => {}
     }
     if chroma {
-        w.ue(dec.chroma_mode as u32);
+        w.ue(u32::from(dec.chroma_mode));
     }
     if dec.kind.is_nxn() {
         // coded_block_pattern as me(v), from the derived inverse mapping.
@@ -265,12 +265,12 @@ fn write_macroblock(
         } else {
             INTRA_CBP_TO_GOLOMB_GRAY[cbp]
         };
-        w.ue(code as u32);
+        w.ue(u32::from(code));
     }
     // mb_qp_delta is present exactly when the reader's `has_residual` says
     // so: any coded block, or I_16x16, whose DC block is always coded.
     if cbp != 0 || i16x16 {
-        w.se(dec.qp_delta as i32);
+        w.se(i32::from(dec.qp_delta));
     }
 
     write_mb_residual(
@@ -290,7 +290,7 @@ fn write_macroblock(
     );
 }
 
-/// Write one P_L0_16x16 macroblock — `mb_type` through the residual. The
+/// Write one `P_L0_16x16` macroblock — `mb_type` through the residual. The
 /// skip run before it belongs to the caller, which is counting.
 ///
 /// `sub_mb_type` for a P sub-macroblock (Table 7-17), the inverse of the
@@ -316,6 +316,10 @@ pub(crate) fn sub_mb_type_p(shape: SubMbShape) -> u32 {
 /// encoder's slice headers always declare one. The `debug_assert` is the
 /// tripwire for the day that stops being true.
 #[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::fn_params_excessive_bools,
+    reason = "which neighbours there are, and two switches of the slice"
+)]
 fn write_p16_macroblock(
     w: &mut BitWriter,
     dec: &InterDecision,
@@ -377,8 +381,8 @@ fn write_p16_macroblock(
     let n = dec.rects(&mut rects);
     for &(x, y, _, _) in rects.iter().take(n) {
         let mvd = dec.mvd[(y / 4) * 4 + x / 4];
-        w.se(mvd.x as i32);
-        w.se(mvd.y as i32);
+        w.se(i32::from(mvd.x));
+        w.se(i32::from(mvd.y));
     }
     let cbp = (dec.cbp_luma | (dec.cbp_chroma << 4)) as usize;
     let code = if st.rows != 0 {
@@ -386,7 +390,7 @@ fn write_p16_macroblock(
     } else {
         INTER_CBP_TO_GOLOMB_GRAY[cbp]
     };
-    w.ue(code as u32);
+    w.ue(u32::from(code));
     // An inter macroblock's `transform_size_8x8_flag` comes after the
     // coded block pattern, only when some luma block is coded, and only
     // when every sub-macroblock partition is at least 8x8 — a `P_8x8`
@@ -401,7 +405,7 @@ fn write_p16_macroblock(
     // mb_qp_delta is present exactly when the reader's `has_residual` says
     // so, which for an inter macroblock is any coded block at all.
     if cbp != 0 {
-        w.se(dec.qp_delta as i32);
+        w.se(i32::from(dec.qp_delta));
     }
     write_mb_residual(
         w,
@@ -511,7 +515,7 @@ fn write_plane_residual(
             let n = if let Some(block8) = scan8 {
                 let mut lv = [0i32; 64];
                 for (o, &v) in lv.iter_mut().zip(block8) {
-                    *o = v as i32;
+                    *o = i32::from(v);
                 }
                 write_residual_block_cavlc(w, nc, &lv, &scan8sub[sub], 0, 15, 16)
             } else {
@@ -539,7 +543,7 @@ fn write_plane_residual(
 
 /// The residual and its `nC` bookkeeping, shared by the intra and inter
 /// macroblock writers: the syntax from `coded_block_pattern` onwards is
-/// the same for both — only whether an Intra_16x16 DC block leads (and
+/// the same for both — only whether an `Intra_16x16` DC block leads (and
 /// shortens the AC spans) differs, and `luma_dc` carries exactly that.
 ///
 /// Mirrors `parse_residual_luma_like` for plane 0 and then the chroma of
@@ -666,7 +670,7 @@ fn write_mb_residual(
 
 /// The length of `ue(v)` for `v`.
 fn ue_bits(v: u32) -> u64 {
-    (2 * (32 - (v + 1).leading_zeros()) - 1) as u64
+    u64::from(2 * (32 - (v + 1).leading_zeros()) - 1)
 }
 
 /// Write every macroblock of an all-intra CAVLC picture: the shared walk
@@ -849,6 +853,10 @@ pub fn write_p_picture<S: Sample>(
 /// `B_Direct_8x8` sub-macroblock, whose `sub_mb_type` of 0 is all it
 /// spells.
 #[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::fn_params_excessive_bools,
+    reason = "which neighbours there are, and two switches of the slice"
+)]
 fn write_b_macroblock(
     w: &mut BitWriter,
     dec: &BDecision,
@@ -931,8 +939,8 @@ fn write_b_macroblock(
                     continue;
                 }
                 let mvd = dec.mvd[list][(y / 4) * 4 + x / 4];
-                w.se(mvd.x as i32);
-                w.se(mvd.y as i32);
+                w.se(i32::from(mvd.x));
+                w.se(i32::from(mvd.y));
             }
         }
     }
@@ -942,7 +950,7 @@ fn write_b_macroblock(
     } else {
         INTER_CBP_TO_GOLOMB_GRAY[cbp]
     };
-    w.ue(code as u32);
+    w.ue(u32::from(code));
     // The flag comes after the coded block pattern, only when some luma
     // block is coded, and only when every sub-macroblock partition is at
     // least 8x8. `B_Direct_16x16` and a direct sub-macroblock count as
@@ -956,7 +964,7 @@ fn write_b_macroblock(
             || (t8x8_mode && dec.cbp_luma != 0 && dec.no_sub_mb_part_less_than_8x8())
     );
     if cbp != 0 {
-        w.se(dec.qp_delta as i32);
+        w.se(i32::from(dec.qp_delta));
     }
     write_mb_residual(
         w,
@@ -1095,7 +1103,7 @@ pub fn write_b_picture<S: Sample>(
 /// The nonzero counts one written macroblock leaves for the `nC` of the
 /// macroblocks after it — what the reader stores: each 4x4 block's
 /// `TotalCoeff` (the four sub-scans' under the 8x8 transform, the AC
-/// blocks' for Intra_16x16), zero for every block of an uncoded 8x8, for
+/// blocks' for `Intra_16x16`), zero for every block of an uncoded 8x8, for
 /// chroma AC below a chroma pattern of 2, and for a skipped macroblock.
 #[derive(Clone, Copy)]
 struct MbCounts {
@@ -1220,10 +1228,10 @@ fn write_pair_cavlc(
             PairMb::PIntra(d) => write_macroblock(w, d, &mut st, 0, left, above, 5, t8x8),
             PairMb::BIntra(d) => write_macroblock(w, d, &mut st, 0, left, above, 23, t8x8),
             PairMb::P(d) => {
-                write_p16_macroblock(w, d, &mut st, 0, left, above, t8x8, pair.field, 1)
+                write_p16_macroblock(w, d, &mut st, 0, left, above, t8x8, pair.field, 1);
             }
             PairMb::B(d) => {
-                write_b_macroblock(w, d, &mut st, 0, left, above, t8x8, pair.field, [1, 1])
+                write_b_macroblock(w, d, &mut st, 0, left, above, t8x8, pair.field, [1, 1]);
             }
         }
         local[b] = Some(MbCounts::of_mb(mb));
@@ -1333,7 +1341,7 @@ mod tests {
         }
     }
 
-    /// The derived coded_block_pattern mappings really invert the reader's:
+    /// The derived `coded_block_pattern` mappings really invert the reader's:
     /// codeNum -> cbp -> codeNum is the identity over every entry.
     #[test]
     fn cbp_mapping_round_trips() {
@@ -1389,8 +1397,8 @@ mod tests {
         }
     }
 
-    /// Write one P_L0_16x16 macroblock and hand the bits to the production
-    /// reader: kind, the absent ref_idx, the mvd, cbp, the nonzero counts
+    /// Write one `P_L0_16x16` macroblock and hand the bits to the production
+    /// reader: kind, the absent `ref_idx`, the mvd, cbp, the nonzero counts
     /// (the `nC` state a next macroblock would read) and the QP
     /// bookkeeping must all come back as written. Covers an empty
     /// macroblock (cbp 0, so no `mb_qp_delta` on the wire), a dense one,
@@ -1452,7 +1460,10 @@ mod tests {
             );
             assert_eq!(layer.mvd[0].mvd[0], crate::h264::frame::Mv::new(mvdx, mvdy));
             assert_eq!(layer.cbp, dec.cbp_luma | (dec.cbp_chroma << 4));
-            assert_eq!(layer.qp_delta, if coded { dec.qp_delta as i32 } else { 0 });
+            assert_eq!(
+                layer.qp_delta,
+                if coded { i32::from(dec.qp_delta) } else { 0 }
+            );
             assert_eq!(
                 layer.qp, 28,
                 "constant QP whether or not a delta was carried"
@@ -1473,7 +1484,7 @@ mod tests {
 
     /// Write one B macroblock of every shape and hand the bits to the
     /// production reader: the kind, each partition's direction, the
-    /// sub-macroblock types, the mvds list-major, the absent ref_idx, the
+    /// sub-macroblock types, the mvds list-major, the absent `ref_idx`, the
     /// INTER coded-block-pattern column and the nonzero counts must all
     /// come back as written — and `B_Direct_16x16` must come back as
     /// exactly `mb_type` 0 with no motion syntax consumed, a
@@ -1749,16 +1760,16 @@ mod tests {
             (seed >> 16) as u8
         };
         for qp in [14u8, 26, 40] {
-            let qpc = chroma_qp(qp as i32, 0, 0);
+            let qpc = chroma_qp(i32::from(qp), 0, 0);
             let ctx = IntraCtx {
                 dsp: &tools.dsp,
                 enc: &tools.enc,
                 dist: &tools.dist,
                 quant: &tools.quant,
                 dequant: &tools.dequant,
-                qp: qp as i32,
+                qp: i32::from(qp),
                 qpc: [qpc; 2],
-                qp_prime: qp as i32,
+                qp_prime: i32::from(qp),
                 qpc_prime: [qpc; 2],
                 bit_depth: 8,
                 max: 255,
@@ -1800,8 +1811,8 @@ mod tests {
                 [&cb, &cr],
                 16,
                 mb,
-                &[None; 4],
-                &[None; 4],
+                [None; 4],
+                [None; 4],
             );
             assert_eq!(dec.cbp_chroma, 0, "ChromaArrayType 3 has no chroma cbp");
 
@@ -1827,7 +1838,7 @@ mod tests {
             };
             let dq = Dequant::new(&flat());
             let mut qps = QpState {
-                prev_qp: qp as i32,
+                prev_qp: i32::from(qp),
                 chroma_offset: [0, 0],
             };
             let mut r = BitReader::new(&rbsp);
@@ -1843,11 +1854,11 @@ mod tests {
                 MbKind::I16x16 => {
                     assert_eq!(layer.kind, DecKind::I16x16, "qp={qp}");
                     assert_eq!(layer.intra16_mode, dec.intra16_mode);
-                    let want: Vec<i32> = dec.luma_dc.iter().map(|&v| v as i32).collect();
+                    let want: Vec<i32> = dec.luma_dc.iter().map(|&v| i32::from(v)).collect();
                     assert_eq!(&layer.dc[0][..], &want[..], "luma DC");
                     for comp in 0..2 {
                         let want: Vec<i32> =
-                            dec.chroma_dc[comp].iter().map(|&v| v as i32).collect();
+                            dec.chroma_dc[comp].iter().map(|&v| i32::from(v)).collect();
                         assert_eq!(&layer.dc[1 + comp][..], &want[..], "plane {comp} DC");
                     }
                 }
@@ -1907,14 +1918,15 @@ mod tests {
         assert_eq!(layer.cbp, 0);
     }
 
-    /// The I_16x16 `mb_type` arithmetic against the reader's unmapping,
+    /// The `I_16x16` `mb_type` arithmetic against the reader's unmapping,
     /// over every combination it can carry.
     #[test]
     fn mb_type_matches_the_readers_unmapping() {
         for mode in 0..4u8 {
             for chroma in 0..3u8 {
                 for luma in [0u8, 15] {
-                    let t = 1 + mode as u32 + 4 * chroma as u32 + 12 * (luma == 15) as u32;
+                    let t =
+                        1 + u32::from(mode) + 4 * u32::from(chroma) + 12 * u32::from(luma == 15);
                     let mut layer = MbLayer::new(DecKind::I4x4);
                     intra_mb_type(t, &mut layer).unwrap();
                     assert_eq!(layer.kind, DecKind::I16x16);
@@ -1935,7 +1947,7 @@ mod tests {
     /// and the raw DC levels. The AC levels come back dequantised, and
     /// their coverage is the residual writer's own round-trip test.
     fn round_trip(dec: &MbDecision, chosen_modes: Option<&[u8; 16]>, qp: u8) {
-        round_trip_fmt(dec, chosen_modes, qp, 1, false)
+        round_trip_fmt(dec, chosen_modes, qp, 1, false);
     }
 
     /// As [`round_trip`], with the chroma format and whether the PPS
@@ -1987,7 +1999,7 @@ mod tests {
         };
         let dq = Dequant::new(&flat());
         let mut qps = QpState {
-            prev_qp: qp as i32,
+            prev_qp: i32::from(qp),
             chroma_offset: [0, 0],
         };
         let mut r = BitReader::new(&rbsp);
@@ -2015,7 +2027,7 @@ mod tests {
             MbKind::I16x16 => {
                 assert_eq!(layer.kind, DecKind::I16x16);
                 assert_eq!(layer.intra16_mode, dec.intra16_mode);
-                let dc: Vec<i32> = dec.luma_dc.iter().map(|&v| v as i32).collect();
+                let dc: Vec<i32> = dec.luma_dc.iter().map(|&v| i32::from(v)).collect();
                 assert_eq!(&layer.dc[0][..], &dc[..], "luma DC levels");
             }
         }
@@ -2025,8 +2037,8 @@ mod tests {
         );
         assert_eq!(layer.cbp, dec.cbp_luma | (dec.cbp_chroma << 4), "cbp");
         assert_eq!(layer.chroma_mode, dec.chroma_mode);
-        assert_eq!(layer.qp_delta, dec.qp_delta as i32);
-        assert_eq!(layer.qp, qp as i32);
+        assert_eq!(layer.qp_delta, i32::from(dec.qp_delta));
+        assert_eq!(layer.qp, i32::from(qp));
         // CAVLC stores exactly the counts the decision carries — its four
         // sub-scan counts under the 8x8 transform, one per 4x4 otherwise —
         // because those *are* the four blocks it codes.
@@ -2047,7 +2059,7 @@ mod tests {
                     let n_dc = if rows == 4 { 8 } else { 4 };
                     let dc: Vec<i32> = dec.chroma_dc[comp][..n_dc]
                         .iter()
-                        .map(|&v| v as i32)
+                        .map(|&v| i32::from(v))
                         .collect();
                     assert_eq!(&layer.chroma_dc[comp][..n_dc], &dc[..], "chroma DC {comp}");
                 }
@@ -2057,7 +2069,7 @@ mod tests {
 
     /// Decide a real macroblock from samples and round-trip it, over
     /// sources that reach the interesting shapes: flat (nothing coded),
-    /// a gradient (I_16x16 plane prediction country) and noise (dense
+    /// a gradient (`I_16x16` plane prediction country) and noise (dense
     /// residual), across the QP range.
     #[test]
     fn coded_macroblocks_round_trip_through_the_reader() {
@@ -2083,7 +2095,7 @@ mod tests {
         let mut lcg = move |x: usize, y: usize| -> u8 {
             seed = seed
                 .wrapping_mul(1664525)
-                .wrapping_add(1013904223 ^ ((x * 31 + y) as u32));
+                .wrapping_add(0x3C6E_F35F ^ ((x * 31 + y) as u32));
             (seed >> 16) as u8
         };
         let sources: [(&str, (Vec<u8>, Vec<u8>, Vec<u8>)); 3] = [
@@ -2093,16 +2105,16 @@ mod tests {
         ];
         for (_name, (y, cb, cr)) in &sources {
             for qp in [10u8, 26, 40] {
-                let qpc = chroma_qp(qp as i32, 0, 0);
+                let qpc = chroma_qp(i32::from(qp), 0, 0);
                 let ctx = IntraCtx {
                     dsp: &tools.dsp,
                     enc: &tools.enc,
                     dist: &tools.dist,
                     quant: &tools.quant,
                     dequant: &tools.dequant,
-                    qp: qp as i32,
+                    qp: i32::from(qp),
                     qpc: [qpc; 2],
-                    qp_prime: qp as i32,
+                    qp_prime: i32::from(qp),
                     qpc_prime: [qpc; 2],
                     bit_depth: 8,
                     max: 255,
@@ -2136,8 +2148,8 @@ mod tests {
                     [cb, cr],
                     8,
                     mb,
-                    &[None; 4],
-                    &[None; 4],
+                    [None; 4],
+                    [None; 4],
                 );
                 let chosen = (dec.kind == MbKind::I4x4).then_some(&modes);
                 round_trip(&dec, chosen, qp);
@@ -2164,7 +2176,7 @@ mod tests {
         let mut lcg = move |x: usize, y: usize| -> u8 {
             seed = seed
                 .wrapping_mul(1664525)
-                .wrapping_add(1013904223 ^ ((x * 31 + y) as u32));
+                .wrapping_add(0x3C6E_F35F ^ ((x * 31 + y) as u32));
             (seed >> 16) as u8
         };
         // Smooth enough that the 8x8 candidate wins somewhere, detailed
@@ -2183,16 +2195,16 @@ mod tests {
         let mut saw_8x8 = false;
         for &(cfi, chroma_h, c444) in &[(1u32, 8usize, false), (2, 16, false), (3, 16, true)] {
             for qp in [10u8, 26, 33, 40] {
-                let qpc = chroma_qp(qp as i32, 0, 0);
+                let qpc = chroma_qp(i32::from(qp), 0, 0);
                 let ctx = IntraCtx {
                     dsp: &tools.dsp,
                     enc: &tools.enc,
                     dist: &tools.dist,
                     quant: &tools.quant,
                     dequant: &tools.dequant,
-                    qp: qp as i32,
+                    qp: i32::from(qp),
                     qpc: [qpc; 2],
-                    qp_prime: qp as i32,
+                    qp_prime: i32::from(qp),
                     qpc_prime: [qpc; 2],
                     bit_depth: 8,
                     max: 255,
@@ -2229,8 +2241,8 @@ mod tests {
                     [&cb, &cr],
                     cstride,
                     mb,
-                    &[None; 4],
-                    &[None; 4],
+                    [None; 4],
+                    [None; 4],
                 );
                 saw_8x8 |= dec.kind == MbKind::I8x8;
                 let chosen = dec.kind.is_nxn().then_some(&modes);
@@ -2383,14 +2395,14 @@ mod tests {
             for i in 0..256 {
                 let want = if dec.transform_8x8 {
                     crate::h264::mb::dequant_level(
-                        dec.luma.as_flattened()[i] as i32,
+                        i32::from(dec.luma.as_flattened()[i]),
                         table[i % 64],
                         shift,
                     )
                 } else {
                     let (blk, k) = (i / 16, i % 16);
                     crate::h264::mb::dequant_level(
-                        dec.luma[blk][k] as i32,
+                        i32::from(dec.luma[blk][k]),
                         mbdq.q4[0].0[k],
                         mbdq.q4[0].1,
                     )
@@ -2403,7 +2415,7 @@ mod tests {
         }
     }
 
-    /// A hand-built I_4x4 decision, so the writer's I_NxN syntax — the
+    /// A hand-built `I_4x4` decision, so the writer's `I_NxN` syntax — the
     /// sixteen mode elements, the me(v) coded block pattern and the
     /// full-span residual blocks — is exercised whatever the mode
     /// decision above happens to choose. All modes DC keeps the

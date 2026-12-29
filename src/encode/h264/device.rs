@@ -21,7 +21,11 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 
-use super::*;
+use super::{
+    Access, BWeighting, BWeights, BitWriter, Coded, Config, Core, Entropy, Error, H264Encoder,
+    Inner, Kind, LOG2_MAX_FRAME_NUM, LOG2_MAX_POC_LSB, RateControl, RateController, Result, Sample,
+    syn,
+};
 use crate::encode::h264_pic::{
     IntraTools, PicMotion, WeightCensus,
     device::{DevicePicture, Limits},
@@ -300,6 +304,8 @@ impl H264Encoder {
     /// picture each way whatever [`Config::max_refs`] is. An access unit is
     /// returned a few pictures later than the software's would be.
     ///
+    /// # Errors
+    ///
     /// [`Error::Unsupported`] names the setting that the device path does
     /// not have; [`Error::Device`] is the device's own failure, here or from
     /// any later call, after which every call fails.
@@ -370,7 +376,7 @@ impl DeviceSide {
         let rated = matches!(cfg.rate, RateControl::Bitrate { .. });
         Ok(DeviceSide {
             engine,
-            held: Default::default(),
+            held: std::collections::BTreeMap::default(),
             refs: Vec::new(),
             queue: VecDeque::new(),
             ahead: if rated { AHEAD_RATED } else { AHEAD },
@@ -510,8 +516,9 @@ impl DeviceSide {
                 _ => None,
             }
         });
-        let pics = pics.collect();
-        let flying = self.engine.encode(pics)?;
+        let pics: Vec<_> = pics.collect();
+        let flying = self.engine.encode(&pics)?;
+        drop(pics);
         for (i, mut f) in which.into_iter().zip(flying) {
             self.queue[i].recon = f.recon.take();
             self.queue[i].stage = Stage::Flying(f, self.round);

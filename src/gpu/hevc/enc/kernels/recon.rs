@@ -63,7 +63,7 @@ pub unsafe fn hevc_enc_predict_luma(p: &HevcEncPicture, item: u32) {
         let m = &(*p.units.add(item as usize)).motion;
         let one = m.refs[0] == NO_REF || m.refs[1] == NO_REF;
         let m = prediction(p, m);
-        if p.pic.bit_depth[0] > 8 || !one || !m.inside(p, b.x as i32, b.y as i32) {
+        if p.pic.bit_depth[0] > 8 || !one || !m.inside(p, i32::from(b.x), i32::from(b.y)) {
             inter_component::<8>(&p.pic, b, 0);
             return;
         }
@@ -71,7 +71,7 @@ pub unsafe fn hevc_enc_predict_luma(p: &HevcEncPicture, item: u32) {
         let to = p.pic.recon[0].add(b.y as usize * w + b.x as usize);
         let mut j = 0;
         while j < 8 {
-            let v = m.row(p, b.x as i32, b.y as i32 + j as i32);
+            let v = m.row(p, i32::from(b.x), i32::from(b.y) + j as i32);
             put_four(to.add(j * w), v.four(false));
             put_four(to.add(j * w + 4), v.four(true));
             j += 1;
@@ -131,8 +131,8 @@ unsafe fn part(p: &HevcEncPicture, cell: usize, comp: usize, split: bool) -> Opt
         };
         // Of the block's samples; 8x8 luma samples in quarters have less.
         let small = split && unit == 0 && comp == 0;
-        let log2 = side as u32 + if comp == 0 { 3 } else { 2 } - small as u32;
-        let down = 2 * (comp != 0) as u32;
+        let log2 = side as u32 + if comp == 0 { 3 } else { 2 } - u32::from(small);
+        let down = 2 * u32::from(comp != 0);
         let first = place(
             p.pic.log2_ctb,
             p.pic.ctbs_wide,
@@ -155,7 +155,7 @@ unsafe fn part(p: &HevcEncPicture, cell: usize, comp: usize, split: bool) -> Opt
         } else {
             component(p, comp, first, log2)
         };
-        let shift = 3 - (comp != 0) as usize;
+        let shift = 3 - usize::from(comp != 0);
         Some(Part {
             t,
             at: ((cy - by) << side) + (cx - bx),
@@ -206,7 +206,7 @@ impl Tu {
 fn which(p: &HevcEncPicture, item: u32, per: u32, chroma: bool) -> (usize, bool, usize, usize) {
     let of = (cells(p) * per).max(1);
     let (second, item) = (item >= of, item % of);
-    let comp = if chroma { 1 + second as usize } else { 0 };
+    let comp = if chroma { 1 + usize::from(second) } else { 0 };
     (
         comp,
         !chroma && second,
@@ -261,10 +261,10 @@ pub unsafe fn hevc_enc_residual(p: &HevcEncPicture, item: u32) {
             };
             let rec = rec.add(dy * stride + dx);
             let v = [
-                *rec as i32,
-                *rec.add(1) as i32,
-                *rec.add(2) as i32,
-                *rec.add(3) as i32,
+                i32::from(*rec),
+                i32::from(*rec.add(1)),
+                i32::from(*rec.add(2)),
+                i32::from(*rec.add(3)),
             ];
             put_less(
                 b.t.residual.cast_mut().add(to),
@@ -372,6 +372,7 @@ pub unsafe fn hevc_enc_shape(p: &HevcEncPicture, item: u32) {
 
 /// The items of [`hevc_enc_rebuild`].
 #[inline(always)]
+#[must_use]
 pub fn rebuild_items(p: &HevcEncPicture) -> u32 {
     16 * cells(p)
 }
@@ -417,7 +418,7 @@ pub unsafe fn hevc_enc_rebuild(p: &HevcEncPicture, item: u32) {
             let mut y = 2 * (j & 1);
             let end = y + 2;
             if y == 0 {
-                *p.cbf.add(b.cbf + i) = c.coded as u8;
+                *p.cbf.add(b.cbf + i) = u8::from(c.coded);
             }
             while y < end && c.coded {
                 let to = to.add(((i >> 1) * 4 + y) * stride + (i & 1) * 4);
@@ -430,7 +431,7 @@ pub unsafe fn hevc_enc_rebuild(p: &HevcEncPicture, item: u32) {
         if y < n {
             let c = settle(p, &b.t);
             if y == 0 {
-                *p.cbf.add(b.cbf) = c.coded as u8;
+                *p.cbf.add(b.cbf) = u8::from(c.coded);
             }
             if c.coded {
                 add_row(p, &b.t, &c, y, 0..n, to.add(y * stride));

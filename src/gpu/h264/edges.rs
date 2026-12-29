@@ -87,7 +87,7 @@ impl Recorder {
                 qp_above: qp(s.above),
                 offset_a: par.offset_a as i8,
                 offset_b: par.offset_b as i8,
-                flags: !s.internal_odd as u8 | (plane as u8) << 1,
+                flags: u8::from(!s.internal_odd) | (plane as u8) << 1,
             };
             self.deblock.push(level, rec);
         }
@@ -136,6 +136,22 @@ impl Recorder {
         (x, pr, bottom): (usize, usize, usize),
         level: u32,
     ) -> bool {
+        struct Line {
+            vertical: bool,
+            /// Luma position along the edge's direction of travel: the
+            /// column of a vertical edge, the row of a horizontal one.
+            at: usize,
+            /// The first line, and how far apart lines are, in rows of the
+            /// macroblock (vertical); rows of the picture from q0 to q1 and
+            /// q0's row in the pair (horizontal).
+            first: usize,
+            step: usize,
+            bs: u32,
+            pa: usize,
+            /// A half edge, of the sort only mixed left edges have.
+            half: bool,
+        }
+
         let mbw = info.mb_width;
         let top_addr = 2 * pr * mbw + x;
         let sa = top_addr + bottom * mbw;
@@ -173,27 +189,12 @@ impl Recorder {
             }
             let shift = if vertical { 1 } else { 4 };
             let coef = m.nz_mask | m.nz_mask >> shift;
-            let part = m.part_edges[!vertical as usize];
+            let part = m.part_edges[usize::from(!vertical)];
             internal_edge(frame, sa, coef, part, e, vertical, if mf { 2 } else { 4 })
         };
 
         // Every edge in order, for each plane: where, how many lines a
         // strength covers, the strengths, and the other side.
-        struct Line {
-            vertical: bool,
-            /// Luma position along the edge's direction of travel: the
-            /// column of a vertical edge, the row of a horizontal one.
-            at: usize,
-            /// The first line, and how far apart lines are, in rows of the
-            /// macroblock (vertical); rows of the picture from q0 to q1 and
-            /// q0's row in the pair (horizontal).
-            first: usize,
-            step: usize,
-            bs: u32,
-            pa: usize,
-            /// A half edge, of the sort only mixed left edges have.
-            half: bool,
-        }
         let dy = if mf { 2 } else { 1 };
         let mut lines: Vec<(Line, Option<Line>)> = Vec::with_capacity(10);
         if let Some(lt) = left {
@@ -378,7 +379,7 @@ impl Recorder {
                     qp: ((qp(l.pa) + qp(sa) + 1) >> 1) as i8,
                     offset_a: par.offset_a as i8,
                     offset_b: par.offset_b as i8,
-                    chroma: (p > 0) as u8,
+                    chroma: u8::from(p > 0),
                 });
             }
             let count = self.edges.len() as u32 - first;

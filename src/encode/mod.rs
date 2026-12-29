@@ -52,7 +52,7 @@
 //! and CROSS pass whether the VUI and SEIs carry them or not, and the
 //! crate's own parsers are the writers' inverses — a shared misreading of
 //! E.1.1 round-trips cleanly. The gate therefore asks a *third* reader:
-//! `tools/vui_probe.py` has MediaInfo name every field (and reads the HDR
+//! `tools/vui_probe.py` has `MediaInfo` name every field (and reads the HDR
 //! SEIs back exactly, through HM for H.265), and a `--color` row
 //! is green only when the names are exactly the codes the encoder was
 //! handed (`VUI-FAIL` otherwise). A player showing BT.2020 PQ as washed-out
@@ -279,6 +279,10 @@ pub enum BWeighting {
 
 /// Everything the encoder needs that is not a picture.
 #[derive(Debug, Clone)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "options of the encoder, switched one by one"
+)]
 pub struct Config {
     /// Luma dimensions. Not required to be a multiple of the coding block
     /// size; the encoder pads and signals the crop.
@@ -644,6 +648,7 @@ impl Config {
     /// the rate always has. The exact value, for the VUI clock and the
     /// level; [`Config::frame_rate_f64`] is the same number for the rate
     /// controller.
+    #[must_use]
     pub fn frame_rate(&self) -> (u32, u32) {
         let (num, den) = (self.fps.max(1), self.fps_den.max(1));
         let (mut a, mut b) = (num, den);
@@ -654,6 +659,7 @@ impl Config {
     }
 
     /// [`Config::frame_rate`] as frames per second.
+    #[must_use]
     pub fn frame_rate_f64(&self) -> f64 {
         let (num, den) = self.frame_rate();
         f64::from(num) / f64::from(den)
@@ -662,6 +668,11 @@ impl Config {
     /// Reject what the encoder cannot legally or sensibly produce, before it
     /// has written a byte. An encoder that fails late has usually already
     /// emitted a header describing something it then cannot deliver.
+    ///
+    /// # Errors
+    ///
+    /// [`crate::Error::Unsupported`], naming the setting that is out of its range
+    /// or needs another one.
     pub fn validate(&self) -> Result<()> {
         if self.width == 0 || self.height == 0 {
             return Err(crate::Error::unsupported("encode: zero-sized picture"));

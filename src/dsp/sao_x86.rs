@@ -19,6 +19,10 @@
 //! reference's.
 
 #![cfg(target_arch = "x86_64")]
+#![allow(
+    clippy::cast_ptr_alignment,
+    reason = "every load and store here is an unaligned one"
+)]
 
 use super::Cpu;
 use super::distortion::DistortionDsp;
@@ -39,9 +43,9 @@ macro_rules! kernels {
         unsafe fn load8<S: Sample>(p: *const S) -> __m128i {
             unsafe {
                 if S::BYTES == 1 {
-                    zx8(_mm_loadl_epi64(p as *const __m128i))
+                    zx8(_mm_loadl_epi64(p.cast::<__m128i>()))
                 } else {
-                    _mm_loadu_si128(p as *const __m128i)
+                    _mm_loadu_si128(p.cast::<__m128i>())
                 }
             }
         }
@@ -137,12 +141,12 @@ macro_rules! kernels {
                         let bits = _mm_movemask_epi8(rail);
                         if bits != 0 {
                             let (mut rv, mut ev, mut dv) = ([0i16; 8], [0i16; 8], [0i16; 8]);
-                            _mm_storeu_si128(rv.as_mut_ptr() as *mut __m128i, r);
-                            _mm_storeu_si128(ev.as_mut_ptr() as *mut __m128i, e);
-                            _mm_storeu_si128(dv.as_mut_ptr() as *mut __m128i, err);
+                            _mm_storeu_si128(rv.as_mut_ptr().cast::<__m128i>(), r);
+                            _mm_storeu_si128(ev.as_mut_ptr().cast::<__m128i>(), e);
+                            _mm_storeu_si128(dv.as_mut_ptr().cast::<__m128i>(), err);
                             for l in 0..8 {
                                 if bits & (1 << (2 * l)) != 0 {
-                                    near.push((ev[l] as u8, rv[l] as u16, dv[l] as i32));
+                                    near.push((ev[l] as u8, rv[l] as u16, i32::from(dv[l])));
                                 }
                             }
                         }
@@ -151,8 +155,10 @@ macro_rules! kernels {
                     for c in 0..5 {
                         let fold = |q: __m128i| {
                             let q = _mm_add_epi32(q, _mm_shuffle_epi32(q, 0b01_00_11_10));
-                            _mm_cvtsi128_si32(_mm_add_epi32(q, _mm_shuffle_epi32(q, 0b10_11_00_01)))
-                                as i64
+                            i64::from(_mm_cvtsi128_si32(_mm_add_epi32(
+                                q,
+                                _mm_shuffle_epi32(q, 0b10_11_00_01),
+                            )))
                         };
                         totals[c][0] += fold(_mm_madd_epi16(cnt[c], ones));
                         totals[c][1] += fold(sums[c]);
@@ -307,7 +313,7 @@ mod tests {
                             &mut want,
                             &mut near_want,
                         );
-                        near_want.sort();
+                        near_want.sort_unstable();
                         for (name, d) in &tables {
                             let mut got = [[0i64; 2]; 5];
                             let mut near_got = Vec::new();
@@ -326,7 +332,7 @@ mod tests {
                                 &mut got,
                                 &mut near_got,
                             );
-                            near_got.sort();
+                            near_got.sort_unstable();
                             assert_eq!(
                                 got, want,
                                 "{name}: {bd} bits, plane {kind}, class ({dx}, {dy}), {w}x{h}"

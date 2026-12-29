@@ -18,7 +18,7 @@ pub struct ScalingLists {
 }
 
 impl ScalingLists {
-    /// Flat_4x4_16 / Flat_8x8_16 everywhere.
+    /// `Flat_4x4_16` / `Flat_8x8_16` everywhere.
     pub fn flat() -> Self {
         Self {
             list4x4: [[16; 16]; 6],
@@ -30,7 +30,7 @@ impl ScalingLists {
     pub fn default_lists() -> Self {
         let mut s = Self::flat();
         for i in 0..6 {
-            s.list4x4[i] = DEFAULT_SCALING4[if i < 3 { 0 } else { 1 }];
+            s.list4x4[i] = DEFAULT_SCALING4[usize::from(i >= 3)];
             s.list8x8[i] = DEFAULT_SCALING8[i & 1];
         }
         s
@@ -40,6 +40,10 @@ impl ScalingLists {
 /// VUI fields the decoder itself uses (the rest are parsed and skipped so the
 /// bit position stays right).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "flags of the syntax, each coded by itself"
+)]
 pub struct Vui {
     /// `bitstream_restriction_flag` was present.
     pub bitstream_restriction: bool,
@@ -68,7 +72,7 @@ pub struct Vui {
     /// Not applied by the decoder, which reconstructs samples where the
     /// stream put them; kept for a consumer that resamples.
     pub chroma_loc: Option<(u8, u8)>,
-    /// `(num_units_in_tick, time_scale)` when timing_info_present.
+    /// `(num_units_in_tick, time_scale)` when `timing_info_present`.
     pub timing: Option<(u32, u32)>,
     /// `fixed_frame_rate_flag`.
     pub fixed_frame_rate: bool,
@@ -105,10 +109,14 @@ pub struct Hrd {
 
 /// A parsed SPS.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "flags of the syntax, each coded by itself"
+)]
 pub struct Sps {
     /// `profile_idc`.
     pub profile_idc: u8,
-    /// The six constraint_set flags packed as bits 7..2 (constraint_set0 in
+    /// The six `constraint_set` flags packed as bits 7..2 (`constraint_set0` in
     /// bit 7).
     pub constraint_flags: u8,
     /// `level_idc`.
@@ -126,7 +134,7 @@ pub struct Sps {
     /// `qpprime_y_zero_transform_bypass_flag`.
     pub transform_bypass: bool,
     /// The scaling lists in effect at the sequence level (`None` when the
-    /// SPS sends none: Flat_16 unless the PPS overrides).
+    /// SPS sends none: `Flat_16` unless the PPS overrides).
     pub scaling_lists: Option<ScalingLists>,
     /// `log2_max_frame_num_minus4 + 4`.
     pub log2_max_frame_num: u32,
@@ -165,9 +173,10 @@ pub struct Sps {
 
 impl Sps {
     /// `BitDepthC` as the decoding process uses it: the SPS's chroma depth
-    /// when there is chroma (ChromaArrayType != 0), else the luma depth —
+    /// when there is chroma (`ChromaArrayType` != 0), else the luma depth —
     /// a monochrome picture's `bit_depth_chroma_minus8` decides nothing
     /// (7.4.2.1.1), and a separate colour plane is coded as luma.
+    #[must_use]
     pub fn chroma_bit_depth(&self) -> u32 {
         if self.chroma_format_idc == 0 || self.separate_colour_plane {
             self.bit_depth_luma
@@ -179,6 +188,7 @@ impl Sps {
     /// The chroma format of the frame the decoder builds: monochrome when
     /// the picture is coded as separate colour planes (each plane is its
     /// own monochrome decode; the output picture is still 4:4:4).
+    #[must_use]
     pub fn frame_chroma(&self) -> crate::picture::ChromaFormat {
         if self.separate_colour_plane {
             crate::picture::ChromaFormat::Monochrome
@@ -190,6 +200,7 @@ impl Sps {
     /// The picture's chroma sampling, as `chroma_format_idc` names it (4:4:4
     /// for separate colour planes — see [`Self::frame_chroma`] for how those
     /// are decoded).
+    #[must_use]
     pub fn chroma_format(&self) -> crate::picture::ChromaFormat {
         use crate::picture::ChromaFormat;
         match self.chroma_format_idc {
@@ -200,29 +211,34 @@ impl Sps {
         }
     }
     /// `PicHeightInMbs` for a frame.
+    #[must_use]
     pub fn frame_height_in_mbs(&self) -> u32 {
         self.pic_height_in_map_units * if self.frame_mbs_only { 1 } else { 2 }
     }
     /// Luma width in samples (uncropped).
+    #[must_use]
     pub fn width(&self) -> u32 {
         self.pic_width_in_mbs * 16
     }
     /// Luma height in samples (uncropped, frame).
+    #[must_use]
     pub fn height(&self) -> u32 {
         self.frame_height_in_mbs() * 16
     }
     /// `MaxFrameNum`.
+    #[must_use]
     pub fn max_frame_num(&self) -> u32 {
         1 << self.log2_max_frame_num
     }
     /// `MaxPicOrderCntLsb`.
+    #[must_use]
     pub fn max_poc_lsb(&self) -> u32 {
         1 << self.log2_max_poc_lsb
     }
-    /// The (SubWidthC, SubHeightC) of the chroma format.
+    /// The (`SubWidthC`, `SubHeightC`) of the chroma format.
+    #[must_use]
     pub fn chroma_subsampling(&self) -> (u32, u32) {
         match self.chroma_format_idc {
-            0 => (1, 1),
             1 => (2, 2),
             2 => (2, 1),
             _ => (1, 1),
@@ -230,6 +246,8 @@ impl Sps {
     }
     /// The DPB size in frames the level allows for this picture size
     /// (Table A-1 `MaxDpbMbs`), capped at 16.
+    #[must_use]
+    #[allow(clippy::match_same_arms, reason = "the rows of Table A-1, one by one")]
     pub fn level_max_dpb_frames(&self) -> u32 {
         let max_dpb_mbs: u32 = match self.level_idc {
             9 => 396,
@@ -303,7 +321,7 @@ pub(crate) fn parse_scaling_matrix(
         if present {
             let use_default = parse_scaling_list(r, &mut tmp4, &ZIGZAG4X4);
             lists.list4x4[i] = if use_default {
-                DEFAULT_SCALING4[if i < 3 { 0 } else { 1 }]
+                DEFAULT_SCALING4[usize::from(i >= 3)]
             } else {
                 tmp4
             };
@@ -350,8 +368,8 @@ fn parse_hrd(r: &mut BitReader) -> Hrd {
     }
     let (br, cs, cbr) = first.unwrap_or((0, 0, false));
     Hrd {
-        bit_rate: (br as u64 + 1) << (6 + bit_rate_scale),
-        cpb_size: (cs as u64 + 1) << (4 + cpb_size_scale),
+        bit_rate: (u64::from(br) + 1) << (6 + bit_rate_scale),
+        cpb_size: (u64::from(cs) + 1) << (4 + cpb_size_scale),
         cbr,
         initial_delay_length: r.bits(5) + 1,
         removal_delay_length: r.bits(5) + 1,
@@ -430,6 +448,10 @@ fn parse_vui(r: &mut BitReader) -> Vui {
 impl Sps {
     /// Parse an SPS RBSP (the bytes after the NAL header, emulation
     /// prevention removed).
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Bitstream`] if a syntax element is out of its range.
     pub fn parse(rbsp: &[u8]) -> Result<Sps> {
         let mut r = BitReader::new(rbsp);
         let profile_idc = r.bits(8) as u8;
@@ -468,7 +490,7 @@ impl Sps {
             if r.flag() {
                 // seq_scaling_matrix_present_flag: rule A falls back to the
                 // default lists.
-                let count8x8 = if chroma_format_idc != 3 { 2 } else { 6 };
+                let count8x8 = if chroma_format_idc == 3 { 6 } else { 2 };
                 let defaults = ScalingLists::default_lists();
                 scaling_lists = Some(parse_scaling_matrix(&mut r, &defaults, count8x8));
             }
@@ -526,7 +548,6 @@ impl Sps {
         let mut crop = (0, 0, 0, 0);
         if r.flag() {
             let (sub_w, sub_h) = match chroma_format_idc {
-                0 => (1, 1),
                 1 => (2, 2),
                 2 => (2, 1),
                 _ => (1, 1),
@@ -604,15 +625,15 @@ mod vui_signal_type_tests {
 
     /// The x264 r3223 command line on a 64x64 raw source (`tools/synth_source.py detail`),
     /// `--sar 1:1 --input-range pc --range pc` and no other colour option.
-    /// MediaInfo reads full range and no colour description:
-    /// video_signal_type_present_flag=1 video_full_range_flag=1
-    /// colour_description_present_flag=0.
+    /// `MediaInfo` reads full range and no colour description:
+    /// `video_signal_type_present_flag=1` `video_full_range_flag=1`
+    /// `colour_description_present_flag=0`.
     const FULL_RANGE_ONLY: &[u8] = &[
         0x67, 0x64, 0x00, 0x0a, 0xac, 0xd9, 0x44, 0x26, 0xc0, 0x5b, 0x20, 0x00, 0x00, 0x03, 0x00,
         0x20, 0x00, 0x00, 0x06, 0x51, 0xe2, 0x44, 0xb2, 0xc0,
     ];
-    /// The same encode with `--sar 1:1` alone; MediaInfo reports no range:
-    /// video_signal_type_present_flag=0.
+    /// The same encode with `--sar 1:1` alone; `MediaInfo` reports no range:
+    /// `video_signal_type_present_flag=0`.
     const NO_SIGNAL_TYPE: &[u8] = &[
         0x67, 0x64, 0x00, 0x0a, 0xac, 0xd9, 0x44, 0x26, 0xc0, 0x44, 0x00, 0x00, 0x03, 0x00, 0x04,
         0x00, 0x00, 0x03, 0x00, 0xca, 0x3c, 0x48, 0x96, 0x58,
@@ -635,12 +656,12 @@ mod vui_signal_type_tests {
     }
 
     /// The same encode with `--sar 64:45` (PAL 16:9): not in Table E-1, so
-    /// `aspect_ratio_idc` 255 and the ratio written out (MediaInfo: 1.422).
+    /// `aspect_ratio_idc` 255 and the ratio written out (`MediaInfo`: 1.422).
     const SAR_EXTENDED: &[u8] = &[
         0x67, 0x64, 0x00, 0x0a, 0xac, 0xd9, 0x44, 0x26, 0xff, 0xc0, 0x10, 0x00, 0x0b, 0x44, 0x00,
         0x00, 0x03, 0x00, 0x04, 0x00, 0x00, 0x03, 0x00, 0xca, 0x3c, 0x48, 0x96, 0x58,
     ];
-    /// The same with `--sar 16:11`, which Table E-1 names as idc 4 (MediaInfo:
+    /// The same with `--sar 16:11`, which Table E-1 names as idc 4 (`MediaInfo`:
     /// 1.455).
     const SAR_TABLE_IDC: &[u8] = &[
         0x67, 0x64, 0x00, 0x0a, 0xac, 0xd9, 0x44, 0x26, 0xc1, 0x04, 0x00, 0x00, 0x03, 0x00, 0x04,

@@ -15,7 +15,15 @@
 //! `tools/wasm.sh` drives it.
 
 #![cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+#![allow(
+    clippy::cast_ptr_alignment,
+    reason = "a load or store of WebAssembly may be at any address"
+)]
 
+#[allow(
+    clippy::wildcard_imports,
+    reason = "SIMD intrinsics are used by name throughout"
+)]
 use std::arch::wasm32::*;
 
 use super::h264::simd16::{DEEPEST, normal_in_range, strong_in_range, weights_in_range};
@@ -71,18 +79,18 @@ pub fn install(d: &mut H264Dsp<u16>) {
 /// Eight samples at `p`.
 #[inline]
 unsafe fn load8(p: *const u16) -> v128 {
-    unsafe { v128_load(p as *const v128) }
+    unsafe { v128_load(p.cast::<v128>()) }
 }
 
 /// Four samples at `p` in the low lanes, the high four zero.
 #[inline]
 unsafe fn load4(p: *const u16) -> v128 {
-    unsafe { v128_load64_zero(p as *const u64) }
+    unsafe { v128_load64_zero(p.cast::<u64>()) }
 }
 
 #[inline]
 unsafe fn store8(p: *mut u16, v: v128) {
-    unsafe { v128_store(p as *mut v128, v) }
+    unsafe { v128_store(p.cast::<v128>(), v) }
 }
 
 /// Store the first `n` (≤ 8) lanes of `v` as samples.
@@ -90,11 +98,11 @@ unsafe fn store8(p: *mut u16, v: v128) {
 unsafe fn store_n(dst: *mut u16, v: v128, n: usize) {
     unsafe {
         match n {
-            8 => v128_store(dst as *mut v128, v),
-            4 => v128_store64_lane::<0>(v, dst as *mut u64),
+            8 => v128_store(dst.cast::<v128>(), v),
+            4 => v128_store64_lane::<0>(v, dst.cast::<u64>()),
             _ => {
                 let mut t = [0u16; 8];
-                v128_store(t.as_mut_ptr() as *mut v128, v);
+                v128_store(t.as_mut_ptr().cast::<v128>(), v);
                 std::ptr::copy_nonoverlapping(t.as_ptr(), dst, n);
             }
         }
@@ -267,9 +275,9 @@ fn qpel<const XF: usize, const YF: usize>(
     }
     unsafe {
         if max <= 1023 {
-            qpel_narrow::<XF, YF>(dst, src, stride, w, h, max)
+            qpel_narrow::<XF, YF>(dst, src, stride, w, h, max);
         } else {
-            qpel_wide::<XF, YF>(dst, src, stride, w, h, max)
+            qpel_wide::<XF, YF>(dst, src, stride, w, h, max);
         }
     }
 }
@@ -282,7 +290,7 @@ unsafe fn qpel_narrow<const XF: usize, const YF: usize>(
     h: usize,
     max: i32,
 ) {
-    if matches!((XF, YF), (2, 2) | (2, 1) | (2, 3) | (1, 2) | (3, 2)) {
+    if matches!((XF, YF), (1..=3, 2) | (2, 1 | 3)) {
         return unsafe { qpel_centre_narrow::<XF, YF>(dst, src, stride, w, h, max) };
     }
     unsafe {
@@ -368,7 +376,7 @@ unsafe fn qpel_wide<const XF: usize, const YF: usize>(
     h: usize,
     max: i32,
 ) {
-    if matches!((XF, YF), (2, 2) | (2, 1) | (2, 3) | (1, 2) | (3, 2)) {
+    if matches!((XF, YF), (1..=3, 2) | (2, 1 | 3)) {
         return unsafe { qpel_centre_wide::<XF, YF>(dst, src, stride, w, h, max) };
     }
     unsafe {
@@ -529,8 +537,8 @@ fn copy(dst: &mut [u16], stride: usize, src: &[u16], w: usize, h: usize) {
                 }
                 8 => store8(d, load8(s)),
                 4 => std::ptr::write_unaligned(
-                    d as *mut u64,
-                    std::ptr::read_unaligned(s as *const u64),
+                    d.cast::<u64>(),
+                    std::ptr::read_unaligned(s.cast::<u64>()),
                 ),
                 _ => std::ptr::copy_nonoverlapping(s, d, w),
             }
@@ -1042,10 +1050,10 @@ unsafe fn load_transposed_8x4(data: *const u16, stride: usize) -> ChromaLines {
 unsafe fn store_transposed_8x4(data: *mut u16, stride: usize, v: &ChromaLines) {
     unsafe {
         let mut t = [0u32; 8];
-        v128_store(t.as_mut_ptr() as *mut v128, zip_lo16(v[1], v[2]));
-        v128_store(t.as_mut_ptr().add(4) as *mut v128, zip_hi16(v[1], v[2]));
+        v128_store(t.as_mut_ptr().cast::<v128>(), zip_lo16(v[1], v[2]));
+        v128_store(t.as_mut_ptr().add(4).cast::<v128>(), zip_hi16(v[1], v[2]));
         for (i, pq) in t.iter().enumerate() {
-            std::ptr::write_unaligned(data.add(i * stride).sub(1) as *mut u32, *pq);
+            std::ptr::write_unaligned(data.add(i * stride).sub(1).cast::<u32>(), *pq);
         }
     }
 }
@@ -1175,7 +1183,7 @@ unsafe fn add4(dst: *mut u16, v: v128, maxv: v128) {
     unsafe {
         let r = i32x4_shr(i32x4_add(v, i32x4_splat(32)), 6);
         let s = i16x8_add_sat(load4(dst), i16x8_narrow_i32x4(r, i32x4_splat(0)));
-        v128_store64_lane::<0>(clip(s, maxv), dst as *mut u64);
+        v128_store64_lane::<0>(clip(s, maxv), dst.cast::<u64>());
     }
 }
 
@@ -1293,7 +1301,7 @@ fn idct4_add(dst: &mut [u16], stride: usize, coeffs: &[i16; 16], max: i32) {
     assert!(3 * stride + 4 <= dst.len());
     unsafe {
         let ld = |i: usize| {
-            i32x4_extend_low_i16x8(v128_load64_zero(coeffs.as_ptr().add(4 * i) as *const u64))
+            i32x4_extend_low_i16x8(v128_load64_zero(coeffs.as_ptr().add(4 * i).cast::<u64>()))
         };
         idct4_rows(
             dst.as_mut_ptr(),
@@ -1311,7 +1319,7 @@ fn idct8_add(dst: &mut [u16], stride: usize, coeffs: &[i16; 64], max: i32) {
     assert!(7 * stride + 8 <= dst.len());
     unsafe {
         let rows: [[v128; 2]; 8] = std::array::from_fn(|i| {
-            let v = v128_load(coeffs.as_ptr().add(8 * i) as *const v128);
+            let v = v128_load(coeffs.as_ptr().add(8 * i).cast::<v128>());
             [i32x4_extend_low_i16x8(v), i32x4_extend_high_i16x8(v)]
         });
         idct8_rows(dst.as_mut_ptr(), stride, &rows, i16x8_splat(max as i16));
@@ -1325,7 +1333,7 @@ unsafe fn dc_add_impl(dst: *mut u16, stride: usize, dc: i32, n: usize, max: i32)
         for i in 0..n {
             let p = dst.add(i * stride);
             if n == 4 {
-                v128_store64_lane::<0>(clip(i16x8_add_sat(load4(p), v), maxv), p as *mut u64);
+                v128_store64_lane::<0>(clip(i16x8_add_sat(load4(p), v), maxv), p.cast::<u64>());
             } else {
                 store8(p, clip(i16x8_add_sat(load8(p), v), maxv));
             }
@@ -1361,10 +1369,10 @@ fn residual4(dst: &mut [u16], stride: usize, coefs: &[i32; 16], dc: i32, max: i3
         }
         let p = c.as_ptr();
         let rows = [
-            v128_load(p as *const v128),
-            v128_load(p.add(4) as *const v128),
-            v128_load(p.add(8) as *const v128),
-            v128_load(p.add(12) as *const v128),
+            v128_load(p.cast::<v128>()),
+            v128_load(p.add(4).cast::<v128>()),
+            v128_load(p.add(8).cast::<v128>()),
+            v128_load(p.add(12).cast::<v128>()),
         ];
         // `v128_andnot(a, b)` is `a & !b`.
         let ac = v128_or(
@@ -1390,8 +1398,8 @@ fn residual8(dst: &mut [u16], stride: usize, coefs: &[i32; 64], max: i32) {
         let p = coefs.as_ptr();
         let rows: [[v128; 2]; 8] = std::array::from_fn(|i| {
             [
-                v128_load(p.add(8 * i) as *const v128),
-                v128_load(p.add(8 * i + 4) as *const v128),
+                v128_load(p.add(8 * i).cast::<v128>()),
+                v128_load(p.add(8 * i + 4).cast::<v128>()),
             ]
         });
         let mut ac = v128_or(v128_andnot(rows[0][0], i32x4(-1, 0, 0, 0)), rows[0][1]);

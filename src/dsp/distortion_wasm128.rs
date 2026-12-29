@@ -27,7 +27,15 @@
 //! the scalar reference, which is what `tools/wasm.sh` compares against.
 
 #![cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+#![allow(
+    clippy::cast_ptr_alignment,
+    reason = "a load or store of WebAssembly may be at any address"
+)]
 
+#[allow(
+    clippy::wildcard_imports,
+    reason = "SIMD intrinsics are used by name throughout"
+)]
 use std::arch::wasm32::*;
 
 use super::distortion::{DistortionDsp, sad_scalar, satd_scalar, ssd_scalar};
@@ -42,13 +50,13 @@ pub fn install(d: &mut DistortionDsp<u8>) {
 /// Four bytes at `p` in the low lane of a vector, the rest zero.
 #[inline]
 unsafe fn load4(p: *const u8) -> v128 {
-    unsafe { v128_load32_zero(p as *const u32) }
+    unsafe { v128_load32_zero(p.cast::<u32>()) }
 }
 
 /// Eight bytes at `p` in the low half of a vector, the rest zero.
 #[inline]
 unsafe fn load8(p: *const u8) -> v128 {
-    unsafe { v128_load64_zero(p as *const u64) }
+    unsafe { v128_load64_zero(p.cast::<u64>()) }
 }
 
 /// `unpacklo_epi16` / `unpackhi_epi16`.
@@ -99,8 +107,8 @@ unsafe fn sad_impl(a: *const u8, sa: usize, b: *const u8, sb: usize, w: usize, h
             let mut x = 0;
             while x + 16 <= w {
                 let d = absdiff8(
-                    v128_load(ra.add(x) as *const v128),
-                    v128_load(rb.add(x) as *const v128),
+                    v128_load(ra.add(x).cast::<v128>()),
+                    v128_load(rb.add(x).cast::<v128>()),
                 );
                 row = i16x8_add(row, u16x8_extadd_pairwise_u8x16(d));
                 x += 16;
@@ -124,7 +132,7 @@ unsafe fn sad_impl(a: *const u8, sa: usize, b: *const u8, sb: usize, w: usize, h
 }
 
 fn sad(a: &[u8], a_stride: usize, b: &[u8], b_stride: usize, w: usize, h: usize) -> u32 {
-    if w % 4 != 0 || h == 0 {
+    if !w.is_multiple_of(4) || h == 0 {
         return sad_scalar(a, a_stride, b, b_stride, w, h);
     }
     // The scalar reference indexes and would panic; this reads through
@@ -160,8 +168,8 @@ unsafe fn ssd_impl(a: *const u8, sa: usize, b: *const u8, sb: usize, w: usize, h
             let mut row = i32x4_splat(0);
             let mut x = 0;
             while x + 16 <= w {
-                let va = v128_load(ra.add(x) as *const v128);
-                let vb = v128_load(rb.add(x) as *const v128);
+                let va = v128_load(ra.add(x).cast::<v128>());
+                let vb = v128_load(rb.add(x).cast::<v128>());
                 let dh = i16x8_sub(u16x8_extend_high_u8x16(va), u16x8_extend_high_u8x16(vb));
                 row = i32x4_add(row, sq8(va, vb));
                 row = i32x4_add(row, i32x4_dot_i16x8(dh, dh));
@@ -182,7 +190,7 @@ unsafe fn ssd_impl(a: *const u8, sa: usize, b: *const u8, sb: usize, w: usize, h
 }
 
 fn ssd(a: &[u8], a_stride: usize, b: &[u8], b_stride: usize, w: usize, h: usize) -> u64 {
-    if w % 4 != 0 || h == 0 {
+    if !w.is_multiple_of(4) || h == 0 {
         return ssd_scalar(a, a_stride, b, b_stride, w, h);
     }
     assert!(
@@ -312,7 +320,7 @@ unsafe fn satd_impl(a: *const u8, sa: usize, b: *const u8, sb: usize, w: usize, 
 }
 
 fn satd(a: &[u8], a_stride: usize, b: &[u8], b_stride: usize, w: usize, h: usize) -> u32 {
-    if w % 4 != 0 || h % 4 != 0 || h == 0 {
+    if !w.is_multiple_of(4) || !h.is_multiple_of(4) || h == 0 {
         return satd_scalar(a, a_stride, b, b_stride, w, h);
     }
     assert!(

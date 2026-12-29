@@ -217,7 +217,7 @@ pub struct Enc {
     /// What `h264_enc_choose` last weighed for a macroblock.
     pub weighed: *mut Weighed,
     /// Levels, `mb_coefs` a macroblock, blocks as the entropy coder has
-    /// them. The DC levels of a chroma or Intra_16x16 plane are at position
+    /// them. The DC levels of a chroma or `Intra_16x16` plane are at position
     /// 0 of its blocks.
     pub coef: *mut i16,
     /// Prediction commands, four a macroblock.
@@ -356,7 +356,7 @@ pub struct Coded {
     pub cbp_luma: u8,
     /// `CodedBlockPatternChroma`.
     pub cbp_chroma: u8,
-    /// The Intra_16x16 mode.
+    /// The `Intra_16x16` mode.
     pub mode16: u8,
     /// `intra_chroma_pred_mode`.
     pub mode_c: u8,
@@ -376,11 +376,11 @@ pub const K_INTER: u8 = 0;
 pub const K_SKIP: u8 = 1;
 /// `B_Direct_16x16`.
 pub const K_DIRECT: u8 = 2;
-/// Intra_4x4.
+/// `Intra_4x4`.
 pub const K_I4: u8 = 3;
-/// Intra_8x8.
+/// `Intra_8x8`.
 pub const K_I8: u8 = 4;
-/// Intra_16x16.
+/// `Intra_16x16`.
 pub const K_I16: u8 = 5;
 
 /// [`Coded`] without what the payload has, and the payload's length.
@@ -388,7 +388,7 @@ pub const K_I16: u8 = 5;
 #[derive(Clone, Copy, Default, Debug)]
 pub struct Head {
     /// Bits 0-2 the kind, 3 the 8x8 transform, 4-7 and 8-9 the coded block
-    /// patterns, 10-11 the Intra_16x16 mode, 12-13 the chroma mode, 14 one
+    /// patterns, 10-11 the `Intra_16x16` mode, 12-13 the chroma mode, 14 one
     /// motion for the whole macroblock, 16-23 the quarters' lists, 24-27
     /// [`Coded::still`].
     pub bits: u32,
@@ -413,7 +413,7 @@ pub const TRIED_4: u32 = 0;
 /// its 8x8 blocks';
 pub const TRIED_8: u32 = 144;
 /// what each way to code its luma came to: by 4x4 blocks, by 8x8 ones, and
-/// as Intra_16x16 by each mode;
+/// as `Intra_16x16` by each mode;
 pub const TRIED_COST: u32 = 180;
 /// the four modes of its subsampled chroma, as SATD, in luma's order;
 pub const TRIED_CHROMA: u32 = 186;
@@ -499,6 +499,10 @@ impl Enc {
 /// at what measured best over the test clips, somewhat below what they take:
 /// a vector that follows the motion helps its neighbours' too.
 #[inline(always)]
+#[allow(
+    clippy::manual_ilog2,
+    reason = "the PTX is made without `core`, and `ilog2` has a panic for 0"
+)]
 fn mvd_bits(d: i32) -> u32 {
     let a = h264_dec::abs(d) as u32;
     if a == 0 {
@@ -514,7 +518,8 @@ fn mvd_bits(d: i32) -> u32 {
 /// The same for both components.
 #[inline(always)]
 fn mv_bits(mv: Mv, pred: Mv) -> u32 {
-    mvd_bits(mv[0] as i32 - pred[0] as i32) + mvd_bits(mv[1] as i32 - pred[1] as i32)
+    mvd_bits(i32::from(mv[0]) - i32::from(pred[0]))
+        + mvd_bits(i32::from(mv[1]) - i32::from(pred[1]))
 }
 
 /// The middle one.

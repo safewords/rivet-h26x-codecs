@@ -1,6 +1,7 @@
 //! Compression, bounded in a test, and the measurements for
 //! `docs/gpu-h264-encode.md`, which do not run by default.
 
+use std::fmt::Write;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -205,15 +206,17 @@ fn bd_rate_against_the_software_encoder() {
                             let u: Vec<_> = u.iter().map(|u| (u.display, u.data.len())).collect();
                             quality(&cfg, &clip, &u, e.reconstructions())
                         });
-                        line += &format!(" {name} {:+.1}%", bd_rate(&software, &device));
+                        write!(line, " {name} {:+.1}%", bd_rate(&software, &device)).unwrap();
                         for (s, d) in software.iter().zip(&device) {
-                            points += &format!(
-                                "    {name} {:.0} kbit {:.2} dB, device {:.0} kbit {:.2} dB\n",
+                            writeln!(
+                                points,
+                                "    {name} {:.0} kbit {:.2} dB, device {:.0} kbit {:.2} dB",
                                 s.0 / 1e3,
                                 s.1,
                                 d.0 / 1e3,
                                 d.1
-                            );
+                            )
+                            .unwrap();
                         }
                     }
                     lines.lock().unwrap().push((i, line, points));
@@ -315,7 +318,7 @@ fn work_per_1080p_picture() {
             .iter()
             .map(|a| a.data.len())
             .sum::<usize>();
-        let cpu = start.elapsed() - *spent.lock().unwrap();
+        let cpu = start.elapsed().checked_sub(*spent.lock().unwrap()).unwrap();
         let all = enc.device_stats().unwrap();
         let n = all.pictures - 1;
         println!(

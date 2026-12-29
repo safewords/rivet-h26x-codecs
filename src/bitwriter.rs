@@ -53,7 +53,7 @@ impl BitWriter {
     /// Mirrors [`crate::bitreader::BitReader::position`].
     #[inline(always)]
     pub fn position(&self) -> u64 {
-        (self.out.len() as u64) * 8 + self.bits as u64
+        (self.out.len() as u64) * 8 + u64::from(self.bits)
     }
 
     /// Whether the next bit would start a new byte.
@@ -73,9 +73,9 @@ impl BitWriter {
             return;
         }
         let masked = if n == 32 {
-            v as u64
+            u64::from(v)
         } else {
-            (v as u64) & ((1u64 << n) - 1)
+            u64::from(v) & ((1u64 << n) - 1)
         };
         self.cache = (self.cache << n) | masked;
         self.bits += n;
@@ -97,7 +97,7 @@ impl BitWriter {
     /// Write one bit as a flag.
     #[inline(always)]
     pub fn flag(&mut self, v: bool) {
-        self.bits(1, v as u32);
+        self.bits(1, u32::from(v));
     }
 
     /// Write `n` zero bits.
@@ -122,8 +122,8 @@ impl BitWriter {
 
     /// Exp-Golomb `ue(v)`: `floor(log2(v + 1))` zeros, then `v + 1` itself.
     pub fn ue(&mut self, v: u32) {
-        let k = v as u64 + 1;
-        let zeros = 63 - k.leading_zeros();
+        let k = u64::from(v) + 1;
+        let zeros = k.ilog2();
         self.zeros(zeros);
         // `k` has `zeros + 1` significant bits, which is 33 for the largest
         // `u32` and so does not fit one write.
@@ -139,11 +139,11 @@ impl BitWriter {
     /// positive values take the odd code numbers, zero and negative the even.
     pub fn se(&mut self, v: i32) {
         let k = if v > 0 {
-            2 * (v as i64) - 1
+            2 * i64::from(v) - 1
         } else {
-            -2 * (v as i64)
+            -2 * i64::from(v)
         };
-        debug_assert!(k >= 0 && k <= u32::MAX as i64, "se({v}) out of range");
+        debug_assert!(u32::try_from(k).is_ok(), "se({v}) out of range");
         self.ue(k as u32);
     }
 
@@ -295,7 +295,7 @@ mod tests {
         for _ in 0..2000 {
             let n = 1 + lcg() % 32;
             let hi: u64 = 1u64 << n;
-            ops.push(Op::Bits(n, (lcg() as u64 % hi) as u32));
+            ops.push(Op::Bits(n, (u64::from(lcg()) % hi) as u32));
             ops.push(Op::Ue(lcg() % 4096));
             ops.push(Op::Se(lcg() as i32 % 2048 - 1024));
         }

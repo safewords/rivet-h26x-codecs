@@ -1,4 +1,4 @@
-//! AArch64 NEON versions of the distortion metrics, for 8-bit samples —
+//! `AArch64` NEON versions of the distortion metrics, for 8-bit samples —
 //! the same kernels as [`super::distortion_x86`], with the same lane
 //! layout, on the instructions this architecture has for them.
 //!
@@ -22,10 +22,14 @@
 //! `aarch64-unknown-linux-gnu`; the bit-exactness test below is the same
 //! one the x86 module runs and executes on the CI arm64 runners (a PR
 //! against develop runs it on Linux and macOS arm64). `install` takes
-//! the table for every `cpu.neon`, which on AArch64 is every CPU.
+//! the table for every `cpu.neon`, which on `AArch64` is every CPU.
 
 #![cfg(target_arch = "aarch64")]
 
+#[allow(
+    clippy::wildcard_imports,
+    reason = "SIMD intrinsics are used by name throughout"
+)]
 use std::arch::aarch64::*;
 
 use super::Cpu;
@@ -37,15 +41,15 @@ use super::distortion::{
 /// Four bytes at `p` in the low lanes of a vector, the rest zero.
 #[inline(always)]
 pub(super) unsafe fn load4(p: *const u8) -> uint8x8_t {
-    unsafe { vreinterpret_u8_u32(vcreate_u32((p as *const u32).read_unaligned() as u64)) }
+    unsafe { vreinterpret_u8_u32(vcreate_u32(u64::from(p.cast::<u32>().read_unaligned()))) }
 }
 
 /// Four bytes at `p` and four at `q`, in the low and high halves.
 #[inline(always)]
 pub(super) unsafe fn load4x2(p: *const u8, q: *const u8) -> uint8x8_t {
     unsafe {
-        let lo = (p as *const u32).read_unaligned() as u64;
-        let hi = (q as *const u32).read_unaligned() as u64;
+        let lo = u64::from(p.cast::<u32>().read_unaligned());
+        let hi = u64::from(q.cast::<u32>().read_unaligned());
         vreinterpret_u8_u64(vcreate_u64(lo | (hi << 32)))
     }
 }

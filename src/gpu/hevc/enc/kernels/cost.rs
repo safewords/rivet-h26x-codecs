@@ -14,7 +14,7 @@ fn four(v: [i32; 4]) -> [i32; 4] {
 /// last stage of a transform, their sum and their difference, comes to.
 #[inline(always)]
 fn ends(v: i32) -> i32 {
-    let low = v as i16 as i32;
+    let low = i32::from(v as i16);
     let (a, b) = (abs(low), abs((v - low) >> 16));
     2 * if a > b { a } else { b }
 }
@@ -22,7 +22,7 @@ fn ends(v: i32) -> i32 {
 /// The sum of the magnitudes of the two numbers of 16 bits in `v`.
 #[inline(always)]
 pub(crate) fn sizes(v: i32) -> i32 {
-    let low = v as i16 as i32;
+    let low = i32::from(v as i16);
     abs(low) + abs((v - low) >> 16)
 }
 
@@ -72,6 +72,10 @@ pub(crate) fn satd4(row: impl Fn(i32) -> [i32; 2]) -> i32 {
 
 /// The position of the highest set bit of `v`, which is not 0.
 #[inline(always)]
+#[allow(
+    clippy::manual_ilog2,
+    reason = "the PTX is made without `core`, and `ilog2` has a panic for 0"
+)]
 pub(crate) fn log2_floor(v: u32) -> u32 {
     31 - (v | 1).leading_zeros()
 }
@@ -93,7 +97,8 @@ fn component_bits(d: i32) -> i32 {
 /// The bits of `v` coded as a difference from `from`.
 #[inline(always)]
 pub(crate) fn vector_bits(v: HevcEncVector, from: HevcEncVector) -> i32 {
-    component_bits(v.x as i32 - from.x as i32) + component_bits(v.y as i32 - from.y as i32)
+    component_bits(i32::from(v.x) - i32::from(from.x))
+        + component_bits(i32::from(v.y) - i32::from(from.y))
 }
 
 /// Whether two blocks move alike, so that one may merge with the other.

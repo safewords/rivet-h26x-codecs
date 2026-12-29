@@ -51,9 +51,9 @@ impl Edge {
         let i = if i > high { high } else { i };
         unsafe {
             if i < corner {
-                *self.at.add((corner - 1 - i) * self.stride).sub(1) as i32
+                i32::from(*self.at.add((corner - 1 - i) * self.stride).sub(1))
             } else {
-                *self.at.sub(self.stride + 1).add(i - corner) as i32
+                i32::from(*self.at.sub(self.stride + 1).add(i - corner))
             }
         }
     }
@@ -111,13 +111,7 @@ fn smoothed(log2: u32, mode: u32) -> bool {
     let mode = mode as i32;
     let (v, h) = (abs(mode - 26), abs(mode - 10));
     let distance = if v < h { v } else { h };
-    let threshold = if log2 == 3 {
-        7
-    } else if log2 == 4 {
-        1
-    } else {
-        0
-    };
+    let threshold = if log2 == 3 { 7 } else { i32::from(log2 == 4) };
     log2 > 2 && mode != 1 && distance > threshold
 }
 
@@ -152,17 +146,17 @@ impl Intra {
                 n: 1 << log2,
                 mode,
                 angle: if mode > 1 {
-                    *ANGLE.as_ptr().add((mode - 2) as usize) as i32
+                    i32::from(*ANGLE.as_ptr().add((mode - 2) as usize))
                 } else {
                     0
                 },
                 inverse: if mode > 10 && mode < 26 {
-                    *INVERSE_ANGLE.as_ptr().add((mode - 11) as usize) as i32
+                    i32::from(*INVERSE_ANGLE.as_ptr().add((mode - 11) as usize))
                 } else {
                     0
                 },
                 way: if mode >= 18 { 1 } else { -1 },
-                dc: *line.add(4 * n + 1) as i32,
+                dc: i32::from(*line.add(4 * n + 1)),
                 edge: luma && log2 < 5,
                 max: (1 << depth) - 1,
             }
@@ -172,7 +166,7 @@ impl Intra {
     /// Sample `i` from the corner.
     #[inline(always)]
     unsafe fn near(&self, i: i32) -> i32 {
-        unsafe { *self.corner.offset(i as isize) as i32 }
+        unsafe { i32::from(*self.corner.offset(i as isize)) }
     }
 
     #[inline(always)]
@@ -229,7 +223,7 @@ impl Intra {
             while i < N {
                 let k = first + i as i32;
                 // Without a part there is none, and may be no such sample.
-                let next = reference(k + (part != 0) as i32);
+                let next = reference(k + i32::from(part != 0));
                 out[i] = if part != 0 {
                     ((32 - part) * last + part * next + 16) >> 5
                 } else {
@@ -338,6 +332,10 @@ pub(crate) struct Tile8 {
 
 impl Tile8 {
     #[inline(always)]
+    #[allow(
+        clippy::cast_ptr_alignment,
+        reason = "rows and columns are taken at multiples of four samples"
+    )]
     pub unsafe fn load(at: *const u16, stride: usize) -> Tile8 {
         // Four samples at a time.
         let of =
@@ -396,7 +394,7 @@ pub(crate) struct Tile4 {
 impl Tile4 {
     #[inline(always)]
     pub unsafe fn load(at: *const u16, stride: usize) -> Tile4 {
-        let one = |y: usize, x: usize| unsafe { *at.add(y * stride + x) as i32 };
+        let one = |y: usize, x: usize| unsafe { i32::from(*at.add(y * stride + x)) };
         let rows = |y: usize| [one(y, 0) | one(y, 2) << 16, one(y, 1) | one(y, 3) << 16];
         let columns = |x: usize| [one(0, x) | one(2, x) << 16, one(1, x) | one(3, x) << 16];
         Tile4 {
@@ -484,6 +482,7 @@ const LINE_ITEMS: u32 = 16;
 
 /// The items of [`hevc_enc_lines`].
 #[inline(always)]
+#[must_use]
 pub fn line_items(p: &HevcEncPicture) -> u32 {
     LINE_ITEMS * cells(p) * transform_sizes(p)
 }
@@ -634,6 +633,7 @@ unsafe fn weigh_modes(p: &HevcEncPicture, b: &Place, at: usize, cost: impl Fn(&I
 
 /// The items of a kernel that has one per block of each transform size.
 #[inline(always)]
+#[must_use]
 pub fn every_transform(p: &HevcEncPicture) -> u32 {
     4 * cells(p) + every_block(p)
 }
@@ -692,9 +692,9 @@ pub unsafe fn hevc_enc_modes(p: &HevcEncPicture, item: u32) {
                 let at = |cell: usize| *p.satd.add(c as usize * row + satd_place(p, b.s, cell));
                 let mut sum = 0u32;
                 if b.s == 0 {
-                    sum = at(b.index) as u32;
+                    sum = u32::from(at(b.index));
                 } else {
-                    block(p, b.log2, b.bx, b.by).cells(p, |i| sum += at(i) as u32);
+                    block(p, b.log2, b.bx, b.by).cells(p, |i| sum += u32::from(at(i)));
                 }
                 let v = sum as f32 + p.lambda_satd * mode_bits(mode);
                 if v < cost[0] {

@@ -26,9 +26,9 @@ pub unsafe fn h264_enc_load(p: &Enc, item: u32) {
         unsafe {
             let o = p.input_off[plane] as usize
                 + (sy * p.seen_w[plane] as usize + sx) * p.bytes as usize;
-            let mut v = *p.input.add(o) as u16;
+            let mut v = u16::from(*p.input.add(o));
             if p.bytes == 2 {
-                v |= (*p.input.add(o + 1) as u16) << 8;
+                v |= u16::from(*p.input.add(o + 1)) << 8;
             }
             *p.src.add(out + (y * p.stride[plane] + x) as usize) = v;
         }
@@ -84,11 +84,11 @@ pub unsafe fn h264_enc_halve(p: &Enc, item: u32) {
     let (my, mx) = split(mb, p.mbw);
     let (start, w, _) = low_level(p, l);
     let (from, fw) = if l == 0 {
-        (p.src as *const u16, p.stride[0] as i32)
+        (p.src.cast_const(), p.stride[0] as i32)
     } else {
         let (s, w, _) = low_level(p, l - 1);
         // SAFETY: inside `low`.
-        (unsafe { p.low.add(s) as *const u16 }, w)
+        (unsafe { p.low.add(s).cast_const() }, w)
     };
     let n = 8 >> l;
     let mut i = 0;
@@ -231,6 +231,10 @@ pub(super) unsafe fn words<const N: usize>(from: *const u16, v: &mut [u64; N]) {
 /// # Safety
 /// As [`words`].
 #[inline(always)]
+#[allow(
+    clippy::cast_ptr_alignment,
+    reason = "the place is a multiple of four samples"
+)]
 pub(super) unsafe fn four_aligned(from: *const u16) -> [i32; 4] {
     // SAFETY: the caller's.
     lanes(unsafe { *from.cast::<u64>() })
@@ -288,8 +292,8 @@ pub unsafe fn h264_enc_adapt(p: &Enc, item: u32) {
                         .add(base + (y as u32 * p.stride[0]) as usize + x as usize);
                     // Whole numbers, below 2^24 apart from the squares of
                     // deep samples.
-                    sum += v as f32;
-                    squares += v as f32 * v as f32;
+                    sum += f32::from(v);
+                    squares += f32::from(v) * f32::from(v);
                 }
                 i += 1;
             }

@@ -21,7 +21,9 @@ unsafe fn differ(a: *const Motion, i: usize, b: *const Motion, j: usize) -> bool
         while l < 2 {
             if dir >> l & 1 != 0 {
                 let (u, v) = ((*a).mv[i & 3][l], (*b).mv[j & 3][l]);
-                if abs(u[0] as i32 - v[0] as i32) >= 4 || abs(u[1] as i32 - v[1] as i32) >= 4 {
+                if abs(i32::from(u[0]) - i32::from(v[0])) >= 4
+                    || abs(i32::from(u[1]) - i32::from(v[1])) >= 4
+                {
                     return true;
                 }
             }
@@ -42,7 +44,7 @@ pub unsafe fn h264_enc_strengths(p: &Enc, item: u32) {
     // SAFETY: this macroblock and its neighbours.
     unsafe {
         let m: *const Motion = p.motion[2].add(mb);
-        let nz = (*p.coded.add(mb)).nz as u32;
+        let nz = u32::from((*p.coded.add(mb)).nz);
         let intra = (*m).dir[0] == 0;
         let mut e = [[0u16; 4]; 2];
         let mut way = 0;
@@ -58,7 +60,7 @@ pub unsafe fn h264_enc_strengths(p: &Enc, item: u32) {
                     let from = if k == 0 { other } else { mb };
                     let f: *const Motion = p.motion[2].add(from);
                     let fnz = if k == 0 {
-                        (*p.coded.add(from)).nz as u32
+                        u32::from((*p.coded.add(from)).nz)
                     } else {
                         nz
                     };
@@ -77,7 +79,7 @@ pub unsafe fn h264_enc_strengths(p: &Enc, item: u32) {
                         } else if nz >> (qy * 4 + qx) & 1 != 0 || fnz >> (py * 4 + px) & 1 != 0 {
                             2
                         } else if k & 1 == 0 {
-                            differ(m, (qy & 2) | (qx >> 1), f, (py & 2) | (px >> 1)) as u16
+                            u16::from(differ(m, (qy & 2) | (qx >> 1), f, (py & 2) | (px >> 1)))
                         } else {
                             0
                         };
@@ -241,7 +243,7 @@ unsafe fn payload(p: &Enc, mb: u32, w: &mut Words) -> Head {
                     && (*m).mv[q][0] == (*m).mv[0][0]
                     && (*m).mv[q][1] == (*m).mv[0][1]
             };
-            one = (same(1) && same(2) && same(3)) as u32;
+            one = u32::from(same(1) && same(2) && same(3));
             let mut q = 0;
             while q < if one != 0 { 1 } else { 4 } {
                 let mut l = 0;
@@ -301,21 +303,21 @@ unsafe fn payload(p: &Enc, mb: u32, w: &mut Words) -> Head {
             }
         }
         Head {
-            bits: kind as u32
-                | ((*c).t8x8 as u32 & 1) << 3
-                | ((*c).cbp_luma as u32 & 15) << 4
-                | ((*c).cbp_chroma as u32 & 3) << 8
-                | ((*c).mode16 as u32 & 3) << 10
-                | ((*c).mode_c as u32 & 3) << 12
+            bits: u32::from(kind)
+                | (u32::from((*c).t8x8) & 1) << 3
+                | (u32::from((*c).cbp_luma) & 15) << 4
+                | (u32::from((*c).cbp_chroma) & 3) << 8
+                | (u32::from((*c).mode16) & 3) << 10
+                | (u32::from((*c).mode_c) & 3) << 12
                 | one << 14
-                | (dir[0] as u32
-                    | (dir[1] as u32) << 2
-                    | (dir[2] as u32) << 4
-                    | (dir[3] as u32) << 6)
+                | (u32::from(dir[0])
+                    | u32::from(dir[1]) << 2
+                    | u32::from(dir[2]) << 4
+                    | u32::from(dir[3]) << 6)
                     << 16
-                | ((*c).still as u32 & 15) << 24,
+                | (u32::from((*c).still) & 15) << 24,
             len: w.n as u16,
-            qp: (*c).qp as i16,
+            qp: i16::from((*c).qp),
         }
     }
 }
@@ -350,7 +352,7 @@ pub unsafe fn h264_enc_place(p: &Enc, item: u32) {
             while x < p.mbw {
                 let mb = (item * p.mbw + x) as usize;
                 *p.place.add(mb) = sum;
-                sum += (*p.heads.add(mb)).len as u32;
+                sum += u32::from((*p.heads.add(mb)).len);
                 x += 1;
             }
             *p.rows.add(item as usize) = sum;

@@ -1,4 +1,4 @@
-//! Decoded picture buffer: picture order count (8.2.1), frame_num gaps
+//! Decoded picture buffer: picture order count (8.2.1), `frame_num` gaps
 //! (8.2.5.2), reference picture marking (8.2.5), reference picture list
 //! construction (8.2.4) and output ordering (Annex C bumping).
 //!
@@ -31,7 +31,7 @@ pub enum RefMark {
 pub struct DecodedPic<S: Sample = u8> {
     /// The samples and motion (possibly still being decoded).
     pub frame: Arc<SharedFrame<S>>,
-    /// PicOrderCnt of the frame: the smaller of its decoded fields' POCs.
+    /// `PicOrderCnt` of the frame: the smaller of its decoded fields' POCs.
     pub poc: i32,
     /// The POC of each field (of the decoded ones).
     pub field_poc: [i32; 2],
@@ -51,7 +51,7 @@ pub struct DecodedPic<S: Sample = u8> {
     /// A first field whose second field has not arrived (not output yet;
     /// kept even when it is not a reference).
     pub awaiting_field: bool,
-    /// Inferred by frame_num gap processing (never output).
+    /// Inferred by `frame_num` gap processing (never output).
     pub non_existing: bool,
     /// Decode order index.
     pub decode_index: u64,
@@ -113,6 +113,10 @@ impl<S: Sample> DecodedPic<S> {
 
 /// POC bookkeeping across pictures.
 #[derive(Debug, Clone, Default)]
+#[allow(
+    clippy::struct_field_names,
+    reason = "the names of 8.2.1, where all are of a previous picture"
+)]
 pub struct PocState {
     /// prevPicOrderCntMsb / Lsb (POC type 0).
     pub prev_msb: i32,
@@ -120,15 +124,15 @@ pub struct PocState {
     pub prev_lsb: i32,
     /// prevFrameNumOffset (types 1/2).
     pub prev_frame_num_offset: i32,
-    /// frame_num of the previous picture in decoding order.
+    /// `frame_num` of the previous picture in decoding order.
     pub prev_frame_num: u32,
-    /// The previous reference picture's frame_num (`PrevRefFrameNum`).
+    /// The previous reference picture's `frame_num` (`PrevRefFrameNum`).
     pub prev_ref_frame_num: u32,
     /// The previous picture had an MMCO 5.
     pub prev_had_mmco5: bool,
     /// The previous *reference* picture had an MMCO 5 (POC type 0 uses it).
     pub prev_ref_had_mmco5: bool,
-    /// The previous reference picture's TopFieldOrderCnt after MMCO 5 (0
+    /// The previous reference picture's `TopFieldOrderCnt` after MMCO 5 (0
     /// when that picture was a bottom field).
     pub prev_ref_top_poc_after_mmco5: i32,
 }
@@ -351,7 +355,7 @@ impl<S: Sample> Dpb<S> {
         self.reorder_bump();
     }
 
-    /// FrameNumWrap of every short-term entry relative to `frame_num`.
+    /// `FrameNumWrap` of every short-term entry relative to `frame_num`.
     fn update_frame_num_wrap(&mut self, frame_num: u32, sps: &Sps) {
         let curr = frame_num as i32;
         let max = sps.max_frame_num() as i32;
@@ -553,7 +557,7 @@ impl<S: Sample> Dpb<S> {
                             p.poc,
                             p.mark[0] as u8,
                             p.mark[1] as u8,
-                            p.needed_for_output as u8
+                            u8::from(p.needed_for_output)
                         ))
                         .collect::<Vec<_>>()
                 );
@@ -572,7 +576,7 @@ impl<S: Sample> Dpb<S> {
                         p.poc,
                         p.mark[0] as u8,
                         p.mark[1] as u8,
-                        p.needed_for_output as u8
+                        u8::from(p.needed_for_output)
                     ))
                     .collect::<Vec<_>>()
             );
@@ -646,7 +650,7 @@ impl<S: Sample> Dpb<S> {
                         p.poc,
                         p.mark[0] as u8,
                         p.mark[1] as u8,
-                        p.needed_for_output as u8
+                        u8::from(p.needed_for_output)
                     ))
                     .collect::<Vec<_>>()
             );
@@ -670,24 +674,13 @@ impl<S: Sample> Dpb<S> {
         }
     }
 
-    /// The short-term picture with PicNum `pic_num`: for a frame picture the
-    /// entry with that FrameNumWrap (both fields short-term); for a field
-    /// picture the field whose PicNum is `2 * FrameNumWrap + 1` (same
+    /// The short-term picture with `PicNum` `pic_num`: for a frame picture the
+    /// entry with that `FrameNumWrap` (both fields short-term); for a field
+    /// picture the field whose `PicNum` is `2 * FrameNumWrap + 1` (same
     /// parity as the current field) or `2 * FrameNumWrap` (opposite).
     /// Returns `(entry, field)`.
     fn find_short(&self, pic_num: i32, field: bool, cur_parity: u8) -> Option<(usize, usize)> {
-        if !field {
-            self.pics
-                .iter()
-                .position(|p| p.both_short() && p.frame_num_wrap == pic_num && !p.awaiting_field)
-                .map(|i| (i, 0))
-                .or_else(|| {
-                    self.pics
-                        .iter()
-                        .position(|p| p.any_short() && p.frame_num_wrap == pic_num)
-                        .map(|i| (i, 0))
-                })
-        } else {
+        if field {
             let same = pic_num & 1 == 1;
             let q = if same {
                 cur_parity as usize
@@ -701,18 +694,24 @@ impl<S: Sample> Dpb<S> {
                     p.mark[q] == RefMark::Short && p.has_field(q as u8) && p.frame_num_wrap == fnw
                 })
                 .map(|i| (i, q))
+        } else {
+            self.pics
+                .iter()
+                .position(|p| p.both_short() && p.frame_num_wrap == pic_num && !p.awaiting_field)
+                .map(|i| (i, 0))
+                .or_else(|| {
+                    self.pics
+                        .iter()
+                        .position(|p| p.any_short() && p.frame_num_wrap == pic_num)
+                        .map(|i| (i, 0))
+                })
         }
     }
 
-    /// The long-term picture with LongTermPicNum `lt_pic_num`, as
+    /// The long-term picture with `LongTermPicNum` `lt_pic_num`, as
     /// [`Self::find_short`].
     fn find_long(&self, lt_pic_num: i32, field: bool, cur_parity: u8) -> Option<(usize, usize)> {
-        if !field {
-            self.pics
-                .iter()
-                .position(|p| p.any_long() && p.long_term_frame_idx as i32 == lt_pic_num)
-                .map(|i| (i, 0))
-        } else {
+        if field {
             let same = lt_pic_num & 1 == 1;
             let q = if same {
                 cur_parity as usize
@@ -728,10 +727,15 @@ impl<S: Sample> Dpb<S> {
                         && p.long_term_frame_idx as i32 == idx
                 })
                 .map(|i| (i, q))
+        } else {
+            self.pics
+                .iter()
+                .position(|p| p.any_long() && p.long_term_frame_idx as i32 == lt_pic_num)
+                .map(|i| (i, 0))
         }
     }
 
-    /// Free LongTermFrameIdx `idx` for a new holder: every other frame's
+    /// Free `LongTermFrameIdx` `idx` for a new holder: every other frame's
     /// long-term fields with that index become unused (8.2.5.4.3 /
     /// 8.2.5.4.6), `keep` (the frame receiving it) excepted.
     fn release_long_term_idx(&mut self, idx: u32, keep: Option<usize>) {
@@ -785,7 +789,7 @@ impl<S: Sample> Dpb<S> {
         self.remove_unneeded();
     }
 
-    /// Insert "non-existing" frames for a gap in frame_num (8.2.5.2).
+    /// Insert "non-existing" frames for a gap in `frame_num` (8.2.5.2).
     /// `grey` is a complete grey frame of the right size to stand in.
     pub fn fill_frame_num_gap(
         &mut self,
@@ -905,56 +909,7 @@ pub fn build_ref_lists<S: Sample>(
     };
 
     let mut lists: [Vec<(usize, u8)>; 2] = [Vec::new(), Vec::new()];
-    if !field {
-        // Frames: entries with both fields marked alike.
-        let shorts: Vec<usize> = dpb
-            .pics
-            .iter()
-            .enumerate()
-            .filter(|(_, p)| p.both_short() && !p.awaiting_field)
-            .map(|(i, _)| i)
-            .collect();
-        let mut longs: Vec<usize> = dpb
-            .pics
-            .iter()
-            .enumerate()
-            .filter(|(_, p)| p.both_long() && !p.awaiting_field)
-            .map(|(i, _)| i)
-            .collect();
-        longs.sort_by_key(|&i| dpb.pics[i].long_term_frame_idx);
-        match hdr.slice_type {
-            SliceType::P | SliceType::Sp => {
-                let mut s = shorts.clone();
-                s.sort_by(|&a, &b| dpb.pics[b].frame_num_wrap.cmp(&dpb.pics[a].frame_num_wrap));
-                lists[0].extend(s.iter().map(|&i| (i, PARITY_FRAME)));
-                lists[0].extend(longs.iter().map(|&i| (i, PARITY_FRAME)));
-            }
-            SliceType::B => {
-                let mut before: Vec<usize> = shorts
-                    .iter()
-                    .copied()
-                    .filter(|&i| dpb.pics[i].poc < cur_poc)
-                    .collect();
-                let mut after: Vec<usize> = shorts
-                    .iter()
-                    .copied()
-                    .filter(|&i| dpb.pics[i].poc > cur_poc)
-                    .collect();
-                before.sort_by(|&a, &b| dpb.pics[b].poc.cmp(&dpb.pics[a].poc));
-                after.sort_by_key(|&i| dpb.pics[i].poc);
-                lists[0].extend(before.iter().map(|&i| (i, PARITY_FRAME)));
-                lists[0].extend(after.iter().map(|&i| (i, PARITY_FRAME)));
-                lists[0].extend(longs.iter().map(|&i| (i, PARITY_FRAME)));
-                lists[1].extend(after.iter().map(|&i| (i, PARITY_FRAME)));
-                lists[1].extend(before.iter().map(|&i| (i, PARITY_FRAME)));
-                lists[1].extend(longs.iter().map(|&i| (i, PARITY_FRAME)));
-                if lists[1].len() > 1 && lists[0] == lists[1] {
-                    lists[1].swap(0, 1);
-                }
-            }
-            _ => {}
-        }
-    } else {
+    if field {
         // Fields (8.2.4.2.2 / 8.2.4.2.4 / 8.2.4.2.5): frames with any field
         // marked, ordered as frames, then their fields alternating parity.
         let shorts: Vec<usize> = dpb
@@ -1006,6 +961,55 @@ pub fn build_ref_lists<S: Sample>(
             }
             _ => {}
         }
+    } else {
+        // Frames: entries with both fields marked alike.
+        let shorts: Vec<usize> = dpb
+            .pics
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| p.both_short() && !p.awaiting_field)
+            .map(|(i, _)| i)
+            .collect();
+        let mut longs: Vec<usize> = dpb
+            .pics
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| p.both_long() && !p.awaiting_field)
+            .map(|(i, _)| i)
+            .collect();
+        longs.sort_by_key(|&i| dpb.pics[i].long_term_frame_idx);
+        match hdr.slice_type {
+            SliceType::P | SliceType::Sp => {
+                let mut s = shorts.clone();
+                s.sort_by(|&a, &b| dpb.pics[b].frame_num_wrap.cmp(&dpb.pics[a].frame_num_wrap));
+                lists[0].extend(s.iter().map(|&i| (i, PARITY_FRAME)));
+                lists[0].extend(longs.iter().map(|&i| (i, PARITY_FRAME)));
+            }
+            SliceType::B => {
+                let mut before: Vec<usize> = shorts
+                    .iter()
+                    .copied()
+                    .filter(|&i| dpb.pics[i].poc < cur_poc)
+                    .collect();
+                let mut after: Vec<usize> = shorts
+                    .iter()
+                    .copied()
+                    .filter(|&i| dpb.pics[i].poc > cur_poc)
+                    .collect();
+                before.sort_by(|&a, &b| dpb.pics[b].poc.cmp(&dpb.pics[a].poc));
+                after.sort_by_key(|&i| dpb.pics[i].poc);
+                lists[0].extend(before.iter().map(|&i| (i, PARITY_FRAME)));
+                lists[0].extend(after.iter().map(|&i| (i, PARITY_FRAME)));
+                lists[0].extend(longs.iter().map(|&i| (i, PARITY_FRAME)));
+                lists[1].extend(after.iter().map(|&i| (i, PARITY_FRAME)));
+                lists[1].extend(before.iter().map(|&i| (i, PARITY_FRAME)));
+                lists[1].extend(longs.iter().map(|&i| (i, PARITY_FRAME)));
+                if lists[1].len() > 1 && lists[0] == lists[1] {
+                    lists[1].swap(0, 1);
+                }
+            }
+            _ => {}
+        }
     }
 
     // PicNum / LongTermPicNum of an entry (frame or field), for the
@@ -1019,7 +1023,7 @@ pub fn build_ref_lists<S: Sample>(
                 None
             }
         } else if p.mark[e.1 as usize] == RefMark::Short {
-            Some(2 * p.frame_num_wrap + (e.1 == cur_parity) as i32)
+            Some(2 * p.frame_num_wrap + i32::from(e.1 == cur_parity))
         } else {
             None
         }
@@ -1033,19 +1037,14 @@ pub fn build_ref_lists<S: Sample>(
                 None
             }
         } else if p.mark[e.1 as usize] == RefMark::Long {
-            Some(2 * p.long_term_frame_idx as i32 + (e.1 == cur_parity) as i32)
+            Some(2 * p.long_term_frame_idx as i32 + i32::from(e.1 == cur_parity))
         } else {
             None
         }
     };
     // The entry with a given PicNum / LongTermPicNum.
     let find_pic_num = |pic_num: i32| -> Option<(usize, u8)> {
-        if !field {
-            dpb.pics
-                .iter()
-                .position(|p| p.both_short() && !p.awaiting_field && p.frame_num_wrap == pic_num)
-                .map(|i| (i, PARITY_FRAME))
-        } else {
+        if field {
             let q = if pic_num & 1 == 1 {
                 cur_parity
             } else {
@@ -1060,17 +1059,15 @@ pub fn build_ref_lists<S: Sample>(
                         && p.frame_num_wrap == fnw
                 })
                 .map(|i| (i, q))
+        } else {
+            dpb.pics
+                .iter()
+                .position(|p| p.both_short() && !p.awaiting_field && p.frame_num_wrap == pic_num)
+                .map(|i| (i, PARITY_FRAME))
         }
     };
     let find_lt_pic_num = |lt: i32| -> Option<(usize, u8)> {
-        if !field {
-            dpb.pics
-                .iter()
-                .position(|p| {
-                    p.both_long() && !p.awaiting_field && p.long_term_frame_idx as i32 == lt
-                })
-                .map(|i| (i, PARITY_FRAME))
-        } else {
+        if field {
             let q = if lt & 1 == 1 {
                 cur_parity
             } else {
@@ -1085,6 +1082,13 @@ pub fn build_ref_lists<S: Sample>(
                         && p.long_term_frame_idx as i32 == idx
                 })
                 .map(|i| (i, q))
+        } else {
+            dpb.pics
+                .iter()
+                .position(|p| {
+                    p.both_long() && !p.awaiting_field && p.long_term_frame_idx as i32 == lt
+                })
+                .map(|i| (i, PARITY_FRAME))
         }
     };
 
@@ -1095,7 +1099,12 @@ pub fn build_ref_lists<S: Sample>(
             continue;
         }
         // Modification (8.2.4.3), on a list one longer than active.
-        if !hdr.ref_list_mods[l].is_empty() {
+        if hdr.ref_list_mods[l].is_empty() {
+            lists[l].truncate(n);
+            while lists[l].len() < n {
+                lists[l].push(MISSING_REF);
+            }
+        } else {
             let mut list: Vec<Option<(usize, u8)>> = lists[l].iter().map(|&i| Some(i)).collect();
             list.resize(n + 1, None);
             let mut pic_num_pred = curr_pic_num;
@@ -1175,11 +1184,6 @@ pub fn build_ref_lists<S: Sample>(
                 }
             }
             lists[l] = list[..n].iter().map(|x| x.unwrap_or(MISSING_REF)).collect();
-        } else {
-            lists[l].truncate(n);
-            while lists[l].len() < n {
-                lists[l].push(MISSING_REF);
-            }
         }
     }
     Ok(RefLists { lists })

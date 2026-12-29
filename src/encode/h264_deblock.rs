@@ -113,10 +113,11 @@ pub fn deblock_recon<S: Sample>(
 /// equivalent one. That matters even though the caller's counts are
 /// per-sub-scan: an 8x8 whose coefficients all land in one sub-scan is
 /// coded for the whole 8x8, and the filter must see it that way.
+#[must_use]
 pub fn nz_mask_of(nz: &[u8; 16], transform_8x8: bool) -> u16 {
     let mut mask = 0u16;
     for (b, &n) in nz.iter().enumerate() {
-        mask |= ((n != 0) as u16) << b;
+        mask |= u16::from(n != 0) << b;
     }
     if !transform_8x8 {
         return mask;
@@ -219,8 +220,8 @@ mod tests {
             recon_plane(24, 24, CHROMA_PAD),
         ];
         let mut seed = 11u64;
-        for p in rec.iter_mut() {
-            for v in p.data.iter_mut() {
+        for p in &mut rec {
+            for v in &mut p.data {
                 seed = seed
                     .wrapping_mul(6364136223846793005)
                     .wrapping_add(1442695040888963407);

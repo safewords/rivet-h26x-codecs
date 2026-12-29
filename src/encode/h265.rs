@@ -6,7 +6,7 @@
 //! exercised before any entropy coding exists, so the gate can tell "not
 //! built" from "wrong" while the coding-tree serialiser is written.
 //!
-//! # Why this one cannot take the I_PCM shortcut
+//! # Why this one cannot take the `I_PCM` shortcut
 //!
 //! The H.264 encoder's first legal bitstream was all-I_PCM through CAVLC,
 //! because H.264's PCM macroblock is reachable through a bit-level entropy
@@ -441,6 +441,12 @@ impl H265Encoder {
     /// `u8`, anything deeper in `u16`, exactly as [`crate::hevc::HevcDecoder`]
     /// chooses on reading the SPS. `Config::validate` bounds the depth to
     /// the 8..=14 both decoders and the transform arithmetic admit.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Unsupported`], naming the setting, if the configuration cannot be
+    /// coded: one that [`Config::validate`] refuses, one that this encoder does
+    /// not have, or a stream that no level admits.
     pub fn new(cfg: Config) -> Result<Self> {
         cfg.validate()?;
         let inner = if cfg.bit_depth > 8 {
@@ -461,6 +467,8 @@ impl H265Encoder {
     /// on request ([`H265Encoder::keep_reconstructions`]). The bytes depend
     /// on neither the threads nor the device.
     ///
+    /// # Errors
+    ///
     /// What the device cannot do ([`Error::Unsupported`], naming the
     /// setting): anything but 4:2:0 at 8 to 10 bits, lossless, a declared
     /// buffer, lookahead, adaptive quantisation, weighted prediction. The
@@ -477,6 +485,7 @@ impl H265Encoder {
 
     /// What the device has been given to do; `None` without one.
     #[cfg(feature = "gpu")]
+    #[must_use]
     pub fn device_stats(&self) -> Option<crate::gpu::hevc::enc::HevcEncoderDeviceStats> {
         match &self.inner {
             Inner::Device(d) => Some(d.stats()),
@@ -490,11 +499,12 @@ impl H265Encoder {
     /// On without being asked for, except on a device, where each is a copy
     /// out of the device's memory.
     pub fn keep_reconstructions(&mut self, keep: bool) {
-        with_core!(&mut self.inner, e => e.keep_recon = keep, d => d.keep_shown = keep)
+        with_core!(&mut self.inner, e => e.keep_recon = keep, d => d.keep_shown = keep);
     }
 
     /// How many bytes one source picture must be: one per sample at 8
     /// bits, two (little-endian) deeper.
+    #[must_use]
     pub fn frame_bytes(&self) -> usize {
         with_core!(&self.inner, e => e.frame_bytes, d => d.frame_bytes)
     }
@@ -508,6 +518,7 @@ impl H265Encoder {
     /// exact bytes emitted, and a second implementation of that division
     /// somewhere else is a second thing that can be wrong. The gate reads
     /// this line rather than doing the arithmetic itself.
+    #[must_use]
     pub fn rate_report(&self) -> Option<(f64, f64)> {
         with_core!(&self.inner, e => e.rate_report(), d => d.rate_report())
     }
@@ -516,6 +527,7 @@ impl H265Encoder {
     /// out too large for it and had to be coded again at a higher
     /// quantiser. Zero when no buffer was declared, because then nothing
     /// can fail to fit.
+    #[must_use]
     pub fn recodes(&self) -> u64 {
         with_core!(&self.inner, e => e.recoded, _d => 0)
     }
@@ -524,6 +536,7 @@ impl H265Encoder {
     /// stream's first picture, and the first P after it, each coded again
     /// once when it was planned from a seed alone and missed its plan by
     /// far. At most two; zero without a lookahead.
+    #[must_use]
     pub fn seed_recodes(&self) -> u64 {
         with_core!(&self.inner, e => e.seed_recoded, _d => 0)
     }
@@ -532,6 +545,7 @@ impl H265Encoder {
     /// steps of its law, between what each picture was planned at and
     /// what it cost — see `RateController::plan_error`. `None` at a
     /// constant quantiser, where nothing was planned.
+    #[must_use]
     pub fn plan_error(&self) -> Option<f64> {
         with_core!(&self.inner, e => e.plan_error(), d => d.rc.as_ref()?.plan_error())
     }
@@ -545,6 +559,7 @@ impl H265Encoder {
 
     /// The reconstructions produced so far, in coding order, packed as
     /// the source pictures were handed in (see [`H265Encoder`]).
+    #[must_use]
     pub fn reconstructions(&self) -> &[Vec<u8>] {
         with_core!(&self.inner, e => &e.recon, d => &d.shown)
     }
@@ -552,16 +567,30 @@ impl H265Encoder {
     /// What the pictures coded so far were made of — see [`Census`]. A
     /// configuration row turns a code path on; this is what says whether
     /// the clip took it.
+    #[must_use]
     pub fn census(&self) -> &Census {
         with_core!(&self.inner, e => &e.census, d => &d.census)
     }
 
     /// Offer the next picture in display order.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Bitstream`] if `picture` is not [`H265Encoder::frame_bytes`] long
+    /// or has a sample above the declared bit depth; [`Error::Unsupported`] if a
+    /// picture cannot be made to fit the declared buffer.
+    /// With a device, `Error::Device` once that has failed.
     pub fn push(&mut self, picture: &[u8]) -> Result<Vec<Access>> {
         with_core!(&mut self.inner, e => e.push(picture), d => d.push(picture))
     }
 
     /// Code everything still held back.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Unsupported`] if a picture cannot be made to fit the declared
+    /// buffer.
+    /// With a device, `Error::Device` once that has failed.
     pub fn flush(&mut self) -> Result<Vec<Access>> {
         with_core!(&mut self.inner, e => e.flush(), d => d.flush())
     }
@@ -579,7 +608,7 @@ impl H265Encoder {
             if e.forced_idr.back() != Some(&e.next_display) {
                 e.forced_idr.push_back(e.next_display);
             }
-        }, d => d.force_idr())
+        }, d => d.force_idr());
     }
 }
 
@@ -694,8 +723,7 @@ impl<S: Sample> Core<S> {
         // the slice quantiser.
         let pps_qp: i32 = match cfg.rate {
             RateControl::ConstantQp(q) => i32::from(q.min(51)),
-            RateControl::Lossless => 26,
-            RateControl::Bitrate { .. } => 26,
+            RateControl::Lossless | RateControl::Bitrate { .. } => 26,
         };
         let cpb = match (cfg.cpb_ms, cfg.rate) {
             (0, _) => None,
@@ -780,7 +808,7 @@ impl<S: Sample> Core<S> {
     fn rate_report(&self) -> Option<(f64, f64)> {
         let rc = self.rc.as_ref()?;
         let target = match self.cfg.rate {
-            RateControl::Bitrate { bps } => bps as f64,
+            RateControl::Bitrate { bps } => f64::from(bps),
             _ => return None,
         };
         Some((rc.achieved_bps(self.cfg.frame_rate_f64()), target))
@@ -845,7 +873,7 @@ impl<S: Sample> Core<S> {
             self.offer_forced_idr(self.offered);
             self.offered += 1;
             let ready = self.sched.push();
-            out.extend(self.code(ready)?);
+            out.extend(self.code(&ready)?);
         }
         Ok(out)
     }
@@ -868,14 +896,14 @@ impl<S: Sample> Core<S> {
             self.offer_forced_idr(self.offered);
             self.offered += 1;
             let ready = self.sched.push();
-            out.extend(self.code(ready)?);
+            out.extend(self.code(&ready)?);
         }
         let ready = self.sched.flush();
-        out.extend(self.code(ready)?);
+        out.extend(self.code(&ready)?);
         Ok(out)
     }
 
-    fn code(&mut self, ready: Vec<Coded>) -> Result<Vec<Access>> {
+    fn code(&mut self, ready: &[Coded]) -> Result<Vec<Access>> {
         let mut out = Vec::with_capacity(ready.len());
         for (i, &c) in ready.iter().enumerate() {
             let src = self.held.remove(&c.display).ok_or_else(|| {
@@ -974,7 +1002,7 @@ impl<S: Sample> Core<S> {
     /// exactly once, which is why every stream that does not ask for a
     /// buffer is byte-identical to what it was before this existed.
     fn code_picture(&mut self, c: Coded, src: &[S], upcoming: &[Coded]) -> Result<Access> {
-        let mut qp = self.pick_picture_qp(&c, upcoming)?;
+        let mut qp = self.pick_picture_qp(&c, upcoming);
         let bypass = matches!(self.cfg.rate, RateControl::Lossless);
         // One attempt beyond the escalations: see `rc::MAX_ATTEMPTS`.
         for attempt in 0..=super::rc::MAX_ATTEMPTS {
@@ -1046,8 +1074,8 @@ impl<S: Sample> Core<S> {
 
     /// The quantiser this picture starts at, before any buffer escalation.
     /// `upcoming` is what was released with it and is still to code.
-    fn pick_picture_qp(&mut self, c: &Coded, upcoming: &[Coded]) -> Result<u8> {
-        Ok(match self.cfg.rate {
+    fn pick_picture_qp(&mut self, c: &Coded, upcoming: &[Coded]) -> u8 {
+        match self.cfg.rate {
             RateControl::Lossless => 26,
             // Under a tier the configured quantiser is a P picture's, and
             // the others sit at the tier's offsets from it (`h265_tune`).
@@ -1099,7 +1127,7 @@ impl<S: Sample> Core<S> {
                     _ => planned,
                 }
             }
-        })
+        }
     }
 
     /// What the rate controller may plan this picture against: its own
@@ -1267,12 +1295,12 @@ impl<S: Sample> Core<S> {
         super::h265_intra::set_rdo_modes(tune.i_rdo_modes);
         super::h265_rdoq::set_last_from(tune.rdoq_last);
         super::h265_sao::set_edge_classes(tune.sao_edge_classes);
-        let rdoq_cx = Contexts::new(0, qp as i32);
+        let rdoq_cx = Contexts::new(0, i32::from(qp));
         let ictx = IntraCtx {
             dsp: &dsp,
             enc: &enc,
             dist: &dist,
-            qp: qp as i32,
+            qp: i32::from(qp),
             bit_depth,
             strong_smoothing: false,
             bypass,
@@ -1377,7 +1405,7 @@ impl<S: Sample> Core<S> {
         w.align_zero();
 
         let (wc, hc) = (g.ctbs_wide as usize, g.ctbs_high as usize);
-        let mut cx = Contexts::new(0, qp as i32);
+        let mut cx = Contexts::new(0, i32::from(qp));
         // Decide first, serialise second. The two passes exist because of
         // SAO: its parameters are not known until the whole picture has
         // reconstructed *and* deblocked, yet the reader takes them at the
@@ -1438,7 +1466,7 @@ impl<S: Sample> Core<S> {
                             ltc,
                             None,
                             &mut |e, cx, cu, _, _, _| {
-                                write_cu_intra_i(e, cx, &cu.d, bypass, cat, None)
+                                write_cu_intra_i(e, cx, &cu.d, bypass, cat, None);
                             },
                         );
                         set_live_contexts(Some(lcx));
@@ -1537,7 +1565,7 @@ impl<S: Sample> Core<S> {
                         &mut tc,
                         chain.as_mut(),
                         &mut |e, cx, cu, _, _, delta| {
-                            write_cu_intra_i(e, cx, &cu.d, bypass, cat, delta)
+                            write_cu_intra_i(e, cx, &cu.d, bypass, cat, delta);
                         },
                     );
                     e.encode_terminate(u32::from(cy == hc - 1 && cxu == wc - 1));
@@ -1820,12 +1848,12 @@ impl<S: Sample> Core<S> {
         super::h265_intra::set_rdo_modes(1);
         super::h265_rdoq::set_last_from(tune.rdoq_last);
         super::h265_sao::set_edge_classes(tune.sao_edge_classes);
-        let rdoq_cx = Contexts::new(if c.kind == Kind::B { 2 } else { 1 }, qp as i32);
+        let rdoq_cx = Contexts::new(if c.kind == Kind::B { 2 } else { 1 }, i32::from(qp));
         let mctx = IntraCtx {
             dsp: &dsp,
             enc: &enc,
             dist: &dist,
-            qp: qp as i32,
+            qp: i32::from(qp),
             bit_depth,
             strong_smoothing: false,
             bypass,
@@ -1841,7 +1869,7 @@ impl<S: Sample> Core<S> {
         let mut pic = InterPicture::<S>::new(&sps, &pps, c.poc);
         pic.pool = std::mem::take(&mut self.inter_pool);
         pic.parts = self.cfg.inter_parts;
-        pic.half = self.half.clone();
+        pic.half.clone_from(&self.half);
         pic.search_rings = tune.search_rings;
         pic.rd_intra = tune.rd_intra;
         pic.rskip = tune.rskip;
@@ -1950,7 +1978,7 @@ impl<S: Sample> Core<S> {
             (Some((t, _)), Kind::P) => {
                 pic.wp = (0..l0.len())
                     .map(|r| explicit_weighting(t, bit_depth, bit_depth, [r as i8, -1]))
-                    .collect()
+                    .collect();
             }
             // A B slice's three predictions — list 0, list 1, both — each
             // weighted as the reader derives it for reference 0 of the
@@ -2041,7 +2069,7 @@ impl<S: Sample> Core<S> {
         let (wc, hc) = (g.ctbs_wide as usize, g.ctbs_high as usize);
         // The initialisation type the decoder derives when cabac_init_flag
         // is absent, which the PPS guarantees: 1 for a P slice, 2 for a B.
-        let mut cx = Contexts::new(if c.kind == Kind::B { 2 } else { 1 }, qp as i32);
+        let mut cx = Contexts::new(if c.kind == Kind::B { 2 } else { 1 }, i32::from(qp));
         // The decisions outlive the loop: the deblocker derives its
         // boundary strengths from them, as a decoder does from what it
         // has just parsed. Decide and reconstruct first; serialise below.
@@ -2110,7 +2138,7 @@ impl<S: Sample> Core<S> {
                                     c.kind == Kind::B,
                                 ),
                                 PCuDecision::Intra(d) => {
-                                    write_cu_intra_in_p(e, cx, d, left, above, cat, bypass, None)
+                                    write_cu_intra_in_p(e, cx, d, left, above, cat, bypass, None);
                                 }
                             },
                         );
@@ -2272,7 +2300,7 @@ impl<S: Sample> Core<S> {
                                 c.kind == Kind::B,
                             ),
                             PCuDecision::Intra(d) => {
-                                write_cu_intra_in_p(e, cx, d, left, above, cat, bypass, delta)
+                                write_cu_intra_in_p(e, cx, d, left, above, cat, bypass, delta);
                             }
                         },
                     );
@@ -2466,6 +2494,10 @@ impl<S: Sample> Core<S> {
                     continue;
                 }
                 let amount = (own + mine[b]) * (1.0 - inter / own);
+                #[allow(
+                    clippy::float_cmp,
+                    reason = "`inter` is one of these very values, converted the same way"
+                )]
                 if cb as f32 == inter {
                     for (r, m) in [(past, &m0), (future, &m1)] {
                         if let (Some(r), Some(m)) = (r, m)
@@ -2475,6 +2507,10 @@ impl<S: Sample> Core<S> {
                         }
                     }
                 } else {
+                    #[allow(
+                        clippy::float_cmp,
+                        reason = "`inter` is one of these very values, converted the same way"
+                    )]
                     let (r, m) = if c0 as f32 == inter {
                         (past, &m0)
                     } else {
@@ -2695,8 +2731,9 @@ impl PicCost {
     /// `qp_ref` can cost: [`REF_NOISE_AT_45`] of the intra cost, scaled
     /// by the reference's step size.
     fn inter_floor(&self, qp_ref: i32) -> u64 {
-        (self.intra as f64 * REF_NOISE_AT_45 * 2f64.powf((qp_ref - 45) as f64 / REF_NOISE_HALVING))
-            as u64
+        (self.intra as f64
+            * REF_NOISE_AT_45
+            * 2f64.powf(f64::from(qp_ref - 45) / REF_NOISE_HALVING)) as u64
     }
 
     /// Measure a `w` by `h` luma plane (stride `w`) of `bit_depth`-bit
@@ -3015,7 +3052,7 @@ impl CodedUnit for PCuDecision {
         PCuDecision::qp_y(self)
     }
     fn set_qp_y(&mut self, qp_y: i32) {
-        PCuDecision::set_qp_y(self, qp_y)
+        PCuDecision::set_qp_y(self, qp_y);
     }
     fn any_cbf(&self) -> bool {
         PCuDecision::any_cbf(self)
@@ -3352,7 +3389,7 @@ pub(crate) fn p_cu_bits(
             &mut e, &mut cx, d, None, None, cat, pps_bypass, None, nref, depth, is_b,
         ),
         PCuDecision::Intra(d) => {
-            write_cu_intra_in_p(&mut e, &mut cx, d, None, None, cat, pps_bypass, None)
+            write_cu_intra_in_p(&mut e, &mut cx, d, None, None, cat, pps_bypass, None);
         }
     }
     e.fractional_bits() as f32
@@ -3372,6 +3409,7 @@ pub struct Census {
 
 impl Census {
     /// Which of the three tallies a picture kind lands in.
+    #[must_use]
     pub fn slot(kind: Kind) -> usize {
         match kind {
             Kind::Idr | Kind::I => 0,
@@ -3532,6 +3570,7 @@ impl KindCensus {
     }
 
     /// The nonzero counters, named, for a census line.
+    #[must_use]
     pub fn taken(&self) -> Vec<(&'static str, u64)> {
         [
             ("cus", self.cus),
@@ -5495,7 +5534,7 @@ mod tests {
         let out = e.push(&frame).unwrap();
         assert_eq!(out.len(), 1, "an all-intra picture should code");
         assert!(out[0].keyframe);
-        assert!(!out[0].data.is_empty());
+        assert_ne!(out[0].data, [] as [u8; 0]);
         assert_eq!(e.reconstructions().len(), 1);
 
         // Every chroma format codes now — a picture per format, each
@@ -5512,7 +5551,7 @@ mod tests {
             .unwrap();
             let out = e.push(&vec![64u8; per]).unwrap();
             assert_eq!(out.len(), 1, "{chroma:?} should code");
-            assert!(!out[0].data.is_empty());
+            assert_ne!(out[0].data, [] as [u8; 0]);
             assert_eq!(e.reconstructions()[0].len(), per, "{chroma:?} recon size");
         }
 
@@ -5959,13 +5998,13 @@ mod tests {
         .unwrap();
         let mut frame = vec![0u8; 48 * 32 * 3 / 2];
         let mut seed = 0x5eedu32;
-        for v in frame.iter_mut() {
+        for v in &mut frame {
             seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
             *v = (seed >> 24) as u8;
         }
         let out = e.push(&frame).unwrap();
         assert_eq!(out.len(), 1);
-        assert!(!out[0].data.is_empty());
+        assert_ne!(out[0].data, [] as [u8; 0]);
         assert_eq!(
             e.reconstructions()[0],
             frame,
@@ -6040,13 +6079,13 @@ mod tests {
             // Vacuity guard, at the decision level.
             let (luma_coded, chroma_coded) = inter_traffic(&frames, chroma);
             assert!(luma_coded, "{chroma:?}: no P CU carried luma residual");
-            if chroma != ChromaFormat::Monochrome {
+            if chroma == ChromaFormat::Monochrome {
+                assert!(!chroma_coded, "monochrome carried a chroma cbf");
+            } else {
                 assert!(
                     chroma_coded,
                     "{chroma:?}: no P CU carried a chroma residual; the round trip proves nothing about chroma"
                 );
-            } else {
-                assert!(!chroma_coded, "monochrome carried a chroma cbf");
             }
         }
     }
@@ -6430,7 +6469,7 @@ mod tests {
         let (w, h) = (64usize, 64usize);
         let mut noise = vec![0u8; w * h * 3 / 2];
         let mut seed = 0x51deu32;
-        for v in noise.iter_mut() {
+        for v in &mut noise {
             seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
             *v = (seed >> 24) as u8;
         }
@@ -6582,7 +6621,7 @@ mod tests {
         let (w, h) = (64usize, 64usize);
         let mut noise = vec![0u8; w * h * 3 / 2];
         let mut seed = 0x9e37u32;
-        for v in noise.iter_mut() {
+        for v in &mut noise {
             seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
             *v = (seed >> 24) as u8;
         }
@@ -7281,7 +7320,7 @@ mod tests {
     /// the picture each block's top eight rows move right and its bottom
     /// eight left (two units one above the other, 2NxN), in the right half
     /// its left eight columns move down and its right eight up (side by
-    /// side, Nx2N). Chroma follows luma at the format's subsampling.
+    /// side, `Nx2N`). Chroma follows luma at the format's subsampling.
     fn split_motion_frames(
         w: usize,
         h: usize,
@@ -7350,11 +7389,11 @@ mod tests {
     }
 
     /// Inter prediction units round-trip: under `InterParts::Symmetric` P
-    /// and B pictures take 2NxN and Nx2N coding units — in every chroma
+    /// and B pictures take 2NxN and `Nx2N` coding units — in every chroma
     /// format, at 10 bits, with three references, on partial CTBs — and the
     /// production decoder decodes each stream to the encoder's
     /// reconstructions without generating a reference. What this holds:
-    /// the part_mode spelling, each unit's syntax in the reader's order
+    /// the `part_mode` spelling, each unit's syntax in the reader's order
     /// (the second unit's candidates derived with the first unit's motion
     /// already stored), each unit's own prediction, and the deblocking
     /// edge between the units. The census must show both shapes taken, in

@@ -4,7 +4,7 @@
 //! above). Scalar reference here; the SIMD versions are installed by
 //! [`install_simd_u8`] and [`install_simd_u16`] from the per-architecture
 //! modules (`super::h264_x86_128` and `super::h264_avx2` on x86-64,
-//! `super::h264_neon` on AArch64, `super::h264_wasm128` on wasm, and each
+//! `super::h264_neon` on `AArch64`, `super::h264_wasm128` on wasm, and each
 //! one's `_u16` twin).
 //!
 //! Prediction blocks are samples at every stage in H.264 (each interpolation
@@ -109,7 +109,7 @@ pub type Idct8AddFn<S> = fn(dst: &mut [S], stride: usize, coeffs: &[i16; 64], ma
 pub type DcAddFn<S> = fn(dst: &mut [S], stride: usize, dc: i32, max: i32);
 /// The residual path of one 4x4 block: `coefs` (raster) are the scaled
 /// transform coefficients (dequantised as they were parsed, 8.5.12.1);
-/// position 0 is replaced by `dc` when `dc != NO_DC` (an Intra_16x16 /
+/// position 0 is replaced by `dc` when `dc != NO_DC` (an `Intra_16x16` /
 /// chroma DC already scaled); inverse transform and add to `dst`. Blocks
 /// with no AC take the DC-only path.
 pub type Residual4Fn<S> = fn(dst: &mut [S], stride: usize, coefs: &[i32; 16], dc: i32, max: i32);
@@ -248,11 +248,13 @@ impl H264Dsp<u16> {
 
 impl<S: Sample> H264Dsp<S> {
     /// The scalar reference table.
+    #[must_use]
     pub fn scalar() -> Self {
         scalar_table!(S)
     }
 
     /// The best table for `cpu`.
+    #[must_use]
     pub fn new(cpu: Cpu) -> Self {
         let mut d = Self::scalar();
         d.cpu = cpu;
@@ -383,7 +385,7 @@ pub(crate) mod simd16 {
     pub(crate) fn weights_in_range(log_wd: i32, ws: [i32; 2], os: [i32; 2], max: i32) -> bool {
         (1..=32767).contains(&max)
             && (0..=14).contains(&log_wd)
-            && ws.iter().all(|&w| w as i16 as i32 == w)
+            && ws.iter().all(|&w| i32::from(w as i16) == w)
             && os.iter().all(|&o| o.unsigned_abs() <= 1 << 20)
     }
 }
@@ -624,7 +626,7 @@ pub(crate) fn deblock_line(
         let tc = if chroma {
             tc0 + 1
         } else {
-            tc0 + (ap < beta) as i32 + (aq < beta) as i32
+            tc0 + i32::from(ap < beta) + i32::from(aq < beta)
         };
         let delta = ((((q0 - p0) << 2) + (p1 - q1) + 4) >> 3).clamp(-tc, tc);
         p[0] = (p0 + delta).clamp(0, max);
@@ -678,7 +680,7 @@ fn deblock_luma_lines<S: Sample, const LINES: usize>(
                 if t[i / (LINES / 4)] < 0 {
                     continue;
                 }
-                Some(t[i / (LINES / 4)] as i32)
+                Some(i32::from(t[i / (LINES / 4)]))
             }
             None => None,
         };
@@ -745,7 +747,7 @@ fn deblock_chroma_scalar<S: Sample>(
                 if t[i / 2] < 0 {
                     continue;
                 }
-                Some(t[i / 2] as i32)
+                Some(i32::from(t[i / 2]))
             }
             None => None,
         };
@@ -810,14 +812,14 @@ fn add_rows_scalar<S: Sample>(dst: &mut [S], stride: usize, v: &[i16], n: usize,
         for x in 0..n {
             let r = v[y * n + x].wrapping_add(32) >> 6;
             let p = &mut dst[y * stride + x];
-            *p = S::from_i32(((p.to_i32() as i16).wrapping_add(r) as i32).clamp(0, max));
+            *p = S::from_i32(i32::from((p.to_i32() as i16).wrapping_add(r)).clamp(0, max));
         }
     }
 }
 
 /// The 4x4 inverse transform in i32 (samples deeper than 8 bits).
 fn idct4_add_wide<S: Sample>(dst: &mut [S], stride: usize, coeffs: &[i16; 16], max: i32) {
-    let c: [i32; 16] = std::array::from_fn(|i| coeffs[i] as i32);
+    let c: [i32; 16] = std::array::from_fn(|i| i32::from(coeffs[i]));
     idct4_add_i32(dst, stride, &c, max);
 }
 
@@ -888,7 +890,7 @@ fn idct8_1d_i32(d: &[i32; 8]) -> [i32; 8] {
 
 /// The 8x8 inverse transform in i32 (samples deeper than 8 bits).
 fn idct8_add_wide<S: Sample>(dst: &mut [S], stride: usize, coeffs: &[i16; 64], max: i32) {
-    let c: [i32; 64] = std::array::from_fn(|i| coeffs[i] as i32);
+    let c: [i32; 64] = std::array::from_fn(|i| i32::from(coeffs[i]));
     idct8_add_i32(dst, stride, &c, max);
 }
 
@@ -983,7 +985,7 @@ fn idct8_add_scalar<S: Sample>(dst: &mut [S], stride: usize, coeffs: &[i16; 64],
 
 fn dc_add_scalar<S: Sample>(dst: &mut [S], stride: usize, dc: i32, n: usize, max: i32) {
     let v = if S::BYTES == 1 {
-        ((dc as i16).wrapping_add(32) >> 6) as i32
+        i32::from((dc as i16).wrapping_add(32) >> 6)
     } else {
         (dc + 32) >> 6
     };
@@ -1004,7 +1006,7 @@ fn narrow4(coefs: &[i32; 16], dc: i32, out: &mut [i16; 16]) -> bool {
     for i in 0..16 {
         let v = coefs[i];
         out[i] = v.clamp(-32768, 32767) as i16;
-        ac |= v & (-((i != 0) as i32));
+        ac |= v & (-i32::from(i != 0));
     }
     if dc != NO_DC {
         out[0] = dc as i16;
@@ -1020,7 +1022,7 @@ fn narrow8(coefs: &[i32; 64], out: &mut [i16; 64]) -> bool {
     for i in 0..64 {
         let v = coefs[i];
         out[i] = v.clamp(-32768, 32767) as i16;
-        ac |= v & (-((i != 0) as i32));
+        ac |= v & (-i32::from(i != 0));
     }
     ac != 0
 }
@@ -1044,7 +1046,7 @@ fn residual4_scalar<S: Sample>(dst: &mut [S], stride: usize, coefs: &[i32; 16], 
     if narrow4(coefs, dc, &mut c) {
         idct4_add_scalar(dst, stride, &c, max);
     } else if c[0] != 0 {
-        dc_add_scalar(dst, stride, c[0] as i32, 4, max);
+        dc_add_scalar(dst, stride, i32::from(c[0]), 4, max);
     }
 }
 
@@ -1061,6 +1063,6 @@ fn residual8_scalar<S: Sample>(dst: &mut [S], stride: usize, coefs: &[i32; 64], 
     if narrow8(coefs, &mut c) {
         idct8_add_scalar(dst, stride, &c, max);
     } else if c[0] != 0 {
-        dc_add_scalar(dst, stride, c[0] as i32, 8, max);
+        dc_add_scalar(dst, stride, i32::from(c[0]), 8, max);
     }
 }

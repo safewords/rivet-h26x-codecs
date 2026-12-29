@@ -29,7 +29,7 @@ pub(super) fn census(r: &Recorder) {
     let mut c = CENSUS.lock().unwrap_or_else(|e| e.into_inner());
     let mut add = |k: String| *c.entry(k).or_default() += 1;
     add("picture".into());
-    let some = |n: usize| (n > 0) as usize;
+    let some = |n: usize| usize::from(n > 0);
     let (intra, deblock) = (r.intra.launches().count(), 2 * r.deblock.launches().count());
     let launches = some(r.mc.len()) * r.parts.len()
         + some(r.residual.len()) * r.parts.len()

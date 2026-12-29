@@ -11,7 +11,7 @@ use std::io::Write;
 
 fn md5_hex(data: &[u8]) -> String {
     let d = md5::compute(data);
-    format!("{:x}", d)
+    format!("{d:x}")
 }
 
 /// The two decoders behind one face.
@@ -113,6 +113,10 @@ fn main() {
         .get(2)
         .map(|p| std::fs::File::create(p).expect("create output"));
     let lower = path.to_ascii_lowercase();
+    #[allow(
+        clippy::case_sensitive_file_extension_comparisons,
+        reason = "the path is in lower case already"
+    )]
     let hevc = lower.ends_with(".265") || lower.ends_with(".hevc") || lower.ends_with(".h265");
     let mut dec = if hevc {
         Dec::Hevc(hevc_decoder())

@@ -13,22 +13,22 @@ use super::tables_gen::{BETA_TABLE, TC_TABLE};
 /// Boundary strength from the motion of the two sides (8.7.2.4, the
 /// inter-vs-inter cases).
 fn motion_bs(a: &MotionInfo, b: &MotionInfo) -> u8 {
-    let na = a.uses(0) as u8 + a.uses(1) as u8;
-    let nb = b.uses(0) as u8 + b.uses(1) as u8;
+    let na = u8::from(a.uses(0)) + u8::from(a.uses(1));
+    let nb = u8::from(b.uses(0)) + u8::from(b.uses(1));
     if na != nb {
         return 1;
     }
     let far = |p: Mv, q: Mv| -> bool {
-        (p.x as i32 - q.x as i32).abs() >= 4 || (p.y as i32 - q.y as i32).abs() >= 4
+        (i32::from(p.x) - i32::from(q.x)).abs() >= 4 || (i32::from(p.y) - i32::from(q.y)).abs() >= 4
     };
     if na == 1 {
-        let la = if a.uses(0) { 0 } else { 1 };
-        let lb = if b.uses(0) { 0 } else { 1 };
+        let la = usize::from(!a.uses(0));
+        let lb = usize::from(!b.uses(0));
         // Same picture: the same POC distance from this one (and long-term-ness).
         if a.ref_delta[la] != b.ref_delta[lb] || a.long_term(la) != b.long_term(lb) {
             return 1;
         }
-        return far(a.mv[la], b.mv[lb]) as u8;
+        return u8::from(far(a.mv[la], b.mv[lb]));
     }
     // Two vectors each.
     let (pa0, pa1) = (
@@ -43,18 +43,18 @@ fn motion_bs(a: &MotionInfo, b: &MotionInfo) -> u8 {
     if !same_set {
         return 1;
     }
-    if pa0 != pa1 {
-        // Two different pictures: match by picture.
-        if pa0 == pb0 {
-            (far(a.mv[0], b.mv[0]) || far(a.mv[1], b.mv[1])) as u8
-        } else {
-            (far(a.mv[0], b.mv[1]) || far(a.mv[1], b.mv[0])) as u8
-        }
-    } else {
+    if pa0 == pa1 {
         // The same picture twice on both sides.
         let c1 = far(a.mv[0], b.mv[0]) || far(a.mv[1], b.mv[1]);
         let c2 = far(a.mv[0], b.mv[1]) || far(a.mv[1], b.mv[0]);
-        (c1 && c2) as u8
+        u8::from(c1 && c2)
+    } else {
+        // Two different pictures: match by picture.
+        if pa0 == pb0 {
+            u8::from(far(a.mv[0], b.mv[0]) || far(a.mv[1], b.mv[1]))
+        } else {
+            u8::from(far(a.mv[0], b.mv[1]) || far(a.mv[1], b.mv[0]))
+        }
     }
 }
 
@@ -96,8 +96,8 @@ pub(crate) fn boundary_strengths<S: Sample>(
             let x = bx * 4;
             let q = row + bx;
             let edges = info.edges[q];
-            let want_v = x > 0 && x % 8 == 0 && (edges & 3) != 0;
-            let want_h = hor_row && (edges & 12) != 0;
+            let want_v = x > 0 && x % 8 == 0 && (edges & 0b0011) != 0;
+            let want_h = hor_row && (edges & 0b1100) != 0;
             if !want_v && !want_h {
                 bx += bx_step;
                 continue;
@@ -263,11 +263,12 @@ pub fn deblock_rows<S: Sample>(
     // Luma parameters of one 4x4 edge segment (bS > 0), given its slice.
     let luma_params =
         |sl: &SliceFilterParams, b: u8, p: usize, q: usize| -> (i32, i32, bool, bool) {
-            let qp = (info.qp_y[p] as i32 + info.qp_y[q] as i32 + 1) >> 1;
-            let beta = BETA_TABLE[(qp + sl.beta_offset).clamp(0, 51) as usize] as i32 * (1 << sh_l);
-            let tc = TC_TABLE[(qp + 2 * (b as i32 - 1) + sl.tc_offset).clamp(0, 53) as usize]
-                as i32
-                * (1 << sh_l);
+            let qp = (i32::from(info.qp_y[p]) + i32::from(info.qp_y[q]) + 1) >> 1;
+            let beta =
+                i32::from(BETA_TABLE[(qp + sl.beta_offset).clamp(0, 51) as usize]) * (1 << sh_l);
+            let tc = i32::from(
+                TC_TABLE[(qp + 2 * (i32::from(b) - 1) + sl.tc_offset).clamp(0, 53) as usize],
+            ) * (1 << sh_l);
             (
                 beta,
                 tc,
@@ -278,7 +279,7 @@ pub fn deblock_rows<S: Sample>(
     // Chroma tc of one segment (bS == 2) for both components: they share the
     // averaged luma QP and differ only in the PPS offset.
     let chroma_tc = |sl: &SliceFilterParams, p: usize, q: usize| -> [i32; 2] {
-        let qp_avg = (info.qp_y[p] as i32 + info.qp_y[q] as i32 + 1) >> 1;
+        let qp_avg = (i32::from(info.qp_y[p]) + i32::from(info.qp_y[q]) + 1) >> 1;
         let mut out = [0i32; 2];
         for (c, o) in out.iter_mut().enumerate() {
             let qpi = qp_avg
@@ -288,7 +289,7 @@ pub fn deblock_rows<S: Sample>(
                     sl.cr_qp_offset
                 };
             let qpc = if qpi < 0 { qpi } else { chroma_qp(cat, qpi) };
-            *o = TC_TABLE[(qpc + 2 + sl.tc_offset).clamp(0, 53) as usize] as i32 * (1 << sh_c);
+            *o = i32::from(TC_TABLE[(qpc + 2 + sl.tc_offset).clamp(0, 53) as usize]) * (1 << sh_c);
         }
         out
     };

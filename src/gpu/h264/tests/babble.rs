@@ -15,6 +15,10 @@ use crate::nal::escape_rbsp;
 
 /// What the parameter sets say.
 #[derive(Clone, Debug)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "tools of a made-up stream, switched one by one"
+)]
 struct Shape {
     /// In macroblocks; the height is the frame's.
     mbs: (u32, u32),
@@ -64,9 +68,9 @@ impl Default for Shape {
     }
 }
 
-fn nal(kind: u8, ref_idc: u8, rbsp: Vec<u8>) -> Vec<u8> {
+fn nal(kind: u8, ref_idc: u8, rbsp: &[u8]) -> Vec<u8> {
     let mut n = vec![ref_idc << 5 | kind];
-    n.extend(escape_rbsp(&rbsp));
+    n.extend(escape_rbsp(rbsp));
     n
 }
 
@@ -129,7 +133,7 @@ impl Shape {
         }
         w.flag(false);
         w.rbsp_trailing_bits();
-        nal(7, 3, w.into_rbsp())
+        nal(7, 3, &w.into_rbsp())
     }
 
     fn pps(&self, rng: &mut Rng) -> Vec<u8> {
@@ -186,7 +190,7 @@ impl Shape {
             w.se(rng.range(-6, 6));
         }
         w.rbsp_trailing_bits();
-        nal(8, 3, w.into_rbsp())
+        nal(8, 3, &w.into_rbsp())
     }
 }
 
@@ -238,7 +242,7 @@ impl Shape {
         if kind == 1 {
             w.flag(rng.one_in(2));
         }
-        let (inter, lists) = (matches!(kind, 0 | 1 | 3), 1 + (kind == 1) as u32);
+        let (inter, lists) = (matches!(kind, 0 | 1 | 3), 1 + u32::from(kind == 1));
         let mut refs = [2; 2];
         if inter {
             let more = rng.one_in(2);
@@ -323,17 +327,17 @@ impl Shape {
             (0..n).for_each(|_| w.bits(8, rng.below(256)));
             w.rbsp_trailing_bits();
         };
-        let ref_idc = pic.reference as u8 * 2;
+        let ref_idc = u8::from(pic.reference) * 2;
         if self.extended && !pic.idr && rng.one_in(3) {
             w.ue(first);
             random(&mut w, rng);
-            let mut out = vec![nal(2, ref_idc, w.into_rbsp())];
+            let mut out = vec![nal(2, ref_idc, &w.into_rbsp())];
             for part in [3, 4] {
                 if !rng.one_in(5) {
                     let mut w = BitWriter::new();
                     w.ue(first);
                     random(&mut w, rng);
-                    out.push(nal(part, ref_idc, w.into_rbsp()));
+                    out.push(nal(part, ref_idc, &w.into_rbsp()));
                 }
             }
             return out;
@@ -342,7 +346,7 @@ impl Shape {
             w.align_one();
         }
         random(&mut w, rng);
-        vec![nal(if pic.idr { 5 } else { 1 }, ref_idc, w.into_rbsp())]
+        vec![nal(if pic.idr { 5 } else { 1 }, ref_idc, &w.into_rbsp())]
     }
 }
 
@@ -370,7 +374,7 @@ fn babble(s: &Shape, frames: u32, seed: u64) -> Vec<Vec<u8>> {
         }
         let kind = match f {
             0 => 2,
-            _ if f % 3 == 2 && !s.extended || f % 3 == 2 && rng.one_in(2) => 1,
+            _ if f % 3 == 2 && (!s.extended || rng.one_in(2)) => 1,
             _ => 0,
         };
         let reference = f == 0 || rng.one_in(2) || (kind != 1 && !s.twice);
@@ -473,13 +477,13 @@ fn picture(s: &Shape, rng: &mut Rng, nals: &mut Vec<Vec<u8>>, dec: &mut H264Deco
 
 /// Streams per shape are `seeds` times `H26X_BABBLE`, from seed
 /// `H26X_SEED`.
-fn run(name: &str, s: Shape, seeds: u32, frames: u32) {
+fn run(name: &str, s: &Shape, seeds: u32, frames: u32) {
     let env = |k: &str| std::env::var(k).ok().and_then(|v| v.parse::<u64>().ok());
     let seeds = u64::from(seeds) * env("H26X_BABBLE").unwrap_or(1);
     let from = env("H26X_SEED").unwrap_or(0);
     for seed in from..from + seeds {
         let seed = 0x9e37_79b9 + seed * 7919;
-        let nals = babble(&s, frames, seed);
+        let nals = babble(s, frames, seed);
         // The software decoder has only the first plane of these right (see
         // `streams::separate_planes`).
         let planes = if s.separate && s.interlaced { 1 } else { 3 };
@@ -506,7 +510,7 @@ fn formats_and_depths() {
                     cabac,
                     ..Default::default()
                 };
-                run(&format!("{s:?}"), s, 3, 5);
+                run(&format!("{s:?}"), &s, 3, 5);
             }
         }
     }
@@ -526,7 +530,7 @@ fn interlaced() {
                     interlaced: true,
                     ..Default::default()
                 };
-                run(&format!("{s:?}"), s, 3, 6);
+                run(&format!("{s:?}"), &s, 3, 6);
             }
         }
     }
@@ -551,7 +555,7 @@ fn weights_scaling_bypass_and_constrained_intra() {
             weights: (!rng.one_in(3), rng.below(3)),
             ..Default::default()
         };
-        run(&format!("{s:?}"), s, 2, 6);
+        run(&format!("{s:?}"), &s, 2, 6);
     }
 }
 
@@ -567,7 +571,7 @@ fn slice_groups() {
                 mbaff: interlaced && kind % 2 == 0,
                 ..Default::default()
             };
-            run(&format!("{s:?}"), s, 2, 5);
+            run(&format!("{s:?}"), &s, 2, 5);
         }
     }
 }
@@ -583,7 +587,7 @@ fn extended_profile() {
             mbaff,
             ..Default::default()
         };
-        run(&format!("{s:?}"), s, 6, 6);
+        run(&format!("{s:?}"), &s, 6, 6);
     }
     for k in ["residual 8 narrow", "residual 9 narrow"] {
         assert!(used(k) > 100, "{k}: {}", used(k));
@@ -601,7 +605,7 @@ fn macroblocks_decoded_twice() {
                 mbaff,
                 ..Default::default()
             };
-            run(&format!("{s:?}"), s, 3, 5);
+            run(&format!("{s:?}"), &s, 3, 5);
         }
     }
     assert!(used("picture in parts") > 10);

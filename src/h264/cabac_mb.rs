@@ -25,7 +25,10 @@ use super::mb::{
     SubMbShape,
 };
 use super::slice::SliceType;
-use super::tables::*;
+use super::tables::{
+    CABAC_INIT_I, CABAC_INIT_PB, FIELD_SCAN4X4, FIELD_SCAN8X8, LAST_COEFF_8X8_CTX,
+    SCAN_CHROMA_DC_422, SIG_COEFF_8X8_CTX, ZIGZAG4X4, ZIGZAG8X8,
+};
 
 /// Number of context variables (ctxIdx 0..=1023).
 pub const NUM_CTX: usize = 1024;
@@ -43,7 +46,7 @@ pub fn init_contexts(
         &CABAC_INIT_PB[cabac_init_idc as usize]
     };
     for (i, c) in ctxs.iter_mut().enumerate() {
-        let (m, n) = (table[i][0] as i32, table[i][1] as i32);
+        let (m, n) = (i32::from(table[i][0]), i32::from(table[i][1]));
         *c = init_ctx_h264(m, n, qp);
     }
 }
@@ -78,7 +81,7 @@ const CTX_TRANSFORM_8X8: usize = 399;
 const CBF_CTX_BASE: [usize; 14] = [
     85, 89, 93, 97, 101, 1012, 460, 464, 468, 1016, 472, 476, 480, 1020,
 ];
-/// significant_coeff_flag / last_significant_coeff_flag bases, frame-coded
+/// `significant_coeff_flag` / `last_significant_coeff_flag` bases, frame-coded
 /// blocks then field-coded blocks (Table 9-34).
 const SIG_CTX_BASE: [[usize; 14]; 2] = [
     [
@@ -190,14 +193,14 @@ pub(crate) fn write_mb_skip_cabac(
     };
     let inc = cond(left) + cond(above);
     let base = if is_b { CTX_MB_SKIP_B } else { CTX_MB_SKIP_P };
-    e.encode_decision(&mut st.ctx[base + inc], skip as u32);
+    e.encode_decision(&mut st.ctx[base + inc], u32::from(skip));
 }
 
 /// `mb_field_decoding_flag` (9.3.3.1.1.2): context from whether the left
 /// and above pairs (when available) are field pairs.
 pub fn decode_mb_field(c: &mut Cabac, st: &mut CabacState, nb: &MbNeighbours) -> bool {
-    let inc = (nb.pair[0].is_some() && nb.pair_field[0]) as usize
-        + (nb.pair[1].is_some() && nb.pair_field[1]) as usize;
+    let inc = usize::from(nb.pair[0].is_some() && nb.pair_field[0])
+        + usize::from(nb.pair[1].is_some() && nb.pair_field[1]);
     bin(c, st, CTX_MB_FIELD + inc) != 0
 }
 
@@ -212,9 +215,9 @@ pub(crate) fn write_mb_field_cabac(
     nb: &MbNeighbours,
     field: bool,
 ) {
-    let inc = (nb.pair[0].is_some() && nb.pair_field[0]) as usize
-        + (nb.pair[1].is_some() && nb.pair_field[1]) as usize;
-    e.encode_decision(&mut st.ctx[CTX_MB_FIELD + inc], field as u32);
+    let inc = usize::from(nb.pair[0].is_some() && nb.pair_field[0])
+        + usize::from(nb.pair[1].is_some() && nb.pair_field[1]);
+    e.encode_decision(&mut st.ctx[CTX_MB_FIELD + inc], u32::from(field));
 }
 
 /// `end_of_slice_flag`.
@@ -269,7 +272,7 @@ fn decode_intra_mb_type(
     t
 }
 
-/// `mb_type` 25 (I_PCM) in the intra numbering [`decode_intra_mb_type`]
+/// `mb_type` 25 (`I_PCM`) in the intra numbering [`decode_intra_mb_type`]
 /// returns, [`write_mb_type_i_cabac`] takes and
 /// [`super::cavlc::intra_mb_type`] maps to a kind.
 pub(crate) const MB_TYPE_I_PCM: u32 = 25;
@@ -286,7 +289,7 @@ pub(crate) const MB_TYPE_I_PCM: u32 = 25;
 /// the one walking the picture — the same seam as the residual writer's
 /// `cbf_inc`.
 ///
-/// An I_PCM `mb_type` ends in a terminate bin of 1, which *flushes* the
+/// An `I_PCM` `mb_type` ends in a terminate bin of 1, which *flushes* the
 /// codeword: the caller writes the raw samples byte-aligned and opens a new
 /// engine after them, as `write_pcm_slice_data_cabac` (the one caller
 /// today, in `encode::h264_syntax`) does.
@@ -298,7 +301,7 @@ pub(crate) fn write_mb_type_i_cabac(e: &mut impl BinEnc, st: &mut CabacState, in
 /// intra suffix of [`write_mb_type_p_cabac`] — the exact inverse of
 /// [`decode_intra_mb_type`], parameterised the same way: `intra_slice`
 /// selects the I-slice bin layout (neighbour-dependent first bin at
-/// `base + inc`, I_16x16 field bins at `base + 3..=7`) against the P/B
+/// `base + inc`, `I_16x16` field bins at `base + 3..=7`) against the P/B
 /// suffix layout (fixed first bin at `base`, field bins at `base + 1..=3`,
 /// where the chroma pair and the prediction pair each share one context).
 fn write_intra_mb_type_cabac(
@@ -317,7 +320,7 @@ fn write_intra_mb_type_cabac(
         return;
     }
     e.encode_decision(&mut st.ctx[first], 1);
-    e.encode_terminate((t == MB_TYPE_I_PCM) as u32);
+    e.encode_terminate(u32::from(t == MB_TYPE_I_PCM));
     if t == MB_TYPE_I_PCM {
         return; // flushed; the PCM samples follow outside the engine
     }
@@ -329,11 +332,11 @@ fn write_intra_mb_type_cabac(
     // I_16x16. The reader sums t = 1 + 12·luma + 4·chroma + pred, so the
     // three fields come back out by the inverse arithmetic.
     let t = t - 1;
-    e.encode_decision(&mut st.ctx[b_luma], (t >= 12) as u32);
+    e.encode_decision(&mut st.ctx[b_luma], u32::from(t >= 12));
     let chroma = (t / 4) % 3;
-    e.encode_decision(&mut st.ctx[b_chroma_nz], (chroma != 0) as u32);
+    e.encode_decision(&mut st.ctx[b_chroma_nz], u32::from(chroma != 0));
     if chroma != 0 {
-        e.encode_decision(&mut st.ctx[b_chroma_two], (chroma == 2) as u32);
+        e.encode_decision(&mut st.ctx[b_chroma_two], u32::from(chroma == 2));
     }
     let pred = t % 4;
     e.encode_decision(&mut st.ctx[b_pred0], pred >> 1);
@@ -342,7 +345,7 @@ fn write_intra_mb_type_cabac(
 
 /// The I-slice `mb_type` of an intra `MbDecision`, in the numbering
 /// [`write_mb_type_i_cabac`] takes (CAVLC spells the same value as
-/// `ue(v)`): the inverse of [`super::cavlc::intra_mb_type`]'s I_16x16
+/// `ue(v)`): the inverse of [`super::cavlc::intra_mb_type`]'s `I_16x16`
 /// arithmetic.
 #[allow(dead_code)] // the picture loop being built is the caller
 pub(crate) fn intra_mb_type_code(d: &MbDecision) -> u32 {
@@ -356,7 +359,9 @@ pub(crate) fn intra_mb_type_code(d: &MbDecision) -> u32 {
                 "I_16x16 codes luma all-or-nothing"
             );
             debug_assert!(d.cbp_chroma <= 2 && d.intra16_mode <= 3);
-            1 + d.intra16_mode as u32 + 4 * d.cbp_chroma as u32 + 12 * (d.cbp_luma != 0) as u32
+            1 + u32::from(d.intra16_mode)
+                + 4 * u32::from(d.cbp_chroma)
+                + 12 * u32::from(d.cbp_luma != 0)
         }
     }
 }
@@ -433,7 +438,7 @@ fn decode_mb_type(
 /// [`super::cavlc::p_mb_type`] consumes): 0 `P_L0_16x16`, 1
 /// `P_L0_L0_16x8`, 2 `P_L0_L0_8x16`, and 5+ intra — the I-slice tree
 /// behind the P prefix, so an intra decision's value is
-/// `5 + intra_mb_type_code(..)`, and I_PCM's terminate flushes the
+/// `5 + intra_mb_type_code(..)`, and `I_PCM`'s terminate flushes the
 /// codeword exactly as it does in an I slice.
 ///
 /// 3 is `P_8x8`, whose four `sub_mb_type`s follow through
@@ -453,12 +458,12 @@ pub(crate) fn write_mb_type_p_cabac(e: &mut impl BinEnc, st: &mut CabacState, t:
         // b1 = 0, then b2 (ctx 16): 0 -> P_L0_16x16, 1 -> P_8x8.
         0 | 3 => {
             e.encode_decision(&mut st.ctx[CTX_MB_TYPE_P_PREFIX + 1], 0);
-            e.encode_decision(&mut st.ctx[CTX_MB_TYPE_P_PREFIX + 2], (t == 3) as u32);
+            e.encode_decision(&mut st.ctx[CTX_MB_TYPE_P_PREFIX + 2], u32::from(t == 3));
         }
         // b1 = 1, then b2 (ctx 17): 1 -> 16x8, 0 -> 8x16.
         1 | 2 => {
             e.encode_decision(&mut st.ctx[CTX_MB_TYPE_P_PREFIX + 1], 1);
-            e.encode_decision(&mut st.ctx[CTX_MB_TYPE_P_PREFIX + 3], (t == 1) as u32);
+            e.encode_decision(&mut st.ctx[CTX_MB_TYPE_P_PREFIX + 3], u32::from(t == 1));
         }
         _ => unreachable!("P mb_type {t}"),
     }
@@ -483,7 +488,7 @@ pub(crate) fn write_sub_mb_type_p_cabac(e: &mut impl BinEnc, st: &mut CabacState
         return;
     }
     e.encode_decision(&mut st.ctx[CTX_SUB_MB_TYPE_P + 1], 1);
-    e.encode_decision(&mut st.ctx[CTX_SUB_MB_TYPE_P + 2], (t == 2) as u32);
+    e.encode_decision(&mut st.ctx[CTX_SUB_MB_TYPE_P + 2], u32::from(t == 2));
 }
 
 /// Write a B-slice `mb_type`: the exact inverse of [`decode_mb_type`]'s B
@@ -518,6 +523,7 @@ pub(crate) fn write_mb_type_b_cabac(e: &mut impl BinEnc, st: &mut CabacState, in
         3..=10 => (t - 3, None),
         11 => (14, None),
         22 => (15, None),
+        #[allow(clippy::manual_midpoint, reason = "bins of a code number, not a mean")]
         12..=21 => ((t + 4) >> 1, Some((t + 4) & 1)),
         _ => (13, None),
     };
@@ -606,7 +612,7 @@ fn decode_sub_mb_type_b(c: &mut Cabac, st: &mut CabacState) -> u32 {
 }
 
 /// Whether the 4x4 block `(mb, blk)` belongs to a direct-predicted
-/// partition (B_Skip / B_Direct_16x16 / B_Direct_8x8), for the ref_idx and
+/// partition (`B_Skip` / `B_Direct_16x16` / `B_Direct_8x8`), for the `ref_idx` and
 /// mvd contexts (`predModeEqualFlag` = 0).
 fn is_direct_block(info: &PicInfo, layer: &MbLayer, cur: usize, addr: usize, blk: usize) -> bool {
     if addr == cur {
@@ -646,7 +652,7 @@ fn decode_ref_idx(
             if layer.pred_dir[part] & (1 << list) == 0 {
                 return 0;
             }
-            return (layer.ref_idx[list][part] > 0) as usize;
+            return usize::from(layer.ref_idx[list][part] > 0);
         }
         let m = &info.mbs[addr];
         if m.kind.is_skip() || m.kind.is_intra() || is_direct_block(info, layer, nb.addr, addr, blk)
@@ -655,12 +661,8 @@ fn decode_ref_idx(
         }
         // refIdxZeroFlagN: a frame macroblock reading a field neighbour in
         // an MBAFF frame counts its index halved (> 1 rather than > 0).
-        let thr = if nb.mbaff && !nb.cur_field && m.field {
-            1
-        } else {
-            0
-        };
-        (frame_motion[list][addr * 16 + blk].ref_idx > thr) as usize
+        let thr = i8::from(nb.mbaff && !nb.cur_field && m.field);
+        usize::from(frame_motion[list][addr * 16 + blk].ref_idx > thr)
     };
     let inc = cond(-1, 0) + 2 * cond(0, -1);
     let pos0 = c.position();
@@ -708,7 +710,7 @@ pub(crate) fn write_ref_idx_16x16_cabac(
                 if m.skip || m.intra {
                     0
                 } else {
-                    (m.ref_idx[blk] > 0) as usize
+                    usize::from(m.ref_idx[blk] > 0)
                 }
             }
         }
@@ -761,7 +763,7 @@ fn mvd_neighbour_abs(
             return (0, 0);
         }
         let m = layer.mvd[blk].mvd[list];
-        return (m.x.abs() as i32, m.y.abs() as i32);
+        return (i32::from(m.x.abs()), i32::from(m.y.abs()));
     }
     let mi = &info.mbs[addr];
     if mi.kind.is_skip() || mi.kind.is_intra() || is_direct_block(info, layer, nb.addr, addr, blk) {
@@ -771,13 +773,13 @@ fn mvd_neighbour_abs(
     let y = if nb.mbaff && !nb.cur_field && mi.field {
         // 9.3.3.1.1.7: a frame macroblock reads a field neighbour's vertical
         // mvd doubled, a field macroblock a frame one's halved.
-        m.y.abs() as i32 * 2
+        i32::from(m.y.abs()) * 2
     } else if nb.mbaff && nb.cur_field && !mi.field {
-        m.y.abs() as i32 / 2
+        i32::from(m.y.abs()) / 2
     } else {
-        m.y.abs() as i32
+        i32::from(m.y.abs())
     };
-    (m.x.abs() as i32, y)
+    (i32::from(m.x.abs()), y)
 }
 
 /// `mvd_l0` / `mvd_l1` for one partition: both components, in that order.
@@ -892,8 +894,8 @@ pub(crate) fn write_mvd_cabac(
                     (0, 0)
                 } else {
                     (
-                        m.mvd[list][blk].x.abs() as i32,
-                        m.mvd[list][blk].y.abs() as i32,
+                        i32::from(m.mvd[list][blk].x.abs()),
+                        i32::from(m.mvd[list][blk].y.abs()),
                     )
                 }
             }
@@ -901,7 +903,7 @@ pub(crate) fn write_mvd_cabac(
     };
     let inside = |blk: usize| -> (i32, i32) {
         let m = cur.mvd[list][blk];
-        (m.x.abs() as i32, m.y.abs() as i32)
+        (i32::from(m.x.abs()), i32::from(m.y.abs()))
     };
     let a = if bx > 0 {
         inside(by * 4 + bx - 1)
@@ -913,8 +915,8 @@ pub(crate) fn write_mvd_cabac(
     } else {
         outside(above, 12 + bx)
     };
-    write_mvd_component_cabac(e, st, a.0 + b.0, 0, mvd.x as i32);
-    write_mvd_component_cabac(e, st, a.1 + b.1, 1, mvd.y as i32);
+    write_mvd_component_cabac(e, st, a.0 + b.0, 0, i32::from(mvd.x));
+    write_mvd_component_cabac(e, st, a.1 + b.1, 1, i32::from(mvd.y));
 }
 
 /// One `mvd_lX` component (9.3.3.1.1.7), given the sum of its neighbours'
@@ -1039,7 +1041,7 @@ pub(crate) fn write_mvd_component_cabac(
             e.encode_bypass((rem >> k) & 1);
         }
     }
-    e.encode_bypass((v < 0) as u32);
+    e.encode_bypass(u32::from(v < 0));
 }
 
 /// `intra_chroma_pred_mode` (9.3.3.1.1.8).
@@ -1053,11 +1055,7 @@ fn decode_chroma_pred_mode(
         match a {
             Some(addr) => {
                 let m = &info.mbs[addr];
-                if !m.kind.is_intra() || m.kind == MbKind::IPcm || m.chroma_mode == 0 {
-                    0
-                } else {
-                    1
-                }
+                usize::from(m.kind.is_intra() && m.kind != MbKind::IPcm && m.chroma_mode != 0)
             }
             None => 0,
         }
@@ -1120,7 +1118,7 @@ fn decode_intra_pred_mode(c: &mut Cabac, st: &mut CabacState, pred: u8) -> u8 {
 /// `chroma_nb` is `None` when `intra_chroma_pred_mode` is not parsed at all
 /// (monochrome — and 4:4:4, which has no writer yet), else the two
 /// condTermFlags `[left, above]` of 9.3.3.1.1.8: a side is `true` iff that
-/// neighbouring macroblock is available, intra but not I_PCM, and its own
+/// neighbouring macroblock is available, intra but not `I_PCM`, and its own
 /// `intra_chroma_pred_mode` is nonzero. The writer's caller keeps that
 /// state, mirroring the reader's `cond` — the same seam as the residual
 /// writer's `cbf_inc`.
@@ -1145,34 +1143,34 @@ pub(crate) fn write_intra_pred_modes_cabac(
         let m = d.luma_pred[raster];
         e.encode_decision(
             &mut st.ctx[CTX_PREV_INTRA_PRED_MODE_FLAG],
-            m.use_predicted as u32,
+            u32::from(m.use_predicted),
         );
         if !m.use_predicted {
             debug_assert!(m.rem < 8, "rem_intra4x4_pred_mode is three bits");
-            let rem = m.rem as u32;
+            let rem = u32::from(m.rem);
             e.encode_decision(&mut st.ctx[CTX_REM_INTRA_PRED_MODE], rem & 1);
             e.encode_decision(&mut st.ctx[CTX_REM_INTRA_PRED_MODE], (rem >> 1) & 1);
             e.encode_decision(&mut st.ctx[CTX_REM_INTRA_PRED_MODE], (rem >> 2) & 1);
         }
     }
     if let Some([left, above]) = chroma_nb {
-        let mode = d.chroma_mode as u32;
+        let mode = u32::from(d.chroma_mode);
         debug_assert!(mode <= 3, "intra_chroma_pred_mode out of range");
-        let inc = left as usize + above as usize;
+        let inc = usize::from(left) + usize::from(above);
         // Truncated unary, cMax 3: the bins after the first share a context.
         e.encode_decision(
             &mut st.ctx[CTX_INTRA_CHROMA_PRED_MODE + inc],
-            (mode != 0) as u32,
+            u32::from(mode != 0),
         );
         if mode != 0 {
             e.encode_decision(
                 &mut st.ctx[CTX_INTRA_CHROMA_PRED_MODE + 3],
-                (mode != 1) as u32,
+                u32::from(mode != 1),
             );
             if mode != 1 {
                 e.encode_decision(
                     &mut st.ctx[CTX_INTRA_CHROMA_PRED_MODE + 3],
-                    (mode == 3) as u32,
+                    u32::from(mode == 3),
                 );
             }
         }
@@ -1198,7 +1196,7 @@ fn decode_cbp(
             if nx >= 0 && ny >= 0 {
                 // Inside the current MB: prior bin.
                 let nb8 = (ny as u32) * 2 + nx as u32;
-                return if (cbp >> nb8) & 1 != 0 { 0 } else { 1 };
+                return u32::from((cbp >> nb8) & 1 == 0);
             }
             // The 8x8 block holding the sample left of / above this 8x8's
             // top-left (6.4.11.2).
@@ -1213,7 +1211,7 @@ fn decode_cbp(
             if m.kind.is_skip() {
                 return 1;
             }
-            if (m.cbp >> other_b8) & 1 != 0 { 0 } else { 1 }
+            u32::from((m.cbp >> other_b8) & 1 == 0)
         };
         let inc = cond(-1, 0) + 2 * cond(0, -1);
         cbp |= bin(c, st, CTX_CBP_LUMA + inc as usize) << b8;
@@ -1231,9 +1229,9 @@ fn decode_cbp(
                     }
                     let ch = m.cbp >> 4;
                     if want_two {
-                        (ch == 2) as usize
+                        usize::from(ch == 2)
                     } else {
-                        (ch != 0) as usize
+                        usize::from(ch != 0)
                     }
                 }
                 None => 0,
@@ -1258,44 +1256,48 @@ fn decode_cbp(
 /// slice).
 ///
 /// Build one with [`WrittenMb::from_decision`] after writing a macroblock,
-/// or [`WrittenMb::pcm`] for an I_PCM one; a P macroblock — `P_L0_16x16`
+/// or [`WrittenMb::pcm`] for an `I_PCM` one; a P macroblock — `P_L0_16x16`
 /// or `P_Skip` — comes from [`WrittenMb::from_inter_decision`]. B
 /// macroblocks have no representation yet.
 #[derive(Clone, Copy, Debug)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "what a neighbour is asked, one flag per question"
+)]
 pub(crate) struct WrittenMb {
-    /// The macroblock is I_PCM.
+    /// The macroblock is `I_PCM`.
     pub pcm: bool,
-    /// The macroblock is I_16x16 (the luma-DC coded_block_flag context
+    /// The macroblock is `I_16x16` (the luma-DC `coded_block_flag` context
     /// reads it).
     pub i16x16: bool,
     /// `transform_size_8x8_flag`, which is what the *next* macroblock's
     /// own flag reads of this one: [`decode_transform_8x8`]'s ctxIdxInc
     /// counts neighbours whose flag was set. In 4:4:4 it is also what the
-    /// 8x8 coded_block_flag contexts ask of a neighbour — one transformed
+    /// 8x8 `coded_block_flag` contexts ask of a neighbour — one transformed
     /// 4x4 contributes zero to those whatever its counts say.
     pub transform_8x8: bool,
     /// `coded_block_pattern` in the decoder's layout: luma bits 0..=3 (0 or
-    /// 15 for I_16x16), the chroma value (0 / 1 / 2) in bits 4..
+    /// 15 for `I_16x16`), the chroma value (0 / 1 / 2) in bits 4..
     pub cbp: u8,
-    /// coded_block_flags of the DC blocks, as the decoder keeps them: bit 0
-    /// luma DC (set iff the macroblock is I_16x16 and its written DC block
+    /// `coded_block_flags` of the DC blocks, as the decoder keeps them: bit 0
+    /// luma DC (set iff the macroblock is `I_16x16` and its written DC block
     /// had a nonzero coefficient), bits 1 / 2 Cb / Cr DC (set iff chroma
     /// residual was written at all and that component's DC block had one).
     pub dc_cbf: u8,
     /// Nonzero-coefficient count per luma 4x4 block (raster order), exactly
-    /// as the residual writer counts them: all 16 coefficients for I_NxN,
-    /// the 15 AC coefficients for I_16x16 (the DC lives in `dc_cbf`), 0 for
-    /// every block of an uncoded 8x8, 16 for I_PCM.
+    /// as the residual writer counts them: all 16 coefficients for `I_NxN`,
+    /// the 15 AC coefficients for `I_16x16` (the DC lives in `dc_cbf`), 0 for
+    /// every block of an uncoded 8x8, 16 for `I_PCM`.
     pub nz_luma: [u8; 16],
     /// The same for the chroma AC blocks, per component: raster over two
     /// columns and two (4:2:0) or four (4:2:2) rows; all zero when the
-    /// chroma cbp is below 2 (no AC coded), 16 for I_PCM.
+    /// chroma cbp is below 2 (no AC coded), 16 for `I_PCM`.
     pub nz_chroma: [[u8; 16]; 2],
     /// The macroblock was skipped (`P_Skip`): the `mb_skip_flag` context
     /// counts non-skipped neighbours, and the cbp contexts treat a skipped
     /// neighbour specially (luma condTermFlag 1, chroma 0).
     pub skip: bool,
-    /// The macroblock is intra (any I kind, I_PCM included): the ref_idx
+    /// The macroblock is intra (any I kind, `I_PCM` included): the `ref_idx`
     /// and mvd contexts count an intra neighbour as zero.
     pub intra: bool,
     /// Reference index into list 0 per 4x4 block (raster), as the
@@ -1341,7 +1343,7 @@ fn gate_nz_luma(cbp_luma: u8, nz: &[u8; 16]) -> [u8; 16] {
 /// (`parse_residual_luma_like_cabac`). The difference is invisible in
 /// every macroblock but one whose 8x8 has coefficients in some sub-scans
 /// and none in others — where a neighbour would read "no coefficients"
-/// from a block the decoder calls coded, and the coded_block_flag
+/// from a block the decoder calls coded, and the `coded_block_flag`
 /// contexts would part company.
 ///
 /// A 4x4-transformed macroblock passes through untouched.
@@ -1358,7 +1360,7 @@ fn spread8(transform_8x8: bool, nz: &[u8; 16]) -> [u8; 16] {
             (by8 + 1) * 4 + bx8,
             (by8 + 1) * 4 + bx8 + 1,
         ];
-        let total: u32 = idx.iter().map(|&i| nz[i] as u32).sum();
+        let total: u32 = idx.iter().map(|&i| u32::from(nz[i])).sum();
         let total = total.min(64) as u8;
         for i in idx {
             out[i] = total;
@@ -1367,7 +1369,7 @@ fn spread8(transform_8x8: bool, nz: &[u8; 16]) -> [u8; 16] {
     out
 }
 
-/// The chroma-DC coded_block_flags as the decoder will store them: the
+/// The chroma-DC `coded_block_flags` as the decoder will store them: the
 /// bits exist only when chroma residual was written at all.
 fn chroma_dc_cbf(cbp_chroma: u8, chroma_dc: &[[i16; 16]; 2]) -> u8 {
     let mut dc_cbf = 0u8;
@@ -1517,7 +1519,7 @@ impl WrittenMb {
         }
     }
 
-    /// An I_PCM macroblock: every count is stored as 16, which is how the
+    /// An `I_PCM` macroblock: every count is stored as 16, which is how the
     /// decoder's arrays spell it (and what makes every "is the neighbouring
     /// block coded?" question read yes).
     #[allow(dead_code)] // the picture loop being built is the caller
@@ -1643,7 +1645,7 @@ pub(crate) fn write_cbp_cabac(
     cbp: u8,
     chroma: bool,
 ) {
-    let cbp = cbp as u32;
+    let cbp = u32::from(cbp);
     for b8 in 0..4u32 {
         let (bx8, by8) = (b8 & 1, b8 >> 1);
         let cond = |dx: i32, dy: i32| -> u32 {
@@ -1655,7 +1657,7 @@ pub(crate) fn write_cbp_cabac(
                 // the 2x2 raster), which is exactly the bit the reader has
                 // decoded by this point.
                 let nb8 = (ny as u32) * 2 + nx as u32;
-                return if (cbp >> nb8) & 1 != 0 { 0 } else { 1 };
+                return u32::from((cbp >> nb8) & 1 == 0);
             }
             // The neighbouring macroblock's 8x8 adjacent to this one
             // (6.4.11.2): the left MB's right column, the above MB's
@@ -1672,7 +1674,7 @@ pub(crate) fn write_cbp_cabac(
             if m.skip {
                 return 1;
             }
-            if (m.cbp >> other_b8) & 1 != 0 { 0 } else { 1 }
+            u32::from((m.cbp >> other_b8) & 1 == 0)
         };
         let inc = cond(-1, 0) + 2 * cond(0, -1);
         e.encode_decision(&mut st.ctx[CTX_CBP_LUMA + inc as usize], (cbp >> b8) & 1);
@@ -1689,9 +1691,9 @@ pub(crate) fn write_cbp_cabac(
                     }
                     let ch = m.cbp >> 4;
                     if want_two {
-                        (ch == 2) as usize
+                        usize::from(ch == 2)
                     } else {
-                        (ch != 0) as usize
+                        usize::from(ch != 0)
                     }
                 }
                 None => 0,
@@ -1699,10 +1701,10 @@ pub(crate) fn write_cbp_cabac(
         };
         let ch = cbp >> 4;
         let inc = cond(left, false) + 2 * cond(above, false);
-        e.encode_decision(&mut st.ctx[CTX_CBP_CHROMA + inc], (ch != 0) as u32);
+        e.encode_decision(&mut st.ctx[CTX_CBP_CHROMA + inc], u32::from(ch != 0));
         if ch != 0 {
             let inc2 = cond(left, true) + 2 * cond(above, true) + 4;
-            e.encode_decision(&mut st.ctx[CTX_CBP_CHROMA + inc2], (ch == 2) as u32);
+            e.encode_decision(&mut st.ctx[CTX_CBP_CHROMA + inc2], u32::from(ch == 2));
         }
     }
 }
@@ -1711,7 +1713,7 @@ pub(crate) fn write_cbp_cabac(
 /// widest legal value (`-(26 + QpBdOffsetY / 2)`, 7.4.5) is `52 +
 /// QpBdOffsetY` bins long; past that the stream is broken.
 fn decode_qp_delta(c: &mut Cabac, st: &mut CabacState, bit_depth: u32) -> Result<i32> {
-    let inc = st.prev_qp_delta_nonzero as usize;
+    let inc = usize::from(st.prev_qp_delta_nonzero);
     if bin(c, st, CTX_MB_QP_DELTA + inc) == 0 {
         return Ok(0);
     }
@@ -1740,11 +1742,11 @@ fn decode_qp_delta(c: &mut Cabac, st: &mut CabacState, bit_depth: u32) -> Result
 /// (the stopping zero takes whichever context the next one-bin would
 /// have).
 ///
-/// Present iff the macroblock has residual (`cbp != 0` or I_16x16); the
+/// Present iff the macroblock has residual (`cbp != 0` or `I_16x16`); the
 /// caller writes it between the cbp and the residual — and *the caller
 /// maintains `st.prev_qp_delta_nonzero`*, exactly as [`parse_mb_cabac`]
 /// does around its reader: `qp_delta != 0` after a macroblock with
-/// residual, `false` after one without (I_PCM included). This function
+/// residual, `false` after one without (`I_PCM` included). This function
 /// only reads the flag, because its reader only reads it.
 ///
 /// `bit_depth` bounds the value as the reader bounds it: 7.4.5's range
@@ -1762,7 +1764,7 @@ pub(crate) fn write_mb_qp_delta_cabac(
         super::mb::qp_delta_range(bit_depth).contains(&qp_delta),
         "mb_qp_delta {qp_delta} outside 7.4.5's range at {bit_depth} bits"
     );
-    let inc = st.prev_qp_delta_nonzero as usize;
+    let inc = usize::from(st.prev_qp_delta_nonzero);
     if qp_delta == 0 {
         e.encode_decision(&mut st.ctx[CTX_MB_QP_DELTA + inc], 0);
         return;
@@ -1788,7 +1790,7 @@ fn decode_transform_8x8(
 ) -> bool {
     let cond = |a: Option<usize>| -> usize {
         match a {
-            Some(addr) => info.mbs[addr].transform_8x8 as usize,
+            Some(addr) => usize::from(info.mbs[addr].transform_8x8),
             None => 0,
         }
     };
@@ -1805,7 +1807,7 @@ fn decode_transform_8x8(
 /// unavailable. Unlike almost every other increment in this file it does
 /// *not* fall back to the current macroblock's intra-ness — the reader's
 /// `cond` returns 0 for `None` outright — so a writer that reused the
-/// coded_block_flag habit would be wrong on the top row and the left
+/// `coded_block_flag` habit would be wrong on the top row and the left
 /// column of every picture, which is exactly where nothing else is
 /// coded yet to notice.
 ///
@@ -1821,9 +1823,9 @@ pub(crate) fn write_transform_8x8_cabac(
     above: Option<&WrittenMb>,
     flag: bool,
 ) {
-    let cond = |m: Option<&WrittenMb>| -> usize { m.is_some_and(|m| m.transform_8x8) as usize };
+    let cond = |m: Option<&WrittenMb>| -> usize { usize::from(m.is_some_and(|m| m.transform_8x8)) };
     let inc = cond(left) + cond(above);
-    e.encode_decision(&mut st.ctx[CTX_TRANSFORM_8X8 + inc], flag as u32);
+    e.encode_decision(&mut st.ctx[CTX_TRANSFORM_8X8 + inc], u32::from(flag));
 }
 
 // ---------------------------------------------------------------------------
@@ -1867,30 +1869,30 @@ fn cbf_ctx_inc(
             if layer.cbp & (1 << b8) == 0 {
                 return 0;
             }
-            return (layer.nz[p][nblk] != 0) as usize;
+            return usize::from(layer.nz[p][nblk] != 0);
         }
         if !cat_8x8 {
             // A neighbouring macroblock's block, from the gathered counts:
             // skipped 0, I_PCM 16, an uncoded 8x8 0 — the count is the flag.
-            let side = if nx < 0 { 0 } else { 1 };
+            let side = usize::from(nx >= 0);
             if !nb.nz_avail[side] {
-                return cur_intra as usize;
+                return usize::from(cur_intra);
             }
             let v = if nx < 0 {
                 nb.nz_left[p][ny as usize]
             } else {
                 nb.nz_top[p][nx as usize]
             };
-            return (v != 0) as usize;
+            return usize::from(v != 0);
         }
         let Some((addr, nblk)) = nb.block(nx, ny) else {
-            return cur_intra as usize;
+            return usize::from(cur_intra);
         };
         let m = &info.mbs[addr];
         if cat_8x8 && !m.transform_8x8 && x264_old_444 {
             // Old x264 (before build 151) coded these as if the neighbour
             // were unavailable.
-            return cur_intra as usize;
+            return usize::from(cur_intra);
         }
         if m.kind == MbKind::IPcm {
             return 1;
@@ -1902,11 +1904,11 @@ fn cbf_ctx_inc(
         if m.cbp & (1 << b8) == 0 {
             return 0;
         }
-        (info.plane_nz(p, addr, nblk) != 0) as usize
+        usize::from(info.plane_nz(p, addr, nblk) != 0)
     };
     let cond_dc = |a: Option<usize>, bit: u8, needs_i16: bool| -> usize {
         match a {
-            None => cur_intra as usize,
+            None => usize::from(cur_intra),
             Some(addr) => {
                 let m = &info.mbs[addr];
                 if m.kind == MbKind::IPcm {
@@ -1927,20 +1929,20 @@ fn cbf_ctx_inc(
         // Chroma 2-column grid neighbours (2 rows for 4:2:0, 4 for 4:2:2).
         let (cx, cy) = ((blk % 2) as i32 + dx, (blk / 2) as i32 + dy);
         if cx >= 0 && cy >= 0 {
-            return (layer.chroma_nz[comp][(cy * 2 + cx) as usize] != 0) as usize;
+            return usize::from(layer.chroma_nz[comp][(cy * 2 + cx) as usize] != 0);
         }
         // A neighbouring macroblock's block, from the gathered counts
         // (skipped or without chroma AC 0, I_PCM 16).
-        let side = if cx < 0 { 0 } else { 1 };
+        let side = usize::from(cx >= 0);
         if !nb.nz_avail[side] {
-            return cur_intra as usize;
+            return usize::from(cur_intra);
         }
         let v = if cx < 0 {
             nb.nzc_left[comp][cy as usize]
         } else {
             nb.nzc_top[comp][cx as usize]
         };
-        (v != 0) as usize
+        usize::from(v != 0)
     };
     match cat {
         // Luma-style DC (Intra_16x16 of the plane): bit p of `dc_cbf`.
@@ -1968,13 +1970,13 @@ struct CurMbResidual {
     /// `transform_size_8x8_flag`: the luma-style planes are coded as four
     /// 8x8 blocks rather than sixteen 4x4 ones, which changes the block
     /// categories, the scan, and (outside 4:4:4) whether a
-    /// coded_block_flag exists at all.
+    /// `coded_block_flag` exists at all.
     transform_8x8: bool,
     /// `CodedBlockPatternLuma` (bits 0..=3).
     cbp_luma: u8,
     /// Nonzero counts per luma 4x4 (raster) *as the decoder will store
     /// them*: full counts for 4x4-coded blocks, AC counts for
-    /// Intra_16x16, and one 8x8's total on all four of its 4x4s under the
+    /// `Intra_16x16`, and one 8x8's total on all four of its 4x4s under the
     /// 8x8 transform ([`spread8`]). Owned rather than borrowed for
     /// exactly that reason — the decision's array is the other view.
     nz_luma: [u8; 16],
@@ -2008,7 +2010,7 @@ impl CurMbResidual {
 /// edge.
 ///
 /// The 8x8 categories (5 / 9 / 13) are only ever *coded* in 4:4:4 —
-/// elsewhere an 8x8 luma block's coded_block_flag is inferred 1 and the
+/// elsewhere an 8x8 luma block's `coded_block_flag` is inferred 1 and the
 /// caller passes no increment — and they ask a different question of a
 /// neighbouring macroblock: one that was transformed 4x4 contributes 0
 /// whatever its counts say, because there is no 8x8 transform block there
@@ -2027,7 +2029,7 @@ fn enc_cbf_ctx_inc(
     comp: usize,
     blk: usize,
 ) -> usize {
-    let cur_intra = cur.intra as usize;
+    let cur_intra = usize::from(cur.intra);
     let p = cat_plane(cat);
     let cat_8x8 = matches!(cat, 5 | 9 | 13);
     let cond_luma = |dx: i32, dy: i32| -> usize {
@@ -2038,7 +2040,7 @@ fn enc_cbf_ctx_inc(
             if cur.cbp_luma & (1 << b8) == 0 {
                 return 0;
             }
-            return (cur.nz_plane(p)[nblk] != 0) as usize;
+            return usize::from(cur.nz_plane(p)[nblk] != 0);
         }
         let (m, edge) = if nx < 0 {
             (left, ny as usize * 4 + 3) // the left MB's right column
@@ -2064,7 +2066,7 @@ fn enc_cbf_ctx_inc(
                 // The counts are already gated by the neighbour's coded
                 // block pattern (`gate_nz_luma`), which is the reader's
                 // `m.cbp & (1 << b8) == 0` test.
-                (nz[edge] != 0) as usize
+                usize::from(nz[edge] != 0)
             }
         }
     };
@@ -2089,7 +2091,7 @@ fn enc_cbf_ctx_inc(
     let cond_chroma_ac = |dx: i32, dy: i32| -> usize {
         let (cx, cy) = ((blk % 2) as i32 + dx, (blk / 2) as i32 + dy);
         if cx >= 0 && cy >= 0 {
-            return (cur.nz_chroma[comp][(cy * 2 + cx) as usize] != 0) as usize;
+            return usize::from(cur.nz_chroma[comp][(cy * 2 + cx) as usize] != 0);
         }
         let (m, edge) = if cx < 0 {
             (left, cy as usize * 2 + 1)
@@ -2098,7 +2100,7 @@ fn enc_cbf_ctx_inc(
         };
         match m {
             None => cur_intra,
-            Some(m) => (m.nz_chroma[comp][edge] != 0) as usize,
+            Some(m) => usize::from(m.nz_chroma[comp][edge] != 0),
         }
     };
     match cat {
@@ -2131,18 +2133,18 @@ fn plane_cbf_incs(
     let nz = cur.nz_plane(p);
     let own: [u8; 16] = std::array::from_fn(|blk| {
         let b8 = (blk / 8) * 2 + (blk % 4) / 2;
-        (cur.cbp_luma & (1 << b8) != 0 && nz[blk] != 0) as u8
+        u8::from(cur.cbp_luma & (1 << b8) != 0 && nz[blk] != 0)
     });
     let edge = |m: Option<&WrittenMb>, i: usize| -> u8 {
         match m {
-            None => cur.intra as u8,
+            None => u8::from(cur.intra),
             Some(m) => {
                 let nz = if p == 0 {
                     &m.nz_luma
                 } else {
                     &m.nz_chroma[p - 1]
                 };
-                (nz[i] != 0) as u8
+                u8::from(nz[i] != 0)
             }
         }
     };
@@ -2165,11 +2167,11 @@ fn chroma_ac_cbf_incs(
     rows: usize,
     comp: usize,
 ) -> [u8; 8] {
-    let own = |i: usize| (cur.nz_chroma[comp][i] != 0) as u8;
+    let own = |i: usize| u8::from(cur.nz_chroma[comp][i] != 0);
     let edge = |m: Option<&WrittenMb>, i: usize| -> u8 {
         match m {
-            None => cur.intra as u8,
-            Some(m) => (m.nz_chroma[comp][i] != 0) as u8,
+            None => u8::from(cur.intra),
+            Some(m) => u8::from(m.nz_chroma[comp][i] != 0),
         }
     };
     std::array::from_fn(|blk| {
@@ -2195,7 +2197,7 @@ fn chroma_ac_cbf_incs(
 /// `0..max_coeff` are written to `out[scan[start + pos]]` (`out` is the
 /// block in raster order, zero where nothing is written — the macroblock
 /// layer's reset guarantees it). Returns the number of nonzero
-/// coefficients. `cbf_inc` is `None` when coded_block_flag is not present
+/// coefficients. `cbf_inc` is `None` when `coded_block_flag` is not present
 /// (8x8 luma in non-4:4:4), else its ctxIdxInc.
 #[allow(clippy::too_many_arguments)]
 fn residual_block_cabac(
@@ -2221,7 +2223,7 @@ fn residual_block_cabac(
             return Ok(0);
         }
     }
-    let f = field as usize;
+    let f = usize::from(field);
     let (sig_base, last_base, abs_base) = (
         SIG_CTX_BASE[f][cat],
         LAST_CTX_BASE[f][cat],
@@ -2344,7 +2346,7 @@ pub(crate) trait Level: Copy {
     fn sig_mask(levels: &[Self], scan: &[u8], start: usize, n: usize) -> u64 {
         let mut m = 0u64;
         for (pos, &r) in scan[start..start + n].iter().enumerate() {
-            m |= ((levels[r as usize].get() != 0) as u64) << pos;
+            m |= u64::from(levels[r as usize].get() != 0) << pos;
         }
         m
     }
@@ -2360,7 +2362,7 @@ impl Level for i32 {
 impl Level for i16 {
     #[inline(always)]
     fn get(self) -> i32 {
-        self as i32
+        i32::from(self)
     }
     #[inline(always)]
     fn sig_mask(levels: &[i16], scan: &[u8], start: usize, n: usize) -> u64 {
@@ -2376,7 +2378,7 @@ impl Level for i16 {
         }
         let mut m = 0u64;
         for (pos, &r) in scan[start..start + n].iter().enumerate() {
-            m |= ((levels[r as usize] != 0) as u64) << pos;
+            m |= u64::from(levels[r as usize] != 0) << pos;
         }
         m
     }
@@ -2397,6 +2399,10 @@ fn sig_mask_simd() -> bool {
 #[cfg(target_arch = "aarch64")]
 #[inline(always)]
 unsafe fn nz_bytes16(p: *const i16) -> std::arch::aarch64::uint8x16_t {
+    #[allow(
+        clippy::wildcard_imports,
+        reason = "SIMD intrinsics are used by name throughout"
+    )]
     use std::arch::aarch64::*;
     unsafe {
         let (a, b) = (vld1q_s16(p), vld1q_s16(p.add(8)));
@@ -2408,11 +2414,15 @@ unsafe fn nz_bytes16(p: *const i16) -> std::arch::aarch64::uint8x16_t {
 #[cfg(target_arch = "aarch64")]
 #[inline(always)]
 unsafe fn bytes_to_bits16(v: std::arch::aarch64::uint8x16_t) -> u64 {
+    #[allow(
+        clippy::wildcard_imports,
+        reason = "SIMD intrinsics are used by name throughout"
+    )]
     use std::arch::aarch64::*;
     unsafe {
         const W: [u8; 16] = [1, 2, 4, 8, 16, 32, 64, 128, 1, 2, 4, 8, 16, 32, 64, 128];
         let m = vandq_u8(v, vld1q_u8(W.as_ptr()));
-        (vaddv_u8(vget_low_u8(m)) as u64) | ((vaddv_u8(vget_high_u8(m)) as u64) << 8)
+        u64::from(vaddv_u8(vget_low_u8(m))) | (u64::from(vaddv_u8(vget_high_u8(m))) << 8)
     }
 }
 
@@ -2423,6 +2433,10 @@ unsafe fn bytes_to_bits16(v: std::arch::aarch64::uint8x16_t) -> u64 {
 #[cfg(target_arch = "aarch64")]
 #[target_feature(enable = "neon")]
 unsafe fn sig_mask16_neon(levels: &[i16], scan: &[u8], start: usize) -> u64 {
+    #[allow(
+        clippy::wildcard_imports,
+        reason = "SIMD intrinsics are used by name throughout"
+    )]
     use std::arch::aarch64::*;
     unsafe {
         let idx = vld1q_u8(scan.as_ptr());
@@ -2442,6 +2456,10 @@ unsafe fn sig_mask16_neon(levels: &[i16], scan: &[u8], start: usize) -> u64 {
 #[cfg(target_arch = "aarch64")]
 #[target_feature(enable = "neon")]
 unsafe fn sig_mask64_neon(levels: &[i16], scan: &[u8]) -> u64 {
+    #[allow(
+        clippy::wildcard_imports,
+        reason = "SIMD intrinsics are used by name throughout"
+    )]
     use std::arch::aarch64::*;
     unsafe {
         let p = levels.as_ptr();
@@ -2484,6 +2502,8 @@ pub(crate) fn write_residual_block_cabac<E: BinEnc, L: Level>(
     start: usize,
     max_coeff: usize,
 ) -> usize {
+    const M: usize = NUM_CTX - 1;
+
     // The significant scan positions as one mask, found without a branch
     // or a loop per coefficient where the CPU has the vectors: a block is
     // mostly zeros in an unpredictable pattern, and this runs for every
@@ -2494,7 +2514,6 @@ pub(crate) fn write_residual_block_cabac<E: BinEnc, L: Level>(
     // Every context index below is under NUM_CTX by construction; the
     // mask says so to the compiler, which otherwise checks each bin.
     let ctx = &mut st.ctx;
-    const M: usize = NUM_CTX - 1;
     // The coder's per-bin state by value for the block, so the bins below
     // keep it in registers rather than in the coder.
     let (mut c, out) = e.split();
@@ -2503,7 +2522,7 @@ pub(crate) fn write_residual_block_cabac<E: BinEnc, L: Level>(
         c.decision(
             out,
             &mut ctx[(CBF_CTX_BASE[cat] + inc) & M],
-            (n_sig != 0) as u32,
+            u32::from(n_sig != 0),
         );
         if n_sig == 0 {
             e.join(c);
@@ -2523,7 +2542,7 @@ pub(crate) fn write_residual_block_cabac<E: BinEnc, L: Level>(
         }
     }
 
-    let f = field as usize;
+    let f = usize::from(field);
     let (sig_base, last_base, abs_base) = (
         SIG_CTX_BASE[f][cat],
         LAST_CTX_BASE[f][cat],
@@ -2557,7 +2576,7 @@ pub(crate) fn write_residual_block_cabac<E: BinEnc, L: Level>(
         let end = if top == last { last } else { top + 1 };
         // Every position its own pair of contexts (the 4x4-class blocks):
         // all of them priced at once, where the coder can.
-        let distinct = max_coeff <= 16 && core::ptr::eq(sig_off, &IDENTITY_OFF[..]);
+        let distinct = max_coeff <= 16 && core::ptr::eq(sig_off, &raw const IDENTITY_OFF[..]);
         if distinct {
             c.sig_map_distinct(out, ctx, sig_base, last_base, mask, top, end);
         }
@@ -2586,7 +2605,7 @@ pub(crate) fn write_residual_block_cabac<E: BinEnc, L: Level>(
             c.decision(
                 out,
                 &mut ctx[(last_base + last_off[p] as usize) & M],
-                (p == top) as u32,
+                u32::from(p == top),
             );
         }
     } else {
@@ -2606,7 +2625,7 @@ pub(crate) fn write_residual_block_cabac<E: BinEnc, L: Level>(
             c.decision(
                 out,
                 &mut ctx[(last_base + last_off[p] as usize) & M],
-                (rest == 0) as u32,
+                u32::from(rest == 0),
             );
             i = p + 1;
         }
@@ -2676,7 +2695,7 @@ pub(crate) fn write_residual_block_cabac<E: BinEnc, L: Level>(
         } else {
             num_gt1 += 1;
         }
-        c.bypass(out, (level < 0) as u32);
+        c.bypass(out, u32::from(level < 0));
     }
     e.join(c);
     n_sig
@@ -2685,13 +2704,13 @@ pub(crate) fn write_residual_block_cabac<E: BinEnc, L: Level>(
 /// The significance-map context increment for a coefficient of a 4x4-class
 /// block: its scan position.
 static IDENTITY_OFF: [u8; 16] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
-/// The same for 4:2:2 chroma DC (eight coefficients, NumC8x8 = 2):
+/// The same for 4:2:2 chroma DC (eight coefficients, `NumC8x8` = 2):
 /// `Min(i / 2, 2)`.
 static CHROMA_DC_422_SIG_OFF: [u8; 8] = [0, 0, 1, 1, 2, 2, 2, 2];
 
 /// `residual_luma()` (7.3.5.3.1) for CABAC, for colour plane `p`: the luma
 /// plane, or Cb / Cr in 4:4:4 (coded like luma with their own categories,
-/// and with a coded_block_flag on the 8x8 blocks too).
+/// and with a `coded_block_flag` on the 8x8 blocks too).
 fn parse_residual_luma_like_cabac(
     c: &mut Cabac,
     st: &mut CabacState,
@@ -2888,9 +2907,9 @@ fn parse_residual_cabac(
 /// planes and the 8x8 categories have no writer yet).
 ///
 /// The caller writes this *after* `mb_qp_delta`, and only when the
-/// macroblock has residual at all (`cbp != 0` or I_16x16), matching
+/// macroblock has residual at all (`cbp != 0` or `I_16x16`), matching
 /// [`parse_mb_cabac`]. `left` / `above` are the neighbouring macroblocks'
-/// [`WrittenMb`] state for the coded_block_flag contexts. `field` selects
+/// [`WrittenMb`] state for the `coded_block_flag` contexts. `field` selects
 /// the field scans and context tables — the current encoder is frame-only
 /// and passes false.
 #[allow(dead_code)] // the picture loop being built is the caller
@@ -2931,7 +2950,7 @@ pub(crate) fn write_intra_residual_cabac(
 /// Write the residual of one `P_L0_16x16` macroblock: the same inverse of
 /// [`parse_residual_cabac`], through the same shared walk — inter differs
 /// only in having no DC split (each 4x4 block keeps its DC at position 0)
-/// and in the coded_block_flag context selection (an unavailable
+/// and in the `coded_block_flag` context selection (an unavailable
 /// neighbour's condTermFlag is 0 for an inter macroblock, 1 for intra).
 /// Written after `mb_qp_delta`, which for inter is present iff `cbp != 0`.
 #[allow(dead_code)] // the picture loop being built is the caller
@@ -3056,7 +3075,7 @@ fn quad_total(nz: &[u8; 16], blk8: usize) -> usize {
 /// One luma-like plane's residual bins — the DC block for `Intra_16x16`,
 /// then the coded 8x8s' blocks, which are four 4x4s or one 8x8 by the
 /// macroblock's `transform_size_8x8_flag` — with plane `p`'s own
-/// categories ([`PLANE_CATS`]) and coded_block_flag contexts. Luma is
+/// categories ([`PLANE_CATS`]) and `coded_block_flag` contexts. Luma is
 /// plane 0; in 4:4:4 Cb and Cr are planes 1 and 2 coded the same way,
 /// gated by the *same* luma coded-block-pattern bits, exactly as
 /// `parse_residual_luma_like_cabac` reads them.
@@ -3187,8 +3206,8 @@ fn write_plane_residual_cabac(
 /// [`write_inter_residual_cabac`] — one body, because the reader it
 /// inverts ([`parse_residual_cabac`]) likewise serves both and two copies
 /// of the walk could drift apart invisibly. `luma_dc` is `Some` exactly
-/// for Intra_16x16: its DC block is written first, unconditionally (the
-/// coded_block_flag may be zero), and the 4x4 blocks become
+/// for `Intra_16x16`: its DC block is written first, unconditionally (the
+/// `coded_block_flag` may be zero), and the 4x4 blocks become
 /// 15-coefficient AC; every other shape's blocks carry all 16
 /// coefficients with the DC in place. Then, when the chroma cbp is
 /// nonzero, both components' chroma DC; at chroma cbp 2, every chroma AC
@@ -3314,7 +3333,7 @@ fn write_residual_walk_cabac(
 
 /// Parse one CABAC macroblock (after `mb_skip_flag` was 0), including the
 /// residual. `frame_motion` is the current picture's motion so far (for the
-/// ref_idx contexts of neighbours in other macroblocks).
+/// `ref_idx` contexts of neighbours in other macroblocks).
 pub fn parse_mb_cabac(
     c: &mut Cabac,
     st: &mut CabacState,
@@ -3637,7 +3656,7 @@ mod residual_round_trip {
         ];
         for trial in 0..3000 {
             let mut lv = [0i16; 64];
-            for v in lv.iter_mut() {
+            for v in &mut lv {
                 seed = seed
                     .wrapping_mul(6364136223846793005)
                     .wrapping_add(1442695040888963407);
@@ -3650,7 +3669,7 @@ mod residual_round_trip {
                 let want = scan[start..start + n]
                     .iter()
                     .enumerate()
-                    .fold(0u64, |m, (p, &r)| m | (((lv[r as usize] != 0) as u64) << p));
+                    .fold(0u64, |m, (p, &r)| m | (u64::from(lv[r as usize] != 0) << p));
                 let lv = if n == 64 { &lv[..] } else { &lv[..16] };
                 assert_eq!(
                     <i16 as Level>::sig_mask(lv, scan, start, n),
@@ -4443,13 +4462,13 @@ mod mb_round_trip {
     }
 
     /// What the writer-side picture loop keeps per macroblock beyond
-    /// [`WrittenMb`]: the two context facts the mb_type and chroma-mode
+    /// [`WrittenMb`]: the two context facts the `mb_type` and chroma-mode
     /// writers take as arguments.
     struct Coded {
         nb: WrittenMb,
-        /// `mb_type != I_NxN` (mb_type's first-bin ctxIdxInc counts these).
+        /// `mb_type != I_NxN` (`mb_type`'s first-bin ctxIdxInc counts these).
         not_nxn: bool,
-        /// Intra, not I_PCM, `intra_chroma_pred_mode != 0`.
+        /// Intra, not `I_PCM`, `intra_chroma_pred_mode != 0`.
         chroma_nonzero: bool,
     }
 
@@ -4461,7 +4480,7 @@ mod mb_round_trip {
     }
 
     /// Write one intra macroblock in the syntax order [`parse_mb_cabac`]
-    /// reads it: mb_type, prediction modes, cbp (I_NxN only), mb_qp_delta
+    /// reads it: `mb_type`, prediction modes, cbp (`I_NxN` only), `mb_qp_delta`
     /// and residual when there is residual — the reference for the picture
     /// loop this module's writers will be wired into.
     #[allow(clippy::too_many_arguments)]
@@ -4475,7 +4494,8 @@ mod mb_round_trip {
         field: bool,
         t8x8: bool,
     ) {
-        let inc = left.map_or(0, |m| m.not_nxn as usize) + above.map_or(0, |m| m.not_nxn as usize);
+        let inc = left.map_or(0, |m| usize::from(m.not_nxn))
+            + above.map_or(0, |m| usize::from(m.not_nxn));
         write_mb_type_i_cabac(e, st, inc, intra_mb_type_code(d));
         write_intra_mb_body(e, st, d, left, above, cfi, field, t8x8);
     }
@@ -4518,7 +4538,7 @@ mod mb_round_trip {
         }
         let has_residual = d.kind == IntraKind::I16x16 || d.cbp_luma != 0 || d.cbp_chroma != 0;
         if has_residual {
-            write_mb_qp_delta_cabac(e, st, d.qp_delta as i32, 8);
+            write_mb_qp_delta_cabac(e, st, i32::from(d.qp_delta), 8);
             st.prev_qp_delta_nonzero = d.qp_delta != 0;
             write_intra_residual_cabac(e, st, field, cfi, d, lnb, anb);
         } else {
@@ -4527,8 +4547,8 @@ mod mb_round_trip {
     }
 
     /// One coded (non-skipped) `P_L0_16x16` macroblock in
-    /// [`parse_mb_cabac`]'s order: mb_type, ref_idx when the list is
-    /// longer than one, mvd, cbp, then qp_delta and residual when cbp is
+    /// [`parse_mb_cabac`]'s order: `mb_type`, `ref_idx` when the list is
+    /// longer than one, mvd, cbp, then `qp_delta` and residual when cbp is
     /// nonzero — the reference for the picture loop this will be wired
     /// into.
     #[allow(clippy::too_many_arguments)]
@@ -4588,7 +4608,7 @@ mod mb_round_trip {
             write_transform_8x8_cabac(e, st, lnb, anb, d.transform_8x8);
         }
         if d.cbp_luma != 0 || d.cbp_chroma != 0 {
-            write_mb_qp_delta_cabac(e, st, d.qp_delta as i32, 8);
+            write_mb_qp_delta_cabac(e, st, i32::from(d.qp_delta), 8);
             st.prev_qp_delta_nonzero = d.qp_delta != 0;
             write_inter_residual_cabac(e, st, field, cfi, d, lnb, anb);
         } else {
@@ -4596,7 +4616,7 @@ mod mb_round_trip {
         }
     }
 
-    /// [`parse_mb_cabac`] mirrored — the intra path and the P_L0_16x16
+    /// [`parse_mb_cabac`] mirrored — the intra path and the `P_L0_16x16`
     /// walk — with `dq = None` (raw levels), returning the (prev, rem)
     /// syntax recovered per 4x4 block: with the predicted mode in hand the
     /// map mode -> (prev, rem) is bijective, so comparing recovered syntax
@@ -4905,13 +4925,18 @@ mod mb_round_trip {
         let has_residual = d.kind == IntraKind::I16x16 || d.cbp_luma != 0 || d.cbp_chroma != 0;
         assert_eq!(
             layer.qp_delta,
-            if has_residual { d.qp_delta as i32 } else { 0 },
+            if has_residual {
+                i32::from(d.qp_delta)
+            } else {
+                0
+            },
             "mb {addr} qp_delta"
         );
         if d.kind == IntraKind::I16x16 {
             for i in 0..16 {
                 assert_eq!(
-                    layer.dc[0][i], d.luma_dc[i] as i32,
+                    layer.dc[0][i],
+                    i32::from(d.luma_dc[i]),
                     "mb {addr} luma DC coeff {i}"
                 );
             }
@@ -4924,7 +4949,7 @@ mod mb_round_trip {
             for i in 0..256 {
                 assert_eq!(
                     layer.coef[plane][i],
-                    levels.as_flattened()[i] as i32,
+                    i32::from(levels.as_flattened()[i]),
                     "mb {addr} {label} coeff {i}"
                 );
             }
@@ -4952,7 +4977,7 @@ mod mb_round_trip {
                     for i in 0..16 {
                         assert_eq!(
                             layer.dc[1 + comp][i],
-                            d.chroma_dc[comp][i] as i32,
+                            i32::from(d.chroma_dc[comp][i]),
                             "mb {addr} plane {comp} DC coeff {i}"
                         );
                     }
@@ -4966,14 +4991,16 @@ mod mb_round_trip {
             for comp in 0..2 {
                 for i in 0..n_dc {
                     assert_eq!(
-                        layer.chroma_dc[comp][i], d.chroma_dc[comp][i] as i32,
+                        layer.chroma_dc[comp][i],
+                        i32::from(d.chroma_dc[comp][i]),
                         "mb {addr} chroma {comp} DC coeff {i}"
                     );
                 }
                 for blk in 0..2 * rows {
                     for k in 0..16 {
                         assert_eq!(
-                            layer.chroma_ac[comp][blk][k], d.chroma_ac[comp][blk][k] as i32,
+                            layer.chroma_ac[comp][blk][k],
+                            i32::from(d.chroma_ac[comp][blk][k]),
                             "mb {addr} chroma {comp} AC block {blk} coeff {k}"
                         );
                     }
@@ -5065,7 +5092,11 @@ mod mb_round_trip {
         let has_residual = d.cbp_luma != 0 || d.cbp_chroma != 0;
         assert_eq!(
             layer.qp_delta,
-            if has_residual { d.qp_delta as i32 } else { 0 },
+            if has_residual {
+                i32::from(d.qp_delta)
+            } else {
+                0
+            },
             "mb {addr} qp_delta"
         );
         // As in `check_mb`: the storage means two different things by
@@ -5075,7 +5106,7 @@ mod mb_round_trip {
             for i in 0..256 {
                 assert_eq!(
                     layer.coef[plane][i],
-                    levels.as_flattened()[i] as i32,
+                    i32::from(levels.as_flattened()[i]),
                     "mb {addr} inter {label} coeff {i}"
                 );
             }
@@ -5101,14 +5132,16 @@ mod mb_round_trip {
             for comp in 0..2 {
                 for i in 0..n_dc {
                     assert_eq!(
-                        layer.chroma_dc[comp][i], d.chroma_dc[comp][i] as i32,
+                        layer.chroma_dc[comp][i],
+                        i32::from(d.chroma_dc[comp][i]),
                         "mb {addr} chroma {comp} DC coeff {i}"
                     );
                 }
                 for blk in 0..2 * rows {
                     for k in 0..16 {
                         assert_eq!(
-                            layer.chroma_ac[comp][blk][k], d.chroma_ac[comp][blk][k] as i32,
+                            layer.chroma_ac[comp][blk][k],
+                            i32::from(d.chroma_ac[comp][blk][k]),
                             "mb {addr} chroma {comp} AC block {blk} coeff {k}"
                         );
                     }
@@ -5235,7 +5268,7 @@ mod mb_round_trip {
                             chroma_nonzero: d.chroma_mode != 0,
                         });
                         i += 1;
-                        e.encode_terminate((i == total) as u32);
+                        e.encode_terminate(u32::from(i == total));
                         if i == total {
                             break;
                         }
@@ -5270,7 +5303,7 @@ mod mb_round_trip {
                             chroma_nonzero: false,
                         });
                         i += 1;
-                        e.encode_terminate((i == total) as u32);
+                        e.encode_terminate(u32::from(i == total));
                         if i == total {
                             break;
                         }
@@ -5279,8 +5312,8 @@ mod mb_round_trip {
                         if p_slice {
                             write_mb_type_p_cabac(&mut e, &mut enc_st, 5 + MB_TYPE_I_PCM);
                         } else {
-                            let inc = left.map_or(0, |m| m.not_nxn as usize)
-                                + above.map_or(0, |m| m.not_nxn as usize);
+                            let inc = left.map_or(0, |m| usize::from(m.not_nxn))
+                                + above.map_or(0, |m| usize::from(m.not_nxn));
                             write_mb_type_i_cabac(&mut e, &mut enc_st, inc, MB_TYPE_I_PCM);
                         }
                         enc_st.prev_qp_delta_nonzero = false;
@@ -5298,7 +5331,7 @@ mod mb_round_trip {
             if let Some(samples) = pcm {
                 w.align_zero(); // pcm_alignment_zero_bit
                 for &s in samples {
-                    w.bits(8, s as u32);
+                    w.bits(8, u32::from(s));
                 }
                 open_terminate = true;
                 if i == total {
@@ -5419,7 +5452,7 @@ mod mb_round_trip {
     /// Every B `mb_type` — Table 7-14's whole numbering, 0..=22, plus the
     /// intra tree behind the B prefix at 23+ — against every first-bin
     /// increment the neighbour rule can produce, decoded by
-    /// [`decode_mb_type`] over real neighbour configurations. (I_PCM in a
+    /// [`decode_mb_type`] over real neighbour configurations. (`I_PCM` in a
     /// B slice has no producer — the intra fallback never chooses PCM —
     /// and stays untested here.)
     #[test]
@@ -5567,9 +5600,9 @@ mod mb_round_trip {
         }
     }
 
-    /// I_16x16 over every (prediction mode, chroma cbp, luma cbp) — the
-    /// whole `mb_type` space — with qp_delta of each sign, luma DC blocks
-    /// that are sometimes empty (a coded_block_flag of 0), and AC blocks
+    /// `I_16x16` over every (prediction mode, chroma cbp, luma cbp) — the
+    /// whole `mb_type` space — with `qp_delta` of each sign, luma DC blocks
+    /// that are sometimes empty (a `coded_block_flag` of 0), and AC blocks
     /// holding runs of ±1.
     #[test]
     fn i16x16_sweep_round_trips() {
@@ -5598,7 +5631,7 @@ mod mb_round_trip {
                             let mut b = [0i16; 16];
                             if r % 3 != 0 {
                                 let n = 1 + r % 6;
-                                for (k, slot) in b[1..1 + n].iter_mut().enumerate() {
+                                for (k, slot) in b[1..=n].iter_mut().enumerate() {
                                     *slot = if k % 2 == 0 { -1 } else { 1 };
                                 }
                                 d.nz_luma[r] = n as u8;
@@ -5686,10 +5719,10 @@ mod mb_round_trip {
         round_trip_slice(&mbs, n, 1, false, 26, false, 0, false);
     }
 
-    /// Whole synthetic slices over a macroblock grid: mixed I_4x4 /
-    /// I_16x16 / I_PCM, every chroma format the writer covers, frame and
-    /// field coding — so every neighbour-dependent context (mb_type,
-    /// chroma mode, cbp, every coded_block_flag category) is derived from
+    /// Whole synthetic slices over a macroblock grid: mixed `I_4x4` /
+    /// `I_16x16` / `I_PCM`, every chroma format the writer covers, frame and
+    /// field coding — so every neighbour-dependent context (`mb_type`,
+    /// chroma mode, cbp, every `coded_block_flag` category) is derived from
     /// real written neighbours on both sides.
     #[test]
     fn grids_round_trip() {
@@ -5734,14 +5767,14 @@ mod mb_round_trip {
 
     /// The same grids with the 8x8 transform on offer, over every chroma
     /// format including 4:4:4 — where the two chroma planes are coded
-    /// luma-style and the 8x8 blocks carry a coded_block_flag of their
+    /// luma-style and the 8x8 blocks carry a `coded_block_flag` of their
     /// own (categories 5 / 9 / 13), which is the only place those
     /// contexts are ever exercised.
     ///
     /// The mixture matters more than the count: a slice of macroblocks
     /// that all chose the same transform size would never exercise the
     /// `transform_size_8x8_flag` context increment, which counts
-    /// *neighbours whose flag was set*, nor the 8x8 coded_block_flag's
+    /// *neighbours whose flag was set*, nor the 8x8 `coded_block_flag`'s
     /// rule that a neighbour transformed 4x4 contributes zero however
     /// many coefficients it has. So the synthesiser mixes all three
     /// intra kinds and the harness compares the full context array at the
@@ -5875,7 +5908,7 @@ mod mb_round_trip {
 
     /// Every P-slice `mb_type` the writer spells, decoded by
     /// [`decode_mb_type`] over a P-slice context: the inter shapes and the
-    /// intra tree behind the P prefix, I_PCM (30, which flushes) included.
+    /// intra tree behind the P prefix, `I_PCM` (30, which flushes) included.
     #[test]
     fn p_mb_type_round_trips() {
         for t in [0u32, 1, 2, 5, 6, 10, 17, 22, 29, 30] {
@@ -5924,7 +5957,7 @@ mod mb_round_trip {
                         false,
                     )
                 };
-                let (lw, aw) = (mk(l_on as i8), mk(a_on as i8));
+                let (lw, aw) = (mk(i8::from(l_on)), mk(i8::from(a_on)));
                 let mut w = BitWriter::new();
                 let mut enc_st = CabacState::new(SliceType::P, 0, 28);
                 {
@@ -5944,7 +5977,7 @@ mod mb_round_trip {
                     info.mbs[a].kind = MbKind::Inter16x16;
                     info.mbs[a].decoded = true;
                     let bm = BlockMotion {
-                        ref_idx: on as i8,
+                        ref_idx: i8::from(on),
                         ..BlockMotion::default()
                     };
                     fm[0][a * 16..a * 16 + 16].fill(bm);
@@ -5996,7 +6029,7 @@ mod mb_round_trip {
         for (i, &s) in sums.iter().enumerate() {
             for &v in &vals {
                 let got = decode_mvd_component(&mut c, &mut dec_st, s, 0, i % 2).unwrap();
-                assert_eq!(got as i32, v, "sum={s}");
+                assert_eq!(i32::from(got), v, "sum={s}");
             }
         }
         assert_eq!(c.terminate(), 1);
@@ -6005,10 +6038,10 @@ mod mb_round_trip {
     }
 
     /// Whole synthetic P slices: skip runs, `P_L0_16x16` with residual and
-    /// mvds spanning the escape, intra-in-P, and one I_PCM through the
-    /// P-slice spelling — with and without a coded ref_idx, 4:2:0 and
+    /// mvds spanning the escape, intra-in-P, and one `I_PCM` through the
+    /// P-slice spelling — with and without a coded `ref_idx`, 4:2:0 and
     /// 4:2:2 — so every neighbour-dependent context (skip, cbp,
-    /// coded_block_flag, mvd sums, refIdxZeroFlag) is derived from real
+    /// `coded_block_flag`, mvd sums, refIdxZeroFlag) is derived from real
     /// written neighbours on both sides.
     #[test]
     fn p_grids_round_trip() {

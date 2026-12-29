@@ -47,12 +47,12 @@ struct SliceJob<S: Sample> {
     pps: Arc<Pps>,
     dequant: Arc<Dequant>,
     /// The stream was made by x264 before build 151 (its user-data SEI
-    /// says so): its 4:4:4 CABAC 8x8 coded_block_flag contexts followed a
+    /// says so): its 4:4:4 CABAC 8x8 `coded_block_flag` contexts followed a
     /// bug, reproduced on decode like libavcodec does.
     x264_old_444: bool,
     /// RefPicList0/1 (grey stand-ins already substituted).
     refs: [Vec<RefEntry<S>>; 2],
-    /// RefPicList1[0] for direct prediction.
+    /// `RefPicList1[0]` for direct prediction.
     col: Option<RefEntry<S>>,
     /// The picture's slice-group map when the PPS has more than one slice
     /// group (FMO): the slice walks `next` instead of `addr + 1`.
@@ -141,6 +141,10 @@ fn shown_as<S: Sample>(frame: &SharedFrame<S>, crop: (u32, u32, u32, u32)) -> Op
 impl<S: Sample> PictureDecoder<S> {
     /// Whether a device makes the samples.
     #[inline]
+    #[cfg_attr(
+        not(feature = "gpu"),
+        allow(clippy::unused_self, reason = "only a device is asked")
+    )]
     fn on_device(&self) -> bool {
         #[cfg(feature = "gpu")]
         return self.gpu.is_some();
@@ -366,6 +370,10 @@ impl<S: Sample> PictureDecoder<S> {
         // (A function rather than a closure so the ~200-byte result is
         // built in place instead of copied out of a non-inlined closure.)
         #[inline(always)]
+        #[allow(
+            clippy::items_after_statements,
+            reason = "it belongs beside the loop that calls it"
+        )]
         fn derive_neighbours(
             nb: &mut MbNeighbours,
             info: &PicInfo,
@@ -551,11 +559,9 @@ impl<S: Sample> PictureDecoder<S> {
                 }
             }
         } else {
-            let mut r = BitReader::new(&rbsp);
-            r.skip(hdr.data_bit_offset as u32);
             // Partitions B and C (a missing one reads as empty: its
             // category had nothing to carry, 8.2.3).
-            fn reader(q: &Option<(Vec<u8>, u64)>) -> BitReader<'_> {
+            fn reader(q: Option<&(Vec<u8>, u64)>) -> BitReader<'_> {
                 match q {
                     Some((d, at)) => {
                         let mut r = BitReader::new(d);
@@ -565,7 +571,12 @@ impl<S: Sample> PictureDecoder<S> {
                     None => BitReader::new(&[]),
                 }
             }
-            let mut parts = partitions.as_ref().map(|p| [reader(&p[0]), reader(&p[1])]);
+
+            let mut r = BitReader::new(&rbsp);
+            r.skip(hdr.data_bit_offset as u32);
+            let mut parts = partitions
+                .as_ref()
+                .map(|p| [reader(p[0].as_ref()), reader(p[1].as_ref())]);
             // MBAFF: whether the coded macroblock's pair flag was already
             // read (at the skipped top macroblock before it).
             let mut field_read = false;
@@ -730,7 +741,7 @@ impl<S: Sample> PictureDecoder<S> {
         if let Some(info) = self.info.take() {
             self.infos.give(info);
         }
-        for pi in self.plane_infos.iter_mut() {
+        for pi in &mut self.plane_infos {
             if let Some(info) = pi.take() {
                 self.infos.give(info);
             }
@@ -762,10 +773,8 @@ pub(crate) fn infer_mb_field(info: &PicInfo, sa: usize, slice: u16) -> bool {
     let ok = |t: usize| info.mbs[t].decoded && info.mbs[t].slice == slice;
     if x > 0 && ok((2 * pr) * mbw + x - 1) {
         info.mbs[(2 * pr) * mbw + x - 1].field
-    } else if pr > 0 && ok((2 * pr - 2) * mbw + x) {
-        info.mbs[(2 * pr - 2) * mbw + x].field
     } else {
-        false
+        pr > 0 && ok((2 * pr - 2) * mbw + x) && info.mbs[(2 * pr - 2) * mbw + x].field
     }
 }
 
@@ -1021,6 +1030,10 @@ impl<S: Sample> H264DecoderImpl<S> {
     }
 
     /// Hands a picture out.
+    #[cfg_attr(
+        not(feature = "gpu"),
+        allow(clippy::unnecessary_wraps, reason = "only a device can fail here")
+    )]
     fn emit(&self, p: PendingOutput<S>) -> Option<Picture> {
         #[cfg(feature = "gpu")]
         if let Some(g) = &self.gpu {
@@ -1085,17 +1098,14 @@ impl<S: Sample> H264DecoderImpl<S> {
                 return Ok(Some(c.map.clone()));
             }
         }
-        let map = match &pps.slice_groups {
-            Some(sg) => {
-                super::fmo::build(sg, sps, hdr.field_pic, mbaff, hdr.slice_group_change_cycle)?
-            }
-            None => {
-                let total = (sps.pic_width_in_mbs * sps.frame_height_in_mbs()
-                    / if hdr.field_pic { 2 } else { 1 }) as usize;
-                SliceGroupMap {
-                    next: (1..=total as u32).collect(),
-                    group: vec![0; total],
-                }
+        let map = if let Some(sg) = &pps.slice_groups {
+            super::fmo::build(sg, sps, hdr.field_pic, mbaff, hdr.slice_group_change_cycle)?
+        } else {
+            let total = (sps.pic_width_in_mbs * sps.frame_height_in_mbs()
+                / if hdr.field_pic { 2 } else { 1 }) as usize;
+            SliceGroupMap {
+                next: (1..=total as u32).collect(),
+                group: vec![0; total],
             }
         };
         let map = Arc::new(map);
@@ -1193,7 +1203,6 @@ impl<S: Sample> H264DecoderImpl<S> {
                 self.warnings.fetch_add(1, Ordering::Relaxed);
                 Ok(())
             }
-            20 | 21 => Ok(()),
             _ => Ok(()),
         }
     }
@@ -1262,7 +1271,7 @@ impl<S: Sample> H264DecoderImpl<S> {
             self.finish_picture()?;
         }
         if let Some(of) = self.open_field.take() {
-            self.close_unpaired(of);
+            self.close_unpaired(&of);
         }
         self.dpb.flush_output();
         #[cfg(feature = "gpu")]
@@ -1277,7 +1286,7 @@ impl<S: Sample> H264DecoderImpl<S> {
 
     /// A first field never got its second: give the frame a second field
     /// (a copy of the first) once the first is decoded, and let it be output.
-    fn close_unpaired(&mut self, of: OpenField<S>) {
+    fn close_unpaired(&mut self, of: &OpenField<S>) {
         self.warnings.fetch_add(1, Ordering::Relaxed);
         let frame = of.frame.clone();
         let present = of.parity as usize;
@@ -1583,17 +1592,16 @@ impl<S: Sample> H264DecoderImpl<S> {
             };
             for l in 0..2 {
                 for &e in &rl.lists[l] {
-                    match entry(&self.dpb, e) {
-                        Some(r) => refs[l].push(r),
-                        None => {
-                            self.warnings.fetch_add(1, Ordering::Relaxed);
-                            refs[l].push(RefEntry {
-                                frame: grey.clone(),
-                                poc: i32::MIN / 2,
-                                long_term: false,
-                                parity: cur_parity,
-                            });
-                        }
+                    if let Some(r) = entry(&self.dpb, e) {
+                        refs[l].push(r);
+                    } else {
+                        self.warnings.fetch_add(1, Ordering::Relaxed);
+                        refs[l].push(RefEntry {
+                            frame: grey.clone(),
+                            poc: i32::MIN / 2,
+                            long_term: false,
+                            parity: cur_parity,
+                        });
                     }
                 }
             }
@@ -1618,9 +1626,9 @@ impl<S: Sample> H264DecoderImpl<S> {
             rbsp,
             pps,
             dequant,
+            x264_old_444,
             refs,
             col,
-            x264_old_444,
             fmo,
             partitions,
         };
@@ -1636,12 +1644,16 @@ impl<S: Sample> H264DecoderImpl<S> {
         Ok(())
     }
 
+    #[cfg_attr(
+        not(feature = "gpu"),
+        allow(clippy::unnecessary_wraps, reason = "only a device can fail here")
+    )]
     fn start_picture(&mut self, hdr: &SliceHeader, sps: &Sps) -> Result<()> {
         let mbw = sps.pic_width_in_mbs as usize;
         let mbh = sps.frame_height_in_mbs() as usize;
         let field_pic = hdr.field_pic;
         let parity = if field_pic {
-            hdr.bottom_field as u8
+            u8::from(hdr.bottom_field)
         } else {
             PARITY_FRAME
         };
@@ -1654,7 +1666,7 @@ impl<S: Sample> H264DecoderImpl<S> {
             if field_pic && of.parity != parity && of.frame_num == hdr.frame_num && !hdr.is_idr() {
                 second = Some(of);
             } else {
-                self.close_unpaired(of);
+                self.close_unpaired(&of);
             }
         }
         let size_changed = !self.dpb.pics.is_empty() && self.dpb_dims != (mbw, mbh);
@@ -1709,57 +1721,54 @@ impl<S: Sample> H264DecoderImpl<S> {
         // fresh one. The buffers are attached here, before the picture can
         // be seen by anyone (a later picture reads a reference's geometry —
         // the colocated size check — before it waits on its rows).
-        let (shared, decode_index) = match &second {
-            Some(of) => {
-                // SAFETY: only this thread touches these fields; the first
-                // field's worker never reads them.
-                let f: &mut Frame<S> = unsafe { of.frame.get_mut() };
+        let (shared, decode_index) = if let Some(of) = &second {
+            // SAFETY: only this thread touches these fields; the first
+            // field's worker never reads them.
+            let f: &mut Frame<S> = unsafe { of.frame.get_mut() };
+            f.field_poc[parity as usize] = poc;
+            #[cfg(feature = "gpu")]
+            if self.gpu.is_some() {
+                f.tell_planes();
+            }
+            (of.frame.clone(), of.decode_index)
+        } else {
+            let id = self.next_id;
+            self.next_id += 1;
+            let mut f = self.frames.take(
+                mbw,
+                mbh,
+                sps.frame_chroma(),
+                sps.bit_depth_luma,
+                sps.separate_colour_plane,
+            );
+            f.poc = poc;
+            f.bit_depth_chroma = Some(sps.chroma_bit_depth());
+            f.field_borders = !sps.frame_mbs_only;
+            f.field_coded = field_pic;
+            f.mbaff = hdr.mbaff(sps);
+            if field_pic {
                 f.field_poc[parity as usize] = poc;
-                #[cfg(feature = "gpu")]
-                if self.gpu.is_some() {
-                    f.tell_planes();
-                }
-                (of.frame.clone(), of.decode_index)
+            } else {
+                f.field_poc = [top, bottom];
             }
-            None => {
-                let id = self.next_id;
-                self.next_id += 1;
-                let mut f = self.frames.take(
-                    mbw,
-                    mbh,
-                    sps.frame_chroma(),
-                    sps.bit_depth_luma,
-                    sps.separate_colour_plane,
-                );
-                f.poc = poc;
-                f.bit_depth_chroma = Some(sps.chroma_bit_depth());
-                f.field_borders = !sps.frame_mbs_only;
-                f.field_coded = field_pic;
-                f.mbaff = hdr.mbaff(sps);
-                if field_pic {
-                    f.field_poc[parity as usize] = poc;
-                } else {
-                    f.field_poc = [top, bottom];
-                }
-                #[cfg(feature = "gpu")]
-                if self.gpu.is_some() {
-                    f.tell_planes();
-                }
-                (
-                    Arc::new({
-                        let mut sf = SharedFrame::with_pool(f, id, self.frames.clone());
-                        // Output crops with this SPS's window, whichever SPS
-                        // is active by then.
-                        sf.crop = Some(sps.crop);
-                        #[cfg(feature = "gpu")]
-                        {
-                            sf.slot = self.gpu.as_ref().map(|g| g.slot());
-                        }
-                        sf
-                    }),
-                    self.decode_index,
-                )
+            #[cfg(feature = "gpu")]
+            if self.gpu.is_some() {
+                f.tell_planes();
             }
+            (
+                Arc::new({
+                    let mut sf = SharedFrame::with_pool(f, id, self.frames.clone());
+                    // Output crops with this SPS's window, whichever SPS
+                    // is active by then.
+                    sf.crop = Some(sps.crop);
+                    #[cfg(feature = "gpu")]
+                    {
+                        sf.slot = self.gpu.as_ref().map(|g| g.slot());
+                    }
+                    sf
+                }),
+                self.decode_index,
+            )
         };
         // A field decodes into a half-height working frame of its own.
         let field = if field_pic {
@@ -2019,6 +2028,7 @@ impl H264Decoder {
     }
 
     /// A decoder with `threads` workers; 0 or 1 decodes on the caller's thread.
+    #[must_use]
     pub fn with_threads(threads: usize) -> Self {
         H264Decoder {
             threads,
@@ -2040,6 +2050,7 @@ impl H264Decoder {
     /// failure after the flush, while the last pictures are copied out,
     /// ends them early; another [`Self::flush`] tells.
     #[cfg(feature = "gpu")]
+    #[must_use]
     pub fn with_device(threads: usize, device: Box<dyn crate::gpu::device::Device>) -> Self {
         let mut d = Self::with_threads(threads);
         d.gpu = Some(gpu::Driver::new(device));
@@ -2047,6 +2058,7 @@ impl H264Decoder {
     }
 
     /// Non-fatal problems seen so far (concealed references, dropped slices).
+    #[must_use]
     pub fn warnings(&self) -> u64 {
         self.warnings_before
             + self
@@ -2056,6 +2068,13 @@ impl H264Decoder {
     }
 
     /// Feed a chunk of Annex-B bytes (whole NAL units).
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Bitstream`] if a NAL unit is malformed or refers to a parameter set
+    /// that has not come, [`Error::Unsupported`] if the stream uses what this
+    /// decoder does not have.
+    /// `Error::Device` once a device that makes the samples has failed.
     pub fn push_annexb(&mut self, data: &[u8]) -> Result<()> {
         for nal in annexb_nals(data) {
             self.push_nal(nal)?;
@@ -2064,6 +2083,13 @@ impl H264Decoder {
     }
 
     /// Feed one NAL unit (with its header byte, without start code).
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Bitstream`] if a NAL unit is malformed or refers to a parameter set
+    /// that has not come, [`Error::Unsupported`] if the stream uses what this
+    /// decoder does not have.
+    /// `Error::Device` once a device that makes the samples has failed.
     pub fn push_nal(&mut self, nal: &[u8]) -> Result<()> {
         let Some(hdr) = H264NalHeader::parse(nal) else {
             return Ok(());
@@ -2097,28 +2123,33 @@ impl H264Decoder {
                     Inner::U16(H264DecoderImpl::with_threads(self.threads))
                 };
                 #[cfg(feature = "gpu")]
-                with_inner!(&mut inner, d => d.gpu = self.gpu.clone());
+                with_inner!(&mut inner, d => d.gpu.clone_from(&self.gpu));
                 for p in std::mem::take(&mut self.pending) {
                     let _ = with_inner!(&mut inner, d => d.push_nal(&p));
                 }
                 self.inner = Some(inner);
             }
         }
-        match &mut self.inner {
-            Some(inner) => with_inner!(inner, d => d.push_nal(nal)),
-            None => {
-                // Anything before the first SPS: keep it for the
-                // implementation; slices without an SPS are an error.
-                if hdr.unit_type == 1 || hdr.unit_type == 5 {
-                    return Err(Error::bitstream("slice before any SPS"));
-                }
-                self.pending.push(nal.to_vec());
-                Ok(())
+        if let Some(inner) = &mut self.inner {
+            with_inner!(inner, d => d.push_nal(nal))
+        } else {
+            // Anything before the first SPS: keep it for the
+            // implementation; slices without an SPS are an error.
+            if hdr.unit_type == 1 || hdr.unit_type == 5 {
+                return Err(Error::bitstream("slice before any SPS"));
             }
+            self.pending.push(nal.to_vec());
+            Ok(())
         }
     }
 
     /// End of stream: finish the current picture and drain the DPB.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Bitstream`] or [`Error::Unsupported`] if the picture that was still
+    /// open cannot be finished.
+    /// `Error::Device` once a device that makes the samples has failed.
     pub fn flush(&mut self) -> Result<()> {
         match &mut self.inner {
             Some(inner) => with_inner!(inner, d => d.flush()),

@@ -13,7 +13,11 @@
 
 use super::h264_dec::{A_LEFT, A_TL, A_TOP, A_TR, abs, at, clip, split};
 use super::motion::hadamard;
-use super::residual::*;
+use super::residual::{
+    ORDER4, Quantised, chroma_add, chroma_levels, code8_alone, each, fetch4, fetch8, forward4,
+    forward8, hadamard4, keep4, lambda, plane_qp, quantise_dc, quantise4, restore_dc16, restore4,
+    restore8_alone, weigh8,
+};
 use super::source::four_aligned;
 use super::{
     CODE, Enc, IS_INTRA, K_I4, K_I8, K_I16, ROUGH, TILES, TRIALS, TRIED_4, TRIED_8, TRIED_ALL,
@@ -39,7 +43,7 @@ fn available(p: &Enc, (mx, my): (u32, u32), (bx, by): (usize, usize), n: usize) 
         | (if right { A_TR } else { 0 })
 }
 
-/// Whether an Intra_4x4 or 8x8 mode has the samples it reads.
+/// Whether an `Intra_4x4` or 8x8 mode has the samples it reads.
 #[inline(always)]
 fn allowed(mode: u32, avail: u32) -> bool {
     let needs = match mode {
@@ -73,7 +77,7 @@ impl Beside {
     fn new(at: *const u16, stride: isize) -> Beside {
         Beside {
             top: at.wrapping_offset(-stride),
-            left: at.wrapping_offset(-1),
+            left: at.wrapping_sub(1),
             down: stride,
             corner: at.wrapping_offset(-stride - 1),
         }
@@ -166,7 +170,7 @@ unsafe fn edge8(from: Beside, avail: u32) -> Edge {
     f
 }
 
-/// Every value an Intra_4x4 or 8x8 mode predicts from the samples around a
+/// Every value an `Intra_4x4` or 8x8 mode predicts from the samples around a
 /// block: those themselves, at their places in an [`Edge`]; the three-tap
 /// filter around each; the average of each and the next; and one DC.
 type Values = [i32; 96];
@@ -277,7 +281,7 @@ fn around(e: &Edge, n: usize, avail: u32, mid: i32) -> Values {
             if J > 15 - n && J < 16 + 2 * n {
                 v[AVERAGED + J - 8] = (e[J] + e[J + 1] + 1) >> 1;
             }
-        })
+        });
     });
     let (mut top, mut left) = (0, 0);
     each!(I in 8, {
@@ -332,7 +336,7 @@ unsafe fn less8(src: *const u16, stride: usize, v: &Values, mode: u32) -> [i32; 
     let mut d = [0i32; 64];
     each_predicted!(I, s = v by mode, {
         // SAFETY: the caller's.
-        d[I] = unsafe { *src.add((I / 8) * stride + I % 8) as i32 } - s;
+        d[I] = unsafe { i32::from(*src.add((I / 8) * stride + I % 8)) } - s;
     });
     d
 }
@@ -532,7 +536,7 @@ unsafe fn whole(
     2 * sum
 }
 
-/// The Intra_4x4 mode of the least SATD against the source `o` samples in,
+/// The `Intra_4x4` mode of the least SATD against the source `o` samples in,
 /// predicted from the source, and four times that SATD with its bits.
 #[inline(always)]
 unsafe fn nearest(p: &Enc, o: usize, avail: u32, qp: i32) -> (u32, u32) {
@@ -656,7 +660,7 @@ pub unsafe fn h264_enc_draft(p: &Enc, item: u32) {
         let stride = p.stride[0] as usize;
         let o = p.mb_off(0, mx, my) + by * 4 * stride + bx * 4;
         let avail = available(p, (mx, my), (bx, by), 1);
-        let qp = (*p.coded.add(mb as usize)).qp as i32;
+        let qp = i32::from((*p.coded.add(mb as usize)).qp);
         let (_, mode) = nearest(p, o, avail, qp);
         let e = edge4(Beside::new(p.src.add(o), stride as isize), avail);
         let s = gather4(&around(&e, 4, avail, (p.max + 1) >> 1), mode);
@@ -722,7 +726,7 @@ pub unsafe fn h264_enc_try4(p: &Enc, item: u32) {
         if allowed(mode, avail) {
             let stride = p.stride[0] as usize;
             let o = p.mb_off(0, mx, my) + by * 4 * stride + bx * 4;
-            let qp = (*p.coded.add(mb as usize)).qp as i32;
+            let qp = i32::from((*p.coded.add(mb as usize)).qp);
             let e = edge4(Beside::new(p.cur.add(o), stride as isize), avail);
             let s = gather4(&around(&e, 4, avail, (p.max + 1) >> 1), mode);
             let mut d = less4(p.src.add(o), stride, &s);
@@ -749,7 +753,7 @@ pub unsafe fn h264_enc_try8(p: &Enc, item: u32) {
         if allowed(mode, avail) {
             let stride = p.stride[0] as usize;
             let o = p.mb_off(0, mx, my) + by * 8 * stride + bx * 8;
-            let qp = (*p.coded.add(mb as usize)).qp as i32;
+            let qp = i32::from((*p.coded.add(mb as usize)).qp);
             let e = edge8(Beside::new(p.cur.add(o), stride as isize), avail);
             let v = around(&e, 8, avail, (p.max + 1) >> 1);
             let mut d = less8(p.src.add(o), stride, &v, mode);
@@ -762,6 +766,10 @@ pub unsafe fn h264_enc_try8(p: &Enc, item: u32) {
 
 /// The bits of a second-level (DC) level.
 #[inline(always)]
+#[allow(
+    clippy::manual_ilog2,
+    reason = "the PTX is made without `core`, and `ilog2` has a panic for 0"
+)]
 fn dc_bits(l: i32) -> f32 {
     if l == 0 {
         0.4
@@ -795,7 +803,7 @@ pub unsafe fn h264_enc_try_chroma(p: &Enc, item: u32) {
         let (mode, at) = split(item, listed_count(p));
         let (mb, (mx, my)) = listed(p, at);
         let avail = available(p, (mx, my), (0, 0), 1);
-        let qp = (*p.coded.add(mb as usize)).qp as i32;
+        let qp = i32::from((*p.coded.add(mb as usize)).qp);
         let mut cost = f32::MAX;
         if whole_allowed(mode, avail) {
             let shape = (2, p.chroma_h as usize & 7);
@@ -815,7 +823,7 @@ fn mode_of(modes: &[u32; 2], i: usize) -> u32 {
     modes[(i >> 3) & 1] >> (4 * (i & 7)) & 15
 }
 
-/// The mode an Intra_4x4 or 8x8 block at `(bx, by)` is predicted to have
+/// The mode an `Intra_4x4` or 8x8 block at `(bx, by)` is predicted to have
 /// (8.3.1.1): the smaller of its left and upper neighbours', which in an
 /// inter macroblock count as DC. Another intra one's are what it was last
 /// coded with, or, if `!known`, DC as well.
@@ -921,7 +929,7 @@ pub unsafe fn h264_enc_pick(p: &Enc, item: u32) {
         let (mb, place) = listed(p, item);
         let t = tried(p, mb);
         let coded = p.coded.add(mb as usize);
-        let lam = lambda(p, (*coded).qp as i32);
+        let lam = lambda(p, i32::from((*coded).qp));
         let mut own = [0x2222_2222u32; 2];
         let mut b = 0;
         while b < 16 {
@@ -945,7 +953,7 @@ pub unsafe fn h264_enc_pick(p: &Enc, item: u32) {
 unsafe fn see(p: &Enc, mb: u32, modes: [u32; 2]) {
     // SAFETY: the caller's.
     unsafe {
-        let seen = tried(p, mb).add(TRIED_SEEN as usize) as *mut u32;
+        let seen = tried(p, mb).add(TRIED_SEEN as usize).cast::<u32>();
         *seen = modes[0];
         *seen.add(1) = modes[1];
     }
@@ -994,13 +1002,13 @@ unsafe fn tile(p: &Enc, mb: u32, which: u32) -> (*mut u16, *mut i16) {
     // SAFETY: the caller's.
     unsafe {
         let samples = p.tiles.add(((mb * TILES + which) * 512) as usize);
-        (samples, samples.add(256) as *mut i16)
+        (samples, samples.add(256).cast::<i16>())
     }
 }
 
 /// Codes an intra macroblock one of the ways it can be. Its luma goes to a
 /// side: what comes of it by 4x4 blocks, by 8x8 ones, and by each
-/// Intra_16x16 mode; its two planes of chroma go where they belong. See
+/// `Intra_16x16` mode; its two planes of chroma go where they belong. See
 /// [`turn`] for the items, of [`TRIALS`] parts.
 ///
 /// With [`CODE`] there is nothing to try: the last two planes of 4:4:4 are
@@ -1022,13 +1030,13 @@ pub unsafe fn h264_enc_trial(p: &Enc, item: u32) {
             return;
         };
         let coded = p.coded.add(mb as usize);
-        let qp = (*coded).qp as i32;
+        let qp = i32::from((*coded).qp);
         let t = tried(p, mb);
         if !code && part >= TRIALS - 2 {
             if p.chroma_w != 0 {
                 let c = part as usize & 1;
                 let mode = [2u32, 1, 0, 3][(*coded).mode_c as usize & 3];
-                *t.add(TRIED_CBP as usize + c) = code_chroma(p, place, c, qp, mode) as f32;
+                *t.add(TRIED_CBP as usize + c) = f32::from(code_chroma(p, place, c, qp, mode));
             }
             return;
         }
@@ -1044,7 +1052,7 @@ pub unsafe fn h264_enc_trial(p: &Enc, item: u32) {
                 return;
             }
             modes = Some((*coded).modes);
-            mode16 = (*coded).mode16 as u32;
+            mode16 = u32::from((*coded).mode16);
             to = (
                 p.cur.add(p.mb_off(plane, place.0, place.1)),
                 p.stride[plane] as usize,
@@ -1068,14 +1076,14 @@ pub unsafe fn h264_enc_trial(p: &Enc, item: u32) {
             _ => code_16x16(p, place, plane, qp, mode16, to, levels),
         };
         if code {
-            *t.add(TRIED_CBP as usize + plane - 1) = quarters(c.nz, way == 2) as f32;
+            *t.add(TRIED_CBP as usize + plane - 1) = f32::from(quarters(c.nz, way == 2));
             return;
         }
         // Which kind it is takes a bit where there is a choice of size.
         *t.add((TRIED_COST + part) as usize) = c.cost + if way < 2 { lambda(p, qp) } else { 0.0 };
         *t.add((TRIED_NZ + part) as usize) = f32::from_bits(c.nz);
         if way < 2 {
-            let at = t.add((TRIED_MODES + 2 * way) as usize) as *mut u32;
+            let at = t.add((TRIED_MODES + 2 * way) as usize).cast::<u32>();
             *at = c.modes[0];
             *at.add(1) = c.modes[1];
         }
@@ -1133,7 +1141,7 @@ pub unsafe fn h264_enc_commit(p: &Enc, item: u32) {
         let whole = which > 1;
         let mut modes = [0x2222_2222; 2];
         if !whole {
-            let from = t.add((TRIED_MODES + 2 * which) as usize) as *const u32;
+            let from = t.add((TRIED_MODES + 2 * which) as usize).cast::<u32>();
             modes = [*from, *from.add(1)];
         }
         let nz = (*t.add((TRIED_NZ + which) as usize)).to_bits();
@@ -1145,7 +1153,7 @@ pub unsafe fn h264_enc_commit(p: &Enc, item: u32) {
         };
         let coded = p.coded.add(mb as usize);
         (*coded).kind = kind;
-        (*coded).t8x8 = (kind == K_I8) as u8;
+        (*coded).t8x8 = u8::from(kind == K_I8);
         (*coded).mode16 = mode16 as u8;
         (*coded).modes = modes;
         (*coded).nz = nz as u16;
@@ -1155,12 +1163,12 @@ pub unsafe fn h264_enc_commit(p: &Enc, item: u32) {
             (*coded).cbp_chroma = if a > b { a } else { b } as u8;
         }
         // The strengths do not depend on it, only which edges are.
-        (*p.edges.add(mb as usize)).flags = (kind == K_I8) as u8;
+        (*p.edges.add(mb as usize)).flags = u8::from(kind == K_I8);
     }
 }
 
 /// `CodedBlockPatternLuma` of the 4x4 blocks with levels, or of an
-/// Intra_16x16 macroblock's.
+/// `Intra_16x16` macroblock's.
 #[inline(always)]
 fn quarters(nz: u32, whole: bool) -> u8 {
     let mut cbp = 0;
@@ -1337,7 +1345,7 @@ unsafe fn code_8x8(
                         let own = p.src.add(o + y * stride);
                         let mut row = [0i32; 8];
                         each!(X in 8, {
-                            row[X] = *own.add(X) as i32
+                            row[X] = i32::from(*own.add(X))
                                 - v[((word >> (8 * X)) as u32 & 127) as usize % 96];
                         });
                         row
@@ -1384,7 +1392,7 @@ unsafe fn code_8x8(
     all
 }
 
-/// Codes one plane as Intra_16x16 by `mode`, which is allowed: the samples to
+/// Codes one plane as `Intra_16x16` by `mode`, which is allowed: the samples to
 /// `to`, rows that far apart, and the levels. The blocks said to have some
 /// are those that do besides the DC.
 #[inline(always)]

@@ -1,4 +1,4 @@
-//! The AArch64 dot-product rung: `sdot`, and the byte FIR built on it.
+//! The `AArch64` dot-product rung: `sdot`, and the byte FIR built on it.
 //!
 //! ARMv8.2-A's `sdot` sums four 8-bit products into each 32-bit lane, which
 //! is exactly the shape of an interpolation filter over 8-bit samples: sixteen
@@ -55,6 +55,10 @@
 
 #![cfg(target_arch = "aarch64")]
 
+#[allow(
+    clippy::wildcard_imports,
+    reason = "SIMD intrinsics are used by name throughout"
+)]
 use std::arch::aarch64::*;
 use std::arch::asm;
 
@@ -98,7 +102,7 @@ impl Taps {
         debug_assert!(taps.len() <= 8);
         let mut t = [0i8; 8];
         t[..taps.len()].copy_from_slice(taps);
-        let sum: i32 = t.iter().map(|&c| c as i32).sum();
+        let sum: i32 = t.iter().map(|&c| i32::from(c)).sum();
         let mut lo = [0i8; 16];
         let mut hi = [0i8; 16];
         for j in 0..4 {

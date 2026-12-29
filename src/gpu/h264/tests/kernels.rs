@@ -41,7 +41,7 @@ fn pic(cur: &mut [u16], depth: u32) -> Pic {
         sub_x: 1,
         sub_y: 1,
         luma_style: 1,
-        narrow: (depth == 8) as u32,
+        narrow: u32::from(depth == 8),
     }
 }
 
@@ -198,7 +198,7 @@ fn inter(v: &[u16], depth: u32, c: Mc, weight: &[Weight], chroma: bool) -> Vec<u
     if chroma {
         (p.planes, p.luma_style) = (3, 0);
     }
-    unsafe { h264_inter(&p, chroma as u32) };
+    unsafe { h264_inter(&p, u32::from(chroma)) };
     cur
 }
 
@@ -370,7 +370,7 @@ fn transforms<S: Sample>(depth: u32, dsp: &H264Dsp<S>) {
                 let d = if each { i32::from(r[i]) } else { d };
                 want.data[at] = S::from_i32((want.data[at].to_i32() + d).clamp(0, max));
             }
-            let kind = kind[each as usize][eight as usize];
+            let kind = kind[usize::from(each)][usize::from(eight)];
             let got = if each {
                 residual(&v, depth, kind, &r)
             } else {
@@ -419,7 +419,7 @@ fn switching_blocks() {
         let dc: Vec<i32> = (0..4).map(|_| level()).collect();
         let ac: Vec<[i32; 16]> = (0..4).map(|_| std::array::from_fn(|_| level())).collect();
         let pack = |parts: &[&[i32]]| -> Vec<i16> {
-            [qp, qs, switching as i32]
+            [qp, qs, i32::from(switching)]
                 .iter()
                 .chain(parts.iter().copied().flatten())
                 .map(|&v| v as i16)
@@ -469,7 +469,7 @@ fn deblocking() {
                             qp: qp as i8,
                             offset_a: a as i8,
                             offset_b: b as i8,
-                            chroma: chroma as u8,
+                            chroma: u8::from(chroma),
                         };
                         let r = Range { first: 0, count: 1 };
                         let mut cur = v.clone();
@@ -497,7 +497,7 @@ fn deblocking() {
                                 want[q0 + k * across] = qs[k] as u16;
                             }
                         }
-                        changed[bs as usize][chroma as usize] += (want != v) as u32;
+                        changed[bs as usize][usize::from(chroma)] += u32::from(want != v);
                         same(&cur, &want, || format!("{depth}: {e:?}"));
                     }
                 }

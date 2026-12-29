@@ -25,6 +25,7 @@ fn column(item: u32, w: u32, h: u32) -> (usize, u32, u32) {
 
 /// The items of [`hevc_enc_load`].
 #[inline(always)]
+#[must_use]
 pub fn load_items(p: &HevcEncPicture) -> u32 {
     let of = |c: usize| columns(p.pic.width[c], p.pic.height[c]);
     of(0) + of(1) + of(2)
@@ -58,16 +59,16 @@ pub unsafe fn hevc_enc_load(p: &HevcEncPicture, item: u32) {
                     };
                     let at = plane + row * sw + if x < sw { x } else { sw - 1 };
                     let v = if p.bytes == 1 {
-                        *from.add(at) as u16
+                        u16::from(*from.add(at))
                     } else {
                         // Little endian, wherever it is.
                         let b = from.add(2 * at);
-                        *b as u16 | (*b.add(1) as u16) << 8
+                        u16::from(*b) | u16::from(*b.add(1)) << 8
                     };
                     let to = y as usize * w as usize + x;
                     *p.src.get_unchecked(c).add(to) = v;
                     if c == 0 {
-                        *p.src8.add(to) = to_8(p, v as i32);
+                        *p.src8.add(to) = to_8(p, i32::from(v));
                     }
                     y += 1;
                 }
@@ -99,6 +100,7 @@ pub(crate) fn low_size(p: &HevcEncPicture, level: u32) -> (u32, u32) {
 
 /// The items of [`hevc_enc_shrink`] for level `level`.
 #[inline(always)]
+#[must_use]
 pub fn shrink_items(p: &HevcEncPicture, level: u32) -> u32 {
     let (w, h) = low_size(p, level);
     columns(w, h)
@@ -125,9 +127,9 @@ pub unsafe fn hevc_enc_shrink(p: &HevcEncPicture, item: u32) {
             let y = if y < fh { y } else { fh - 1 };
             let at = y as usize * fw as usize + x as usize;
             if level == 0 {
-                *p.src8.add(at) as u32
+                u32::from(*p.src8.add(at))
             } else {
-                *from.add(at) as u32
+                u32::from(*from.add(at))
             }
         };
         let (x, mut y, end) = column(item, w, h);
@@ -149,6 +151,7 @@ pub unsafe fn hevc_enc_shrink(p: &HevcEncPicture, item: u32) {
 /// The items of [`hevc_enc_rows_between`] (`rows`), or of
 /// [`hevc_enc_between`].
 #[inline(always)]
+#[must_use]
 pub fn between_items(p: &HevcEncPicture, rows: bool) -> u32 {
     columns(p.pic.width[0], p.pic.height[0]) * if rows { 4 } else { 12 }
 }
@@ -162,7 +165,7 @@ fn rounded(v: i32) -> u8 {
 /// `taps` times eight values.
 #[inline(always)]
 unsafe fn filtered(taps: *const i8, v: [i32; 8]) -> i32 {
-    let of = |k: usize| unsafe { *taps.add(k) as i32 } * v[k];
+    let of = |k: usize| unsafe { i32::from(*taps.add(k)) } * v[k];
     of(0) + of(1) + of(2) + of(3) + of(4) + of(5) + of(6) + of(7)
 }
 
@@ -190,11 +193,11 @@ pub unsafe fn hevc_enc_rows_between(p: &HevcEncPicture, item: u32) {
             let row = picture.add(y as usize * w);
             let to = to.add(y as usize * w);
             if quarter == 0 {
-                *to = to_8(p, *row.add(x) as i32);
+                *to = to_8(p, i32::from(*row.add(x)));
             } else {
                 let at = |k: i32| {
                     let x = clip3(0, w as i32 - 1, x as i32 + k - 3);
-                    *row.add(x as usize) as i32
+                    i32::from(*row.add(x as usize))
                 };
                 let v = [at(0), at(1), at(2), at(3), at(4), at(5), at(6), at(7)];
                 let s = filtered(taps, v) >> shift;
@@ -230,9 +233,9 @@ pub unsafe fn hevc_enc_between(p: &HevcEncPicture, item: u32) {
         let at = |y: i32| {
             let at = clip3(0, h as i32 - 1, y) as usize * w;
             if across == 0 {
-                *whole.add(at) as i32
+                i32::from(*whole.add(at))
             } else {
-                *halfway.add(at) as i32
+                i32::from(*halfway.add(at))
             }
         };
         let first = y as i32 - 3;

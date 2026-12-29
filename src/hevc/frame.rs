@@ -81,7 +81,11 @@ pub fn fill_motion(
     let word: u128 = unsafe { std::mem::transmute_copy(&v) };
     for by in (y >> 2)..((y + h) >> 2) {
         let row = &mut motion[by * w4 + bx0..by * w4 + bx1];
-        let p = row.as_mut_ptr() as *mut u128;
+        #[allow(
+            clippy::cast_ptr_alignment,
+            reason = "it is written with `write_unaligned`"
+        )]
+        let p = row.as_mut_ptr().cast::<u128>();
         for i in 0..row.len() {
             // SAFETY: `row` holds `row.len()` entries of exactly 16 bytes.
             unsafe { std::ptr::write_unaligned(p.add(i), word) };
@@ -126,7 +130,7 @@ impl MotionInfo {
     /// The reference's POC, given this picture's.
     #[inline]
     pub fn ref_poc(&self, list: usize, cur_poc: i32) -> i32 {
-        cur_poc - self.ref_delta[list] as i32
+        cur_poc - i32::from(self.ref_delta[list])
     }
 }
 
@@ -406,10 +410,10 @@ impl<S: Sample> Frame<S> {
                     // SAFETY: `src` is `w` samples of `bps` bytes; `dst` is `bps * w` bytes.
                     unsafe {
                         std::ptr::copy_nonoverlapping(
-                            src.as_ptr() as *const u8,
+                            src.as_ptr().cast::<u8>(),
                             dst.as_mut_ptr(),
                             bps * w,
-                        )
+                        );
                     };
                 } else {
                     for (d, s) in dst.as_chunks_mut::<2>().0.iter_mut().zip(src) {
@@ -666,7 +670,7 @@ mod tests {
     use super::*;
 
     /// Unequal luma / chroma depths: every plane leaves as 16-bit words
-    /// (the HM output layout the RExt suite hashes), the 8-bit component's
+    /// (the HM output layout the `RExt` suite hashes), the 8-bit component's
     /// values sitting in the low byte, and the picture reports both depths.
     #[test]
     fn unequal_depths_pack_every_plane_as_u16() {

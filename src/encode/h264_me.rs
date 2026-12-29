@@ -206,6 +206,7 @@ impl InterDecision {
     /// all. Trivially true for every shape but `P8x8`, and there it is
     /// false as soon as one 8x8 is split — the encoder must not write the
     /// flag where a reader will not take it.
+    #[must_use]
     pub fn no_sub_mb_part_less_than_8x8(&self) -> bool {
         self.kind != InterMbKind::P8x8 || self.sub_shape.iter().all(|s| s.count() == 1)
     }
@@ -257,6 +258,7 @@ pub enum InterMbKind {
 
 impl InterMbKind {
     /// The decoder's own name for this macroblock.
+    #[must_use]
     pub fn dec_kind(self) -> DecMbKind {
         match self {
             InterMbKind::PSkip => DecMbKind::PSkip,
@@ -272,12 +274,14 @@ impl InterMbKind {
     /// order the syntax carries them — the decoder's own `mb_partitions`
     /// (src/h264/cavlc.rs), so the writers and the walk cannot disagree
     /// about how many there are or where they sit.
+    #[must_use]
     pub fn parts(self) -> &'static [(usize, usize, usize, usize)] {
         mb_partitions(self.dec_kind())
     }
 
     /// `mb_type` in Table 7-13's numbering: 0 for 16x16, 1 for 16x8, 2
     /// for 8x16. (`P_8x8` is 3 and `P_8x8ref0` 4; neither is produced.)
+    #[must_use]
     pub fn p_mb_type(self) -> u32 {
         match self {
             InterMbKind::P16x16 => 0,
@@ -316,6 +320,7 @@ impl Default for MbMotionState {
 
 impl MbMotionState {
     /// Empty state; `start` fills it per macroblock.
+    #[must_use]
     pub fn new() -> Self {
         MbMotionState {
             cache: MotionCache::default(),
@@ -363,11 +368,13 @@ impl MbMotionState {
     /// 8.4.1.3 for a partition at `(x, y)` of size `w` by `h` samples —
     /// the decoder's own `predict_mv`, directional cases and C-to-D
     /// fallback included.
+    #[must_use]
     pub fn predict(&self, list: usize, ref_idx: i8, x: usize, y: usize, w: usize, h: usize) -> Mv {
         predict_mv(&self.cache, &self.cur, self.done, list, ref_idx, x, y, w, h)
     }
 
     /// 8.4.1.1's `P_Skip` vector, through the decoder's own `p_skip_mv`.
+    #[must_use]
     pub fn skip_mv(&self) -> Mv {
         p_skip_mv(&self.cache, &self.cur)
     }
@@ -461,12 +468,14 @@ impl MbMotionState {
     }
 
     /// The macroblock's motion so far, in the decoder's raster layout.
+    #[must_use]
     pub fn motion(&self) -> &MbMotion {
         &self.cur
     }
 
     /// Spatial direct's reference indices (8.4.1.2.2), through the
     /// decoder's own `spatial_direct_ref_idx`.
+    #[must_use]
     pub fn direct_ref_idx(&self) -> [i8; 2] {
         crate::h264::mb::spatial_direct_ref_idx(&self.cache, &self.cur)
     }
@@ -549,6 +558,7 @@ pub struct BMore<'a, S: Sample> {
 
 impl<S: Sample> BMore<'_, S> {
     /// One reference per list.
+    #[must_use]
     pub fn none() -> Self {
         BMore {
             planes: [&[], &[]],
@@ -557,6 +567,7 @@ impl<S: Sample> BMore<'_, S> {
     }
 
     /// Active references in list `l`.
+    #[must_use]
     pub fn count(&self, l: usize) -> usize {
         1 + self.planes[l].len()
     }
@@ -613,6 +624,7 @@ pub(crate) fn b_weightings(t: Option<&PredWeightTable>, bit_depth: u32) -> [Weig
 
 impl<'a, S: Sample> BRefs<'a, S> {
     /// Default weighting over `planes`: every prediction plain.
+    #[must_use]
     pub fn plain(planes: [&'a [Recon<S>]; 2]) -> Self {
         BRefs {
             planes,
@@ -623,6 +635,7 @@ impl<'a, S: Sample> BRefs<'a, S> {
     }
 
     /// Each list's planes at reference indices `rf` (-1 or 0: index 0).
+    #[must_use]
     pub fn planes_at(&self, rf: [i8; 2]) -> [&'a [Recon<S>]; 2] {
         [0, 1].map(|l| {
             if rf[l] <= 0 {
@@ -634,12 +647,14 @@ impl<'a, S: Sample> BRefs<'a, S> {
     }
 
     /// The identities of the pictures at reference indices `rf`.
+    #[must_use]
     pub fn ids_at(&self, rf: [i8; 2]) -> [u16; 2] {
         [0, 1].map(|l| self.more.ids[l][rf[l].max(0) as usize])
     }
 
     /// The weighting of a prediction from the lists `used` — the reference
     /// index pair `(0 or -1, 0 or -1)` the decoder weights it by.
+    #[must_use]
     pub fn weighting_for(&self, used: [bool; 2]) -> Weighting {
         debug_assert!(used[0] || used[1]);
         self.weighting[usize::from(used[0]) + 2 * usize::from(used[1]) - 1]
@@ -650,6 +665,7 @@ impl<'a, S: Sample> BRefs<'a, S> {
 /// included: 8.4.2.3.2's uni-directional formula at `log_wd`, `weight` and
 /// `offset` (already at the sample depth), clipped to `max` — the plane a
 /// weighted reference's motion search scores against ([`PRef::search`]).
+#[must_use]
 pub fn weighted_search_plane<S: Sample>(
     refp: &Recon<S>,
     log_wd: i32,
@@ -659,7 +675,7 @@ pub fn weighted_search_plane<S: Sample>(
 ) -> Recon<S> {
     let mut out = refp.clone();
     let round = if log_wd >= 1 { 1 << (log_wd - 1) } else { 0 };
-    for v in out.data.iter_mut() {
+    for v in &mut out.data {
         let x = v.to_i32() * weight;
         let p = if log_wd >= 1 {
             ((x + round) >> log_wd) + offset
@@ -789,12 +805,12 @@ pub(crate) fn luma_pred_into<S: Sample>(
     h: usize,
     dst: &mut [S; 16 * PRED_STRIDE],
 ) {
-    let xi = x + (mv.x as i32 >> 2);
-    let yi = y + (mv.y as i32 >> 2);
+    let xi = x + (i32::from(mv.x) >> 2);
+    let yi = y + (i32::from(mv.y) >> 2);
     let pos = ((mv.y & 3) as usize) * 4 + (mv.x & 3) as usize;
     let k = ctx.dsp.qpel[pos];
     interp(r, xi - 2, yi - 2, w + 5, h + 5, dst, |o, s, st| {
-        k(o, s, st, w, h, ctx.max)
+        k(o, s, st, w, h, ctx.max);
     });
 }
 
@@ -821,18 +837,18 @@ fn chroma_pred_into<S: Sample>(
     ch: usize,
     dst: &mut [S; 16 * PRED_STRIDE],
 ) {
-    let xci = cx + (mv.x as i32 >> 3);
+    let xci = cx + (i32::from(mv.x) >> 3);
     let (yci, yf) = if ch == 8 {
-        let mvcy = mv.y as i32 + dy;
+        let mvcy = i32::from(mv.y) + dy;
         (cy + (mvcy >> 3), mvcy & 7)
     } else {
         debug_assert_eq!(dy, 0, "Table 8-10's offset is a 4:2:0 one");
-        (cy + (mv.y as i32 >> 2), ((mv.y & 3) << 1) as i32)
+        (cy + (i32::from(mv.y) >> 2), i32::from((mv.y & 3) << 1))
     };
-    let xf = (mv.x & 7) as i32;
+    let xf = i32::from(mv.x & 7);
     let kc = ctx.dsp.chroma;
     interp(r, xci, yci, cw + 1, ch_h + 1, dst, |o, s, st| {
-        kc(o, s, st, cw, ch_h, xf, yf)
+        kc(o, s, st, cw, ch_h, xf, yf);
     });
 }
 
@@ -862,6 +878,8 @@ fn search_rect<S: Sample>(
     src_stride: usize,
     pred: Mv,
 ) -> (Mv, u32) {
+    const SIDE: usize = (2 * RANGE as usize) + 1;
+
     // The searchable full-sample window: every position whose own six-tap
     // window is a direct read, shrunk by one on the low side so quarter
     // refinement (which can lower the floor by one) stays a direct read
@@ -879,8 +897,8 @@ fn search_rect<S: Sample>(
 
     // Seed at the predictor rounded to full samples, clamped legal; the
     // box is ±RANGE around that seed, intersected with the legal window.
-    let cx = ((pred.x as i32 + 2) >> 2).clamp(lo_x, hi_x);
-    let cy = ((pred.y as i32 + 2) >> 2).clamp(lo_y, hi_y);
+    let cx = ((i32::from(pred.x) + 2) >> 2).clamp(lo_x, hi_x);
+    let cy = ((i32::from(pred.y) + 2) >> 2).clamp(lo_y, hi_y);
     let (bx0, bx1) = ((cx - RANGE).max(lo_x), (cx + RANGE).min(hi_x));
     let (by0, by1) = ((cy - RANGE).max(lo_y), (cy + RANGE).min(hi_y));
 
@@ -894,7 +912,6 @@ fn search_rect<S: Sample>(
 
     // Greedy small diamond on SAD. `visited` is indexed relative to the
     // box corner; the box is at most (2 * RANGE + 1)^2.
-    const SIDE: usize = (2 * RANGE as usize) + 1;
     let mut visited = [false; SIDE * SIDE];
     let mark = |vis: &mut [bool; SIDE * SIDE], fx: i32, fy: i32| {
         vis[(fy - by0) as usize * SIDE + (fx - bx0) as usize] = true;
@@ -957,8 +974,8 @@ fn search_rect<S: Sample>(
             let cand = Mv::new(base.x + dx * step, base.y + dy * step);
             if !window_ok(
                 r,
-                x + (cand.x as i32 >> 2) - 2,
-                y + (cand.y as i32 >> 2) - 2,
+                x + (i32::from(cand.x) >> 2) - 2,
+                y + (i32::from(cand.y) >> 2) - 2,
                 w as i32 + 5,
                 h as i32 + 5,
             ) {
@@ -982,7 +999,7 @@ fn search_rect<S: Sample>(
 /// already in `rec` at `off`, with the inter tables (`list` 3..6, inter
 /// dead zone). Returns the levels and their nonzero count. The shape of
 /// `code_block_4x4` in `src/encode/h264_intra.rs` (private there), minus
-/// the Intra_16x16 DC split: an inter block keeps its own DC.
+/// the `Intra_16x16` DC split: an inter block keeps its own DC.
 fn code_inter_4x4<S: Sample>(
     ctx: &MeCtx<S>,
     rec: &Recon<S>,
@@ -1154,12 +1171,12 @@ pub(crate) fn predict_inter_rect<S: Sample>(
     // the interpolation below would make, without the six taps.
     let plane = |l: usize| -> Option<&crate::encode::h264_hpel::MeRef<'_, S>> {
         let m = me[l]?;
-        if !matches!(weighting, Weighting::Default) || !std::ptr::eq(m.g, &refs[l][0]) {
+        if !matches!(weighting, Weighting::Default) || !std::ptr::eq(m.g, &raw const refs[l][0]) {
             return None;
         }
         let (lx, hx, ly, hy) =
             crate::encode::h264_hpel::search_bounds(m.g, px as i32, py as i32, pw, ph, i32::MAX);
-        let (mx, my) = (mv[l].x as i32 >> 2, mv[l].y as i32 >> 2);
+        let (mx, my) = (i32::from(mv[l].x) >> 2, i32::from(mv[l].y) >> 2);
         (mx >= lx && mx < hx && my >= ly && my < hy).then_some(m)
     };
     let planes = [
@@ -1183,7 +1200,7 @@ pub(crate) fn predict_inter_rect<S: Sample>(
             );
         } else {
             let m = planes[0].or(planes[1]).expect("one list is used");
-            let l = if used[0] { 0 } else { 1 };
+            let l = usize::from(!used[0]);
             let (p, ps) = m.pred(x, y, mv[l], pw, ph, &mut a);
             crate::encode::h264_hpel::copy_rows(&mut rec[0].data[off..], stride, p, ps, pw, ph);
         }
@@ -1220,7 +1237,7 @@ pub(crate) fn predict_inter_rect<S: Sample>(
             0,
         );
     } else {
-        let l = if used[0] { 0 } else { 1 };
+        let l = usize::from(!used[0]);
         luma_pred_into(
             ctx,
             &refs[l][0],
@@ -1289,7 +1306,7 @@ pub(crate) fn predict_inter_rect<S: Sample>(
                     comp + 1,
                 );
             } else {
-                let l = if used[0] { 0 } else { 1 };
+                let l = usize::from(!used[0]);
                 luma_pred_into(
                     ctx,
                     &refs[l][comp + 1],
@@ -1361,7 +1378,7 @@ pub(crate) fn predict_inter_rect<S: Sample>(
                 comp + 1,
             );
         } else {
-            let l = if used[0] { 0 } else { 1 };
+            let l = usize::from(!used[0]);
             chroma_pred_into(
                 ctx,
                 &refs[l][comp + 1],
@@ -1524,7 +1541,7 @@ fn code_luma_8x8<S: Sample>(
 /// source plus `lambda` times the one bit the flag costs.
 ///
 /// Squared error, for the reason `intra_distortion` in
-/// src/encode/h264_intra.rs sets out at length: both candidates here are
+/// `src/encode/h264_intra.rs` sets out at length: both candidates here are
 /// fully coded, so what separates them is how close the reconstruction
 /// landed, and SATD measures what a *prediction* would cost to code
 /// instead. This decision is new, so unlike the intra ladder it has
@@ -1667,21 +1684,21 @@ pub(crate) fn inter_residual_is_empty<S: Sample>(
         // The DC levels, quantised as the coder quantises them.
         let m = (qp % 6) as usize;
         let qbits = qbits4(qp) + 1;
-        let offset = quant_offset(qbits, false) as i64;
+        let offset = i64::from(quant_offset(qbits, false));
         let (d, mf): (&[i32], i64) = if blocks == 4 {
             let mut d = [dcs[0], dcs[1], dcs[2], dcs[3]];
             (ctx.enc.hadamard2x2)(&mut d);
             dcs[..4].copy_from_slice(&d);
-            (&dcs[..4], ctx.quant.mf4[list][m][0] as i64)
+            (&dcs[..4], i64::from(ctx.quant.mf4[list][m][0]))
         } else {
             (ctx.enc.hadamard2x4)(&mut dcs);
             (
                 &dcs[..],
-                ctx.quant.mf4[list][((qp + 3) % 6) as usize][0] as i64,
+                i64::from(ctx.quant.mf4[list][((qp + 3) % 6) as usize][0]),
             )
         };
         if d.iter()
-            .any(|&v| ((v.unsigned_abs() as i64 * mf + offset) >> qbits) != 0)
+            .any(|&v| ((i64::from(v.unsigned_abs()) * mf + offset) >> qbits) != 0)
         {
             return Some(false);
         }
@@ -1922,16 +1939,16 @@ pub(crate) fn code_inter_mb_residual_parts<S: Sample>(
             let mut d = [dcs[0], dcs[1], dcs[2], dcs[3]];
             (ctx.enc.hadamard2x2)(&mut d);
             for i in 0..4 {
-                let mf = ctx.quant.mf4[list][m][0] as i64;
-                let v = ((d[i].unsigned_abs() as i64 * mf + offset as i64) >> qbits) as i32;
+                let mf = i64::from(ctx.quant.mf4[list][m][0]);
+                let v = ((i64::from(d[i].unsigned_abs()) * mf + i64::from(offset)) >> qbits) as i32;
                 dc_levels[i] = if d[i] < 0 { -v as i16 } else { v as i16 };
             }
         } else {
             let mut d = dcs;
             (ctx.enc.hadamard2x4)(&mut d);
-            let mf = ctx.quant.mf4[list][((qp + 3) % 6) as usize][0] as i64;
+            let mf = i64::from(ctx.quant.mf4[list][((qp + 3) % 6) as usize][0]);
             for i in 0..8 {
-                let v = ((d[i].unsigned_abs() as i64 * mf + offset as i64) >> qbits) as i32;
+                let v = ((i64::from(d[i].unsigned_abs()) * mf + i64::from(offset)) >> qbits) as i32;
                 dc_levels[i] = if d[i] < 0 { -v as i16 } else { v as i16 };
             }
         }
@@ -1939,7 +1956,7 @@ pub(crate) fn code_inter_mb_residual_parts<S: Sample>(
         // Reconstruct through the decoder's DC transform and residual add.
         let mut dc_rec = [0i32; 8];
         for i in 0..blocks {
-            dc_rec[i] = dc_levels[i] as i32;
+            dc_rec[i] = i32::from(dc_levels[i]);
         }
         if blocks == 4 {
             let mut d4 = [dc_rec[0], dc_rec[1], dc_rec[2], dc_rec[3]];
@@ -1964,13 +1981,7 @@ pub(crate) fn code_inter_mb_residual_parts<S: Sample>(
         out.chroma_ac[comp] = levels;
         out.nz_chroma[comp] = nz;
     }
-    out.cbp_chroma = if any_ac {
-        2
-    } else if any_dc {
-        1
-    } else {
-        0
-    };
+    out.cbp_chroma = if any_ac { 2 } else { u8::from(any_dc) };
     out.gate_transform_size()
 }
 
@@ -2040,6 +2051,10 @@ pub fn placeholder_inter_or_intra<S: Sample>(
 /// On [`InterMbKind::UseIntra`] the reconstruction planes are untouched:
 /// the caller runs the intra decision, which writes them itself.
 #[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::missing_panics_doc,
+    reason = "the 16x16 shape is always tried, so there is a best one"
+)]
 pub fn code_macroblock_p<S: Sample>(
     ctx: &MeCtx<S>,
     rec: &mut [Recon<S>],
@@ -2264,7 +2279,7 @@ fn trial_fixed<S: Sample>(
     }
     t.cost = placeholder_partition_cost(
         kind,
-        &t.sub_shape,
+        t.sub_shape,
         t.satd,
         &t.mvds,
         &t.rects,
@@ -2355,7 +2370,7 @@ fn trial_8x8<S: Sample>(
     }
     t.cost = placeholder_partition_cost(
         InterMbKind::P8x8,
-        &t.sub_shape,
+        t.sub_shape,
         t.satd,
         &t.mvds,
         &t.rects,
@@ -2381,10 +2396,9 @@ fn placeholder_sub_shape_cost(
     lam: f32,
 ) -> f32 {
     let mut bits = match shape {
-        SubMbShape::S8x8 => 1.0,
+        SubMbShape::S8x8 | SubMbShape::Direct => 1.0,
         SubMbShape::S8x4 => 2.0,
         SubMbShape::S4x8 | SubMbShape::S4x4 => 3.0,
-        SubMbShape::Direct => 1.0,
     };
     for sub in 0..shape.count() {
         let (x, y, _, _) = sub_partition_rect(part, shape, sub);
@@ -2401,7 +2415,7 @@ fn se_bits(v: i16) -> f32 {
     let code = if v > 0 {
         2 * v as u32 - 1
     } else {
-        (-2 * v as i32) as u32
+        (-2 * i32::from(v)) as u32
     };
     (2 * (32 - (code + 1).leading_zeros()) - 1) as f32
 }
@@ -2430,7 +2444,7 @@ fn se_bits(v: i16) -> f32 {
 #[allow(clippy::too_many_arguments)]
 fn placeholder_partition_cost(
     kind: InterMbKind,
-    sub_shape: &[SubMbShape; 4],
+    sub_shape: [SubMbShape; 4],
     satd: u32,
     mvds: &[Mv; 16],
     rects: &[(usize, usize, usize, usize); 16],
@@ -2491,6 +2505,7 @@ pub enum BMbKind {
 
 impl BMbKind {
     /// The decoder's own name for this macroblock.
+    #[must_use]
     pub fn dec_kind(self) -> DecMbKind {
         match self {
             BMbKind::BSkip => DecMbKind::BSkip,
@@ -2611,6 +2626,7 @@ impl Default for BDecision {
 
 impl BDecision {
     /// Which lists 8x8 partition `part` predicts from, off [`Self::dir`].
+    #[must_use]
     pub fn used(&self, part: usize) -> [bool; 2] {
         let d = self.dir[part];
         [d & PRED_L0 != 0, d & PRED_L1 != 0]
@@ -2619,6 +2635,7 @@ impl BDecision {
     /// Whether 8x8 partition `part` is direct-predicted — the whole
     /// macroblock for the direct kinds, a `Direct` sub-macroblock of
     /// `B8x8` — and therefore carries no motion syntax.
+    #[must_use]
     pub fn is_direct_part(&self, part: usize) -> bool {
         match self.kind {
             BMbKind::BSkip | BMbKind::BDirect16 => true,
@@ -2661,6 +2678,7 @@ impl BDecision {
     /// sub-macroblock partition is at least 8x8 — a direct one counts,
     /// because the SPS sets `direct_8x8_inference_flag`. One of the
     /// conditions under which `transform_size_8x8_flag` is present at all.
+    #[must_use]
     pub fn no_sub_mb_part_less_than_8x8(&self) -> bool {
         self.kind != BMbKind::B8x8 || self.sub_shape.iter().all(|s| s.count() == 1)
     }
@@ -2669,10 +2687,15 @@ impl BDecision {
     /// `b_mb_type` (src/h264/cavlc.rs) unmaps: 0 direct, 1..=3 the 16x16
     /// directions, `4 + 2 * i` (16x8) or `5 + 2 * i` (8x16) for the
     /// direction pair at row `i` of `B_TWO_PART_DIRS`, 22 for `B_8x8`.
+    ///
+    /// # Panics
+    ///
+    /// For [`BMbKind::BSkip`] and [`BMbKind::UseIntra`], which have no B `mb_type`.
+    #[must_use]
     pub fn mb_type(&self) -> u32 {
         match self.kind {
             BMbKind::BDirect16 => 0,
-            BMbKind::B16 => self.dir[0] as u32,
+            BMbKind::B16 => u32::from(self.dir[0]),
             BMbKind::B16x8 | BMbKind::B8x16 => {
                 let (d0, d1) = if self.kind == BMbKind::B16x8 {
                     (self.dir[0], self.dir[2])
@@ -2683,7 +2706,7 @@ impl BDecision {
                     .iter()
                     .position(|&p| p == (d0, d1))
                     .expect("every direction pair has a row");
-                4 + 2 * i as u32 + (self.kind == BMbKind::B8x16) as u32
+                4 + 2 * i as u32 + u32::from(self.kind == BMbKind::B8x16)
             }
             BMbKind::B8x8 => 22,
             BMbKind::BSkip | BMbKind::UseIntra => {
@@ -2694,6 +2717,7 @@ impl BDecision {
 
     /// `sub_mb_type` of 8x8 partition `part` in Table 7-18's numbering —
     /// the value the reader's `b_sub_mb_type` unmaps. `B8x8` only.
+    #[must_use]
     pub fn sub_mb_type(&self, part: usize) -> u32 {
         debug_assert_eq!(self.kind, BMbKind::B8x8);
         b_sub_mb_type_code(self.sub_shape[part], self.dir[part])
@@ -2702,6 +2726,7 @@ impl BDecision {
 
 /// Table 7-18: the `sub_mb_type` of a B sub-macroblock of `shape`
 /// predicting from `dir` — the inverse of the reader's `b_sub_mb_type`.
+#[must_use]
 pub fn b_sub_mb_type_code(shape: SubMbShape, dir: u8) -> u32 {
     // The direction's rank within a shape's three rows: L0, L1, Bi.
     let d = match dir {
@@ -2751,6 +2776,7 @@ pub fn b_sub_mb_type_code(shape: SubMbShape, dir: u8) -> u32 {
 /// for a 16x16 partition is block 0 (8.4.1.2.1). Long-term references do
 /// not exist here, so the long-term guard on colZeroFlag is vacuously
 /// satisfied.
+#[must_use]
 pub fn spatial_direct(
     st: &MbMotionState,
     col: &Colocated,
@@ -2828,7 +2854,7 @@ pub(crate) fn rect_satd_under<S: Sample>(
         put_bi(ctx, &mut c, PRED_STRIDE, &a, &b, w, h, weighting, 0);
         (ctx.dist.satd)(src, src_stride, &c, PRED_STRIDE, w, h)
     } else {
-        let l = if used[0] { 0 } else { 1 };
+        let l = usize::from(!used[0]);
         luma_pred_into(ctx, &planes[l][0], x, y, mv[l], w, h, &mut a);
         if matches!(weighting, Weighting::Default) {
             return (ctx.dist.satd)(src, src_stride, &a, PRED_STRIDE, w, h);
@@ -2977,7 +3003,7 @@ fn b_mb_type_bins(t: u32) -> f32 {
 }
 
 /// The bins a B `sub_mb_type` costs (its binarisation in
-/// `write_sub_mb_type_b_cabac`, src/h264/cabac_mb.rs): one for direct,
+/// `write_sub_mb_type_b_cabac`, `src/h264/cabac_mb.rs`): one for direct,
 /// three for an L0 or L1 8x8, five or six for everything else.
 fn b_sub_mb_type_bins(t: u32) -> f32 {
     match t {
@@ -3194,7 +3220,7 @@ fn trial_b_8x8<S: Sample>(
     let lam = satd_lambda(s.ctx);
     let (dref, dmv) = direct;
     let dused = [dref[0] >= 0, dref[1] >= 0];
-    let ddir = (dused[0] as u8) * PRED_L0 + (dused[1] as u8) * PRED_L1;
+    let ddir = u8::from(dused[0]) * PRED_L0 + u8::from(dused[1]) * PRED_L1;
     let mut bits = 0.0f32;
     for part in 0..4 {
         let before = *st;
@@ -3364,7 +3390,7 @@ pub fn code_macroblock_b<S: Sample>(
     let direct = spatial_direct(st, col, addr, field_mb, mb_parity);
     let (dref, dmv) = direct;
     let dused = [dref[0] >= 0, dref[1] >= 0];
-    let ddir = (dused[0] as u8) * PRED_L0 + (dused[1] as u8) * PRED_L1;
+    let ddir = u8::from(dused[0]) * PRED_L0 + u8::from(dused[1]) * PRED_L1;
     let dsatd = b_luma_satd(
         ctx,
         refs,
@@ -3396,7 +3422,20 @@ pub fn code_macroblock_b<S: Sample>(
         src_luma,
         luma_stride,
     };
-    let best: BTrial = if !ctx.subparts {
+    let best: BTrial = if ctx.subparts {
+        let mut best = dtrial;
+        for t in [
+            trial_b_fixed(&s, st, BMbKind::B16),
+            trial_b_fixed(&s, st, BMbKind::B16x8),
+            trial_b_fixed(&s, st, BMbKind::B8x16),
+            trial_b_8x8(&s, st, &direct),
+        ] {
+            if t.cost < best.cost {
+                best = t;
+            }
+        }
+        best
+    } else {
         // The 16x16-only decision, exactly as it has always been: one
         // search per list around that list's median predictor, then the
         // three directions against direct by SATD alone, direct keeping
@@ -3454,19 +3493,6 @@ pub fn code_macroblock_b<S: Sample>(
                 t.fill((0, 0, 16, 16), used, mv, mvd);
                 t.satd = satd;
                 t.cost = satd as f32;
-                best = t;
-            }
-        }
-        best
-    } else {
-        let mut best = dtrial;
-        for t in [
-            trial_b_fixed(&s, st, BMbKind::B16),
-            trial_b_fixed(&s, st, BMbKind::B16x8),
-            trial_b_fixed(&s, st, BMbKind::B8x16),
-            trial_b_8x8(&s, st, &direct),
-        ] {
-            if t.cost < best.cost {
                 best = t;
             }
         }
@@ -3741,8 +3767,8 @@ mod tests {
         let mut block = [0u8; 16 * PRED_STRIDE];
         for by in (0..h).step_by(16) {
             for bx in (0..w).step_by(16) {
-                let xi = bx as i32 + (mv.x as i32 >> 2);
-                let yi = by as i32 + (mv.y as i32 >> 2);
+                let xi = bx as i32 + (i32::from(mv.x) >> 2);
+                let yi = by as i32 + (i32::from(mv.y) >> 2);
                 k(
                     &mut block,
                     &refp.data[refp.offset((xi - 2) as isize, (yi - 2) as isize)..],
@@ -3768,12 +3794,12 @@ mod tests {
         let (w, h) = (refp.width, refp.height);
         let mut src = vec![0u8; w * h];
         let dsp = H264Dsp::<u8>::new(Cpu::SCALAR);
-        let (xf, yf) = ((mv.x & 7) as i32, (mv.y & 7) as i32);
+        let (xf, yf) = (i32::from(mv.x & 7), i32::from(mv.y & 7));
         let mut block = [0u8; 16 * PRED_STRIDE];
         for by in (0..h).step_by(8) {
             for bx in (0..w).step_by(8) {
-                let xi = bx as i32 + (mv.x as i32 >> 3);
-                let yi = by as i32 + (mv.y as i32 >> 3);
+                let xi = bx as i32 + (i32::from(mv.x) >> 3);
+                let yi = by as i32 + (i32::from(mv.y) >> 3);
                 (dsp.chroma)(
                     &mut block,
                     &refp.data[refp.offset(xi as isize, yi as isize)..],
@@ -3825,7 +3851,7 @@ mod tests {
             for pred in [truth, Mv::new(0, -400), Mv::new(8, 400), Mv::ZERO] {
                 let mv = at(&ctx, pred);
                 assert!(
-                    (-4 * range..4 * range).contains(&(mv.y as i32)),
+                    (-4 * range..4 * range).contains(&i32::from(mv.y)),
                     "field {field}: {mv:?} from predictor {pred:?} leaves [-{range}, {range} - 1/4] rows"
                 );
             }
@@ -3928,7 +3954,7 @@ mod tests {
 
     /// A reference translated by whole samples is found exactly: the
     /// vector is the translation in quarter units, no residual survives,
-    /// and P_Skip is chosen exactly when the derived skip vector matches.
+    /// and `P_Skip` is chosen exactly when the derived skip vector matches.
     ///
     /// The full ±16 range runs with the predictor carrying the truth (the
     /// picture-walk case); the zero-seeded walks stay at |d| ≤ 8 — see
@@ -4017,7 +4043,7 @@ mod tests {
         }
     }
 
-    /// A residual that survives quantisation forbids P_Skip even at the
+    /// A residual that survives quantisation forbids `P_Skip` even at the
     /// skip vector.
     #[test]
     fn a_surviving_residual_forbids_skip() {
@@ -4036,7 +4062,7 @@ mod tests {
         for y in 16..32 {
             for x in 16..32 {
                 let n = (lcg(&mut seed) % 31) as i32 - 15;
-                srcy[y * 48 + x] = (srcy[y * 48 + x] as i32 + n).clamp(0, 255) as u8;
+                srcy[y * 48 + x] = (i32::from(srcy[y * 48 + x]) + n).clamp(0, 255) as u8;
             }
         }
         let mut rec = fresh_rec();
@@ -4138,7 +4164,9 @@ mod tests {
                     // used-with-a-vector; intra when both unused.
                     let mut used_any = false;
                     for l in 0..2 {
-                        if !lcg(&mut seed).is_multiple_of(3) {
+                        if lcg(&mut seed).is_multiple_of(3) {
+                            frame.motion[l][addr * 16..addr * 16 + 16].fill(BlockMotion::default());
+                        } else {
                             let mv = Mv::new(
                                 (lcg(&mut seed) % 33) as i16 - 16,
                                 (lcg(&mut seed) % 33) as i16 - 16,
@@ -4150,8 +4178,6 @@ mod tests {
                                 ref_id: 1 + l as u16,
                             });
                             used_any = true;
-                        } else {
-                            frame.motion[l][addr * 16..addr * 16 + 16].fill(BlockMotion::default());
                         }
                     }
                     info.mbs[addr].decoded = true;
@@ -4379,7 +4405,7 @@ mod tests {
             .iter()
             .map(|p| {
                 let mut q = p.clone();
-                for v in q.data.iter_mut() {
+                for v in &mut q.data {
                     *v = 255 - *v / 2;
                 }
                 q
@@ -4520,7 +4546,7 @@ mod tests {
                 .chain(srcb.iter_mut())
                 .chain(srcr.iter_mut())
             {
-                *v = (*v as i32 + (lcg(&mut seed) % 17) as i32 - 8).clamp(0, 255) as u8;
+                *v = (i32::from(*v) + (lcg(&mut seed) % 17) as i32 - 8).clamp(0, 255) as u8;
             }
             let mut rec = fresh_rec();
             let (d, mv0) = code_centre(
@@ -4546,13 +4572,13 @@ mod tests {
                 let (bx, by) = (blk % 4, blk / 4);
                 let mut co = [0i32; 16];
                 for i in 0..16 {
-                    co[i] = d.luma[blk][i] as i32;
+                    co[i] = i32::from(d.luma[blk][i]);
                 }
                 dequant4x4(&mut co, &t.dequant.scale4[3][(qp % 6) as usize], qp, false);
                 idct4x4(&mut co);
                 for y in 0..4 {
                     for x in 0..4 {
-                        let p = pred[(by * 4 + y) * PRED_STRIDE + bx * 4 + x] as i32;
+                        let p = i32::from(pred[(by * 4 + y) * PRED_STRIDE + bx * 4 + x]);
                         let want = (p + co[y * 4 + x]).clamp(0, 255) as u8;
                         let got = rec[0].data[off + (by * 4 + y) * rec[0].stride + bx * 4 + x];
                         assert_eq!(got, want, "qp={qp} luma blk={blk} ({x},{y})");
@@ -4570,21 +4596,21 @@ mod tests {
                 let m = (qp % 6) as usize;
                 let mut dc = [0i32; 4];
                 for i in 0..4 {
-                    dc[i] = d.chroma_dc[comp][i] as i32;
+                    dc[i] = i32::from(d.chroma_dc[comp][i]);
                 }
                 chroma_dc_transform_420(&mut dc, t.dequant.scale4[4 + comp][m][0], qp);
                 for blk in 0..4 {
                     let (bx, by) = (blk % 2, blk / 2);
                     let mut co = [0i32; 16];
                     for i in 0..16 {
-                        co[i] = d.chroma_ac[comp][blk][i] as i32;
+                        co[i] = i32::from(d.chroma_ac[comp][blk][i]);
                     }
                     dequant4x4(&mut co, &t.dequant.scale4[4 + comp][m], qp, false);
                     co[0] = dc[blk];
                     idct4x4(&mut co);
                     for y in 0..4 {
                         for x in 0..4 {
-                            let p = cpred[(by * 4 + y) * PRED_STRIDE + bx * 4 + x] as i32;
+                            let p = i32::from(cpred[(by * 4 + y) * PRED_STRIDE + bx * 4 + x]);
                             let want = (p + co[y * 4 + x]).clamp(0, 255) as u8;
                             let got = plane.data[coff + (by * 4 + y) * plane.stride + bx * 4 + x];
                             assert_eq!(got, want, "qp={qp} comp={comp} blk={blk} ({x},{y})");
@@ -4613,7 +4639,7 @@ mod tests {
                 .chain(srcb.iter_mut())
                 .chain(srcr.iter_mut())
             {
-                *v = (*v as i32 + (lcg(&mut seed) % 21) as i32 - 10).clamp(0, 255) as u8;
+                *v = (i32::from(*v) + (lcg(&mut seed) % 21) as i32 - 10).clamp(0, 255) as u8;
             }
             let mut rec = fresh_rec();
             let (d, _mv0) = code_centre(
@@ -4652,13 +4678,7 @@ mod tests {
                 }
                 any_dc |= d.chroma_dc[comp][..4].iter().any(|&v| v != 0);
             }
-            let want = if any_ac {
-                2
-            } else if any_dc {
-                1
-            } else {
-                0
-            };
+            let want = if any_ac { 2 } else { u8::from(any_dc) };
             assert_eq!(d.cbp_chroma, want, "qp={qp}");
         }
     }

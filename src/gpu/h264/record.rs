@@ -3,6 +3,10 @@
 use std::collections::HashMap;
 
 use super::Geometry;
+#[allow(
+    clippy::wildcard_imports,
+    reason = "the blocks and flags the kernels share with this side"
+)]
 use super::kernels::*;
 use crate::h264::deblock::DeblockParams;
 use crate::h264::frame::{Frame, PARITY_FRAME};
@@ -206,7 +210,7 @@ pub(crate) struct Recorder {
     pub(super) mb_level: Vec<u32>,
 }
 
-/// The flags of what an Intra_NxN block of `mode` reads, of what there is.
+/// The flags of what an `Intra_NxN` block of `mode` reads, of what there is.
 pub(super) fn nxn_reads(mode: u8, av: IntraAvail, eight: bool) -> u32 {
     let (top, left, corner) = match mode {
         0 | 3 | 7 => (true, false, false),
@@ -221,6 +225,10 @@ pub(super) fn nxn_reads(mode: u8, av: IntraAvail, eight: bool) -> u32 {
     flags_of(top, left, tl, tr)
 }
 
+#[allow(
+    clippy::fn_params_excessive_bools,
+    reason = "one per neighbour, in the order of the flags"
+)]
 pub(super) fn flags_of(top: bool, left: bool, tl: bool, tr: bool) -> u32 {
     let bit = |on: bool, f: u32| if on { f } else { 0 };
     bit(top, A_TOP) | bit(left, A_LEFT) | bit(tl, A_TL) | bit(tr, A_TR)
@@ -261,7 +269,7 @@ impl Recorder {
         let field = parity != PARITY_FRAME;
         for p in 0..3 {
             self.base[p] = geo.off[p] + if parity == 1 { geo.width[p] } else { 0 };
-            self.pitch[p] = geo.width[p] << field as u32;
+            self.pitch[p] = geo.width[p] << u32::from(field);
         }
     }
 
@@ -271,7 +279,7 @@ impl Recorder {
         // A field macroblock's blocks are on every other row: cells are
         // single rows in an MBAFF frame.
         let ys = if self.mbaff { 0 } else { 2 };
-        let h = geo.height[0] as usize >> field as u32;
+        let h = geo.height[0] as usize >> u32::from(field);
         let n = if self.separate { 3 } else { 1 };
         for m in &mut self.luma_levels[..n] {
             m.reset(geo.width[0] as usize, h, 2, ys);
@@ -280,7 +288,7 @@ impl Recorder {
             self.chroma,
             Some(ChromaFormat::Yuv420 | ChromaFormat::Yuv422)
         ) {
-            let h = geo.height[1] as usize >> field as u32;
+            let h = geo.height[1] as usize >> u32::from(field);
             self.chroma_levels.reset(geo.width[1] as usize, h, 3, ys);
         }
         self.seen.clear();
@@ -292,7 +300,7 @@ impl Recorder {
     /// new part if it was before.
     fn note(&mut self, k: usize, addr: usize, mbw: usize, field: bool) {
         let mbs = self.seen.len() / if self.separate { 3 } else { 1 };
-        let kind = 1 + field as u8;
+        let kind = 1 + u8::from(field);
         let at = k * mbs + addr;
         let mut again = self.seen[at] != 0;
         if self.mbaff {
@@ -415,7 +423,7 @@ impl Recorder {
             self.coefs
                 .extend(v.iter().map(|&c| c.clamp(-32768, 32767) as i16));
             (0, at)
-        } else if v.iter().all(|&c| c == c as i16 as i32) {
+        } else if v.iter().all(|&c| c == i32::from(c as i16)) {
             self.coefs.extend(v.iter().map(|&c| c as i16));
             (0, at)
         } else {
@@ -430,14 +438,14 @@ impl Recorder {
     fn transform(&mut self, c: &[i32], dc: Option<i32>) -> (u32, u32) {
         let eight = c.len() == 64;
         let first = match (dc, self.narrow) {
-            (Some(d), true) => d as i16 as i32,
+            (Some(d), true) => i32::from(d as i16),
             (Some(d), false) => d,
             (None, true) => c[0].clamp(-32768, 32767),
             (None, false) => c[0],
         };
         if c[1..].iter().all(|&v| v == 0) {
             let v = if self.narrow {
-                ((first as i16).wrapping_add(32) >> 6) as i32
+                i32::from((first as i16).wrapping_add(32) >> 6)
             } else {
                 first.wrapping_add(32) >> 6
             };
@@ -599,7 +607,7 @@ impl Recorder {
                         flags: t
                             | (k as u32) << S_PLANE
                             | P_16X16 << S_PRED
-                            | (mode as u32) << S_MODE
+                            | u32::from(mode) << S_MODE
                             | reads
                             | (bx as u32) << S_BX
                             | (by as u32) << S_BY,
@@ -611,7 +619,7 @@ impl Recorder {
         Ok(())
     }
 
-    /// An Intra_4x4 or Intra_8x8 block, at 4x4 block `raster`.
+    /// An `Intra_4x4` or `Intra_8x8` block, at 4x4 block `raster`.
     #[allow(clippy::too_many_arguments)]
     fn nxn(
         &mut self,
@@ -683,7 +691,7 @@ impl Recorder {
                 flags: t
                     | (k as u32) << S_PLANE
                     | class << S_PRED
-                    | (mode as u32) << S_MODE
+                    | u32::from(mode) << S_MODE
                     | reads,
             },
         );
@@ -755,7 +763,7 @@ impl Recorder {
                         flags: t
                             | (1 + comp as u32) << S_PLANE
                             | class << S_PRED
-                            | (layer.chroma_mode as u32) << S_MODE
+                            | u32::from(layer.chroma_mode) << S_MODE
                             | reads
                             | (blk as u32 % 2) << S_BX
                             | (blk as u32 / 2) << S_BY,
@@ -776,7 +784,7 @@ impl Recorder {
                 );
             }
         }
-        self.chroma_levels.set(place, level + si as u32);
+        self.chroma_levels.set(place, level + u32::from(si));
         Ok(())
     }
 
@@ -834,7 +842,11 @@ impl Recorder {
         let ac = &layer.chroma_ac[comp];
         self.switching(
             T_SPC,
-            [layer.qpc_prime[comp], ctx.sp_qsc[comp], switching as i32],
+            [
+                layer.qpc_prime[comp],
+                ctx.sp_qsc[comp],
+                i32::from(switching),
+            ],
             &[&layer.chroma_dc[comp][..4], &ac[0], &ac[1], &ac[2], &ac[3]],
         )
     }
@@ -845,12 +857,11 @@ impl Recorder {
 
     fn view(&mut self, slot: u32, parity: u8) -> u8 {
         let v = (slot, parity);
-        let at = match self.views.iter().position(|&o| o == v) {
-            Some(i) => i,
-            None => {
-                self.views.push(v);
-                self.views.len() - 1
-            }
+        let at = if let Some(i) = self.views.iter().position(|&o| o == v) {
+            i
+        } else {
+            self.views.push(v);
+            self.views.len() - 1
         };
         // At most sixteen frames and a stand-in, three ways each.
         debug_assert!(at < NO_REF as usize);
@@ -931,7 +942,7 @@ impl Recorder {
             let (off, stride) = self.luma_place(0, g);
             for b in 0..16usize {
                 let levels = &layer.coef[0][b * 16..b * 16 + 16];
-                let head = [layer.qp_prime, ctx.sp_qs, ctx.sp_switch as i32];
+                let head = [layer.qp_prime, ctx.sp_qs, i32::from(ctx.sp_switch)];
                 let t = self.switching(T_SP4, head, &[levels]);
                 let o = off + (b / 4 * 4) as u32 * stride + (b % 4 * 4) as u32;
                 self.add(o, stride, 0, t);

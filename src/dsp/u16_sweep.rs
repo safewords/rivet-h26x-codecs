@@ -425,12 +425,13 @@ fn deblock_plane(
 /// The loop filters, every entry: luma and chroma, normal and strong,
 /// vertical and horizontal, and the MBAFF eight-line luma edges.
 pub fn h264_deblock(tables: &[(&str, H264Dsp<u16>)]) -> Result<u64, String> {
+    const TRIALS: u32 = 600;
+
     let s = H264Dsp::<u16>::SCALAR;
     let mut rng = Rng(0x00de_b10c);
     let mut n = 0;
     let stride = 48;
     let off = 8 * stride + 8;
-    const TRIALS: u32 = 600;
     for bd in H264_DEPTHS {
         let max = (1i32 << bd) - 1;
         let scale = 1i32 << (bd - 8);
@@ -447,7 +448,7 @@ pub fn h264_deblock(tables: &[(&str, H264Dsp<u16>)]) -> Result<u64, String> {
                 rng.below(19) as i32 * scale
             };
             let mut tc0 = [0i16; 4];
-            for t in tc0.iter_mut() {
+            for t in &mut tc0 {
                 // −1 is bS 0, left unscaled; tC0 itself runs to 25 (Table 8-17).
                 let v = rng.below(27) as i32 - 1;
                 *t = if v < 0 { -1 } else { (v * scale) as i16 };
@@ -472,7 +473,7 @@ pub fn h264_deblock(tables: &[(&str, H264Dsp<u16>)]) -> Result<u64, String> {
                     "deblock entry {which}, {bd} bits, plane kind {kind}, alpha {alpha} beta {beta} tc0 {tc0:?} (trial {trial})"
                 )
             })?;
-            filtered += changed as u32;
+            filtered += u32::from(changed);
         }
         // A sweep whose planes never pass the alpha / beta tests compares
         // unfiltered planes and proves nothing.
@@ -670,7 +671,7 @@ pub fn distortion(tables: &[(&str, DistortionDsp<u16>)]) -> Result<u64, String> 
         let want = (
             m * 4096,
             256 * ((16 * m + 1) >> 1),
-            m as u64 * m as u64 * 4096,
+            u64::from(m) * u64::from(m) * 4096,
         );
         for (name, d) in tables {
             for (x, y) in [(&zero, &full), (&full, &zero)] {

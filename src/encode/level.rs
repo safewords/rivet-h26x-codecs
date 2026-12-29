@@ -49,7 +49,7 @@
 //!   factor (H.264 E.2.2, H.265 E.3.3), and the stream has to conform to
 //!   that one too.
 //! - **Lossless**: the stream is as large as its samples. H.264 codes
-//!   every lossless macroblock as I_PCM, so the size is exact: raw samples
+//!   every lossless macroblock as `I_PCM`, so the size is exact: raw samples
 //!   plus the `mb_type` and alignment around them. For H.265's
 //!   transquant-bypass it is the rate of content that does not compress.
 //!   So a lossless stream is held to the raw rate, to a buffer that holds
@@ -441,9 +441,15 @@ impl H264Stream {
 /// Table A-1 that admits it (see the module documentation for exactly
 /// what that reads). `g` is the geometry the SPS is written from.
 ///
+/// # Errors
+///
 /// Refuses, naming the limits exceeded, when no level admits the stream.
 /// The encoder calls this before it writes anything, so the refusal comes
 /// before a header that would have claimed a level the stream breaks.
+#[allow(
+    clippy::missing_panics_doc,
+    reason = "4.1 is a row of the table, so there is always a level to name"
+)]
 pub fn h264(cfg: &Config, g: &h264_syntax::Geometry) -> Result<Level> {
     let s = H264Stream::new(cfg, g);
     if let Some(row) = H264_LEVELS.iter().find(|row| s.exceeds(row).is_empty()) {
@@ -507,6 +513,7 @@ impl MotionLimits {
     /// The limits of the H.264 level whose `level_idc` is `idc` (Table
     /// A-1). A `level_idc` outside the table — which the encoder never
     /// writes — gets none.
+    #[must_use]
     pub fn h264(idc: u8) -> MotionLimits {
         match H264_LEVELS.iter().find(|row| row.idc == idc) {
             Some(row) => MotionLimits {
@@ -525,6 +532,7 @@ impl MotionLimits {
 
     /// Whether an 8x8 quarter may be coded as `parts` sub-partitions (1, 2
     /// or 4) predicted from `lists` lists each (1, or 2 for bi-prediction).
+    #[must_use]
     pub fn allows_sub_8x8(&self, parts: usize, lists: usize) -> bool {
         (parts == 1 || lists == 1 || !self.no_bi_below_8x8)
             && (parts * lists) as u64 <= u64::from(self.max_mvs_per_8x8)
@@ -534,6 +542,7 @@ impl MotionLimits {
     /// samples of those rows: `±(range - 1)`, so that a quarter-sample
     /// refinement of at most three quarters either way stays inside
     /// `[-range, range - 1/4]`.
+    #[must_use]
     pub fn vertical_search(&self, field: bool) -> i32 {
         let range = if field {
             self.max_vmv_r / 2
@@ -802,6 +811,7 @@ const H265_MAIN_444_16_INTRA: H265Profile = rext(
 /// with the flags that describe it (no bit-depth limit below 16, its
 /// chroma limits, not intra, lower bit rate): a combination Table A.2
 /// reserves, which no decoder is required to accept, and says so.
+#[must_use]
 pub fn h265_profile(cfg: &Config, g: &h265_syntax::Geometry) -> H265Profile {
     match (g.chroma, g.bit_depth) {
         (ChromaFormat::Yuv420, 8) => H265_MAIN,
@@ -1007,6 +1017,7 @@ impl H265Stream {
 /// the lowest High-tier level, else level 8.5 (see the module
 /// documentation). `g` is the geometry the SPS is written from. Never
 /// refuses: H.265 has a label for a stream beyond every level.
+#[must_use]
 pub fn h265(cfg: &Config, g: &h265_syntax::Geometry) -> Level {
     let s = H265Stream::new(cfg, g);
     for high in [false, true] {
@@ -1178,9 +1189,9 @@ mod tests {
     }
 
     /// The level reads the exact frame rate. 1600x656 is 4100 macroblocks:
-    /// at 60 a second that is 246000, past level 4's MaxMBPS of 245760,
+    /// at 60 a second that is 246000, past level 4's `MaxMBPS` of 245760,
     /// and at 59.94 it is 245754, inside it. 2624x1600 does the same at
-    /// level 5.1's 983040, and 1056x1056 at H.265 level 4's MaxLumaSr —
+    /// level 5.1's 983040, and 1056x1056 at H.265 level 4's `MaxLumaSr` —
     /// 66,908,160 samples a second at 60, 66,841,252 at 59.94, against
     /// 66,846,720. And fR's 172 pictures a second, below level 6, is a
     /// ceiling 172.5 is above.
@@ -1407,7 +1418,7 @@ mod tests {
         );
     }
 
-    /// Lossless is I_PCM: 64x64 at 30 is 1.5 Mbit/s of samples, past level
+    /// Lossless is `I_PCM`: 64x64 at 30 is 1.5 Mbit/s of samples, past level
     /// 1.3's 960 kbit/s. The same picture at a quantiser is level 1.
     #[test]
     fn h264_lossless_is_held_to_its_raw_rate() {
@@ -1479,7 +1490,7 @@ mod tests {
     /// possible, and the answer is where level 4.1 ends: the largest
     /// picture at level 4.1, and one macroblock row or column past it,
     /// each way the limit can be crossed — `MaxLumaPs` 2,228,224 (2048x1088
-    /// is exactly that) and the longest side, Sqrt(8 * MaxLumaPs) = 4222.
+    /// is exactly that) and the longest side, Sqrt(8 * `MaxLumaPs`) = 4222.
     #[test]
     fn h265_ctb16_stops_where_level_4_1_does() {
         for (w, h, beyond) in [
@@ -1651,7 +1662,7 @@ mod tests {
     /// Each format's H.265 profile is Table A.2's row for it, flag for flag,
     /// in both parameter sets: `general_profile_idc`, then — for the format
     /// range extensions profiles — the nine constraint flags that follow the
-    /// four source flags (bits 44..53 of the profile_tier_level, which the
+    /// four source flags (bits 44..53 of the `profile_tier_level`, which the
     /// VPS starts at bit 32 and the SPS at bit 8). Main and Main 10 leave
     /// the 43 bits zero. The rows are the standard's, typed out again here
     /// rather than read from the table they check.
@@ -1868,7 +1879,7 @@ mod tests {
 
     /// `MaxMvsPer2Mb` and `MinLumaBiPredSize` (A.3.2(i), A.3.3(e)), counted
     /// on the output. The same `--subparts` content at 352x288 is level 1.3
-    /// at 30 pictures a second, 3 at 80 and 3.1 at 120 (MaxMBPS alone
+    /// at 30 pictures a second, 3 at 80 and 3.1 at 120 (`MaxMBPS` alone
     /// decides it) — the three regimes of those limits for the price of a
     /// CIF picture rather than a 720p one — at QP 4, where splitting is
     /// cheap. Each stream is decoded on one thread with the decoder's census

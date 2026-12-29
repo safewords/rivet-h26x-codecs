@@ -396,7 +396,7 @@ pub(crate) fn abs(v: i32) -> i32 {
 
 #[inline(always)]
 pub(crate) fn sign(v: i32) -> i32 {
-    (v > 0) as i32 - (v < 0) as i32
+    i32::from(v > 0) - i32::from(v < 0)
 }
 
 /// The chroma subsampling shifts of component `comp`.
@@ -453,7 +453,8 @@ pub(crate) unsafe fn interpolate<const TAPS: usize>(
     let reach = TAPS as i32 / 2 - 1;
     unsafe {
         let row = |y: i32| plane.offset(clip3(0, plane_h - 1, y) as isize * plane_w as isize);
-        let at = |row: *const u16, x: i32| *row.offset(clip3(0, plane_w - 1, x) as isize) as i32;
+        let at =
+            |row: *const u16, x: i32| i32::from(*row.offset(clip3(0, plane_w - 1, x) as isize));
         if fy.is_null() {
             let mut j = 0;
             while j < h {
@@ -467,7 +468,7 @@ pub(crate) unsafe fn interpolate<const TAPS: usize>(
                         let mut s = 0;
                         let mut k = 0;
                         while k < TAPS {
-                            s += *fx.add(k) as i32 * at(r, xi + k as i32 - reach);
+                            s += i32::from(*fx.add(k)) * at(r, xi + k as i32 - reach);
                             k += 1;
                         }
                         s >> shift1
@@ -493,7 +494,7 @@ pub(crate) unsafe fn interpolate<const TAPS: usize>(
                     let mut s = 0;
                     let mut k = 0;
                     while k < TAPS {
-                        s += *fx.add(k) as i32 * at(r, xi + k as i32 - reach);
+                        s += i32::from(*fx.add(k)) * at(r, xi + k as i32 - reach);
                         k += 1;
                     }
                     s >> shift1
@@ -512,7 +513,7 @@ pub(crate) unsafe fn interpolate<const TAPS: usize>(
                 let mut s = 0;
                 let mut k = 0;
                 while k < TAPS {
-                    s += *fy.add(k) as i32 * *tmp.add((j + k) * CELL + i) as i32;
+                    s += i32::from(*fy.add(k)) * i32::from(*tmp.add((j + k) * CELL + i));
                     k += 1;
                 }
                 *out.add(j * CELL + i) = (s >> shift) as i16;
@@ -543,7 +544,7 @@ pub(crate) unsafe fn inter_component<const TAPS: usize>(
             let r = *c.refs.get_unchecked(list);
             if r != NO_REF {
                 let mv = c.mv.get_unchecked(list);
-                let (mx, my) = (mv[0] as i32, mv[1] as i32);
+                let (mx, my) = (i32::from(mv[0]), i32::from(mv[1]));
                 let plane = *(*p.refs.add(r as usize)).planes.get_unchecked(comp);
                 // The vector in units of 1/4 (luma) or 1/8 sample.
                 let (mx, my, frac) = if comp == 0 {
@@ -579,7 +580,7 @@ pub(crate) unsafe fn inter_component<const TAPS: usize>(
         }
         // Weighted sample prediction (8.5.3.3.4).
         let both = c.refs[0] != NO_REF && c.refs[1] != NO_REF;
-        let one = (c.refs[0] == NO_REF) as usize;
+        let one = usize::from(c.refs[0] == NO_REF);
         let max = (1 << depth) - 1;
         // v = ((a * w0 + b * w1 + round) >> shift) + offset
         let (w0, w1, round, shift, offset);
@@ -613,9 +614,9 @@ pub(crate) unsafe fn inter_component<const TAPS: usize>(
             let dst = recon_at(p, comp, x, y + j);
             let mut i = 0;
             while i < w {
-                let mut v = *a.add(j * CELL + i) as i32 * w0;
+                let mut v = i32::from(*a.add(j * CELL + i)) * w0;
                 if both {
-                    v += *b.add(j * CELL + i) as i32 * w1;
+                    v += i32::from(*b.add(j * CELL + i)) * w1;
                 }
                 *dst.add(i) = clip3(0, max, ((v + round) >> shift) + offset) as u16;
                 i += 1;
@@ -659,6 +660,7 @@ pub const ADD: u32 = 1 << 31;
 
 /// log2 of the lines of a transform of size `1 << log2` that are one item:
 /// a line of 32 is work enough, and four of 4 are no more.
+#[must_use]
 pub const fn log2_lines(log2: u32) -> u32 {
     if log2 < 4 { 2 } else { 5 - log2 }
 }
@@ -691,10 +693,10 @@ unsafe fn residual_at(p: &HevcPicture, comp: usize, x: usize, y: usize) -> *mut 
 unsafe fn basis(b: &HevcBlock, k: usize, i: usize) -> i32 {
     unsafe {
         if b.kind == DST {
-            *DST4.as_ptr().cast::<i8>().add(k * 4 + i) as i32
+            i32::from(*DST4.as_ptr().cast::<i8>().add(k * 4 + i))
         } else {
-            let step = 5 - b.log2 as u32;
-            *DCT32.as_ptr().cast::<i8>().add(((k << step) << 5) + i) as i32
+            let step = 5 - u32::from(b.log2);
+            i32::from(*DCT32.as_ptr().cast::<i8>().add(((k << step) << 5) + i))
         }
     }
 }
@@ -708,7 +710,7 @@ pub unsafe fn hevc_columns(p: &HevcPicture, item: u32) {
     unsafe {
         let (block, part, _) = part_of(p, item);
         let b = &*p.blocks.add(block);
-        let lines = log2_lines(b.log2 as u32);
+        let lines = log2_lines(u32::from(b.log2));
         let n = 1usize << b.log2;
         let (cols, rows) = (b.cols as usize, b.rows as usize);
         let c = p.coeffs.add(b.coeffs as usize);
@@ -722,7 +724,7 @@ pub unsafe fn hevc_columns(p: &HevcPicture, item: u32) {
                 let mut s = 0;
                 let mut k = 0;
                 while k < rows {
-                    s += basis(b, k, y) * *c.add(k * cols + x) as i32;
+                    s += basis(b, k, y) * i32::from(*c.add(k * cols + x));
                     k += 1;
                 }
                 *out.add(y * stride + x) = clip16((s + 64) >> 7);
@@ -742,7 +744,7 @@ pub unsafe fn hevc_rows(p: &HevcPicture, item: u32) {
     unsafe {
         let (block, part, add) = part_of(p, item);
         let b = &*p.blocks.add(block);
-        let lines = log2_lines(b.log2 as u32);
+        let lines = log2_lines(u32::from(b.log2));
         let (n, cols, comp) = (1usize << b.log2, b.cols as usize, b.comp as usize);
         let depth = depth_of(p, comp);
         let max = (1 << depth) - 1;
@@ -757,7 +759,7 @@ pub unsafe fn hevc_rows(p: &HevcPicture, item: u32) {
             let to = recon_at(p, comp, b.x as usize, b.y as usize + y);
             let mut k = 0;
             while k < cols {
-                *line.add(k) = *row.add(k) as i32;
+                *line.add(k) = i32::from(*row.add(k));
                 k += 1;
             }
             let mut x = 0;
@@ -771,7 +773,7 @@ pub unsafe fn hevc_rows(p: &HevcPicture, item: u32) {
                 let v = clip16((s + round) >> shift);
                 *row.add(x) = v;
                 if add {
-                    *to.add(x) = clip3(0, max, *to.add(x) as i32 + v as i32) as u16;
+                    *to.add(x) = clip3(0, max, i32::from(*to.add(x)) + i32::from(v)) as u16;
                 }
                 x += 1;
             }
@@ -825,11 +827,11 @@ pub unsafe fn hevc_blocks(p: &HevcPicture, item: u32) {
                 };
                 let mut v = 0;
                 if cx < cols && cy < rows {
-                    v = *c.add(cy * cols + cx) as i32;
+                    v = i32::from(*c.add(cy * cols + cx));
                     if b.kind == SKIP {
                         // 8.6.4.2: tsShift = 5 + Log2(nTbS), bdShift = 20 - bitDepth.
-                        let up = 5 + b.log2 as u32;
-                        v = clip16(((v << up) + (1 << (19 - depth))) >> (20 - depth)) as i32;
+                        let up = 5 + u32::from(b.log2);
+                        v = i32::from(clip16(((v << up) + (1 << (19 - depth))) >> (20 - depth)));
                     }
                 }
                 let mut v = v as i16;
@@ -842,7 +844,7 @@ pub unsafe fn hevc_blocks(p: &HevcPicture, item: u32) {
                 }
                 *row.add(x) = v;
                 if add {
-                    *to.add(x) = clip3(0, max, *to.add(x) as i32 + v as i32) as u16;
+                    *to.add(x) = clip3(0, max, i32::from(*to.add(x)) + i32::from(v)) as u16;
                 }
                 x += 1;
             }
@@ -872,9 +874,9 @@ pub unsafe fn hevc_cross(p: &HevcPicture, item: u32) {
             let to = recon_at(p, comp, b.x as usize, b.y as usize + y);
             let mut x = 0;
             while x < n {
-                let l = ((*luma.add(x) as i32) << dc) >> dy;
-                let v = clip16(*own.add(x) as i32 + ((b.res_scale as i32 * l) >> 3));
-                *to.add(x) = clip3(0, max, *to.add(x) as i32 + v as i32) as u16;
+                let l = (i32::from(*luma.add(x)) << dc) >> dy;
+                let v = clip16(i32::from(*own.add(x)) + ((i32::from(b.res_scale) * l) >> 3));
+                *to.add(x) = clip3(0, max, i32::from(*to.add(x)) + i32::from(v)) as u16;
                 x += 1;
             }
             y += 1;
@@ -904,12 +906,12 @@ pub unsafe fn hevc_intra(p: &HevcPicture, item: u32) {
         let at = recon_at(p, comp, x, y);
         let r = residual_at(p, comp, x, y);
         let add = c.block != NO_BLOCK && c.flags & CROSS == 0;
-        let wide = c.log2 as u32 - 2;
+        let wide = u32::from(c.log2) - 2;
         let tile = (4 * (part & ((1 << wide) - 1)), 4 * (part >> wide));
         intra_tile(c, depth, shifts(p, comp), at, stride, tile, |i, j, v| {
             let i = j * stride + i;
             *at.add(i) = if add {
-                clip3(0, max, v + *r.add(i) as i32) as u16
+                clip3(0, max, v + i32::from(*r.add(i))) as u16
             } else {
                 v as u16
             };
@@ -996,6 +998,10 @@ impl Around<'_> {
     /// take the value before them, the first ones that of the first
     /// available (8.4.4.2.2).
     #[inline(always)]
+    #[allow(
+        clippy::manual_ilog2,
+        reason = "the PTX is made without `core`, and `ilog2` has a panic for 0"
+    )]
     unsafe fn raw(&self, i: i32) -> i32 {
         let (left, top) = (self.c.left, self.c.top);
         let at_corner = self.c.flags & CORNER != 0;
@@ -1045,9 +1051,9 @@ impl Around<'_> {
         }
         unsafe {
             if k < 0 {
-                *self.at.add((-k - 1) as usize * self.stride).sub(1) as i32
+                i32::from(*self.at.add((-k - 1) as usize * self.stride).sub(1))
             } else {
-                *self.at.sub(self.stride + 1).add(k as usize) as i32
+                i32::from(*self.at.sub(self.stride + 1).add(k as usize))
             }
         }
     }
@@ -1095,9 +1101,9 @@ pub(crate) unsafe fn intra_tile(
     (tx, ty): (usize, usize),
     put: impl Fn(usize, usize, i32),
 ) {
-    let log2 = c.log2 as u32;
+    let log2 = u32::from(c.log2);
     let ni = 1i32 << log2;
-    let mode = c.mode as i32;
+    let mode = i32::from(c.mode);
     let (tx, ty) = (tx as i32, ty as i32);
     unsafe {
         let max = (1 << depth) - 1;
@@ -1118,13 +1124,7 @@ pub(crate) unsafe fn intra_tile(
             } else {
                 from_horizontal
             };
-            let threshold = if ni == 8 {
-                7
-            } else if ni == 16 {
-                1
-            } else {
-                0
-            };
+            let threshold = if ni == 8 { 7 } else { i32::from(ni == 16) };
             if distance > threshold {
                 around.smooth = Smooth::Yes;
                 if c.flags & STRONG != 0 && ni == 32 {
@@ -1200,9 +1200,9 @@ pub(crate) unsafe fn intra_tile(
         // Angular (8.4.4.2.6): `u` runs along the main reference (the row
         // above for vertical modes), `v` away from it.
         let vertical = mode >= 18;
-        let angle = *ANGLE.as_ptr().add(((mode - 2) & 63) as usize) as i32;
+        let angle = i32::from(*ANGLE.as_ptr().add(((mode - 2) & 63) as usize));
         let inverse = if angle < 0 {
-            *INVERSE_ANGLE.as_ptr().add(((mode - 11) & 15) as usize) as i32
+            i32::from(*INVERSE_ANGLE.as_ptr().add(((mode - 11) & 15) as usize))
         } else {
             0
         };
@@ -1288,10 +1288,10 @@ pub(crate) unsafe fn deblock_luma(
     along: isize,
     max: i32,
 ) {
-    let (beta, tc) = (e.beta as i32, e.tc as i32);
+    let (beta, tc) = (i32::from(e.beta), i32::from(e.tc));
     unsafe {
         // Line `l`, `k` samples to the right of / below the edge.
-        let s = |l: isize, k: isize| *d.offset(l * along + k * across) as i32;
+        let s = |l: isize, k: isize| i32::from(*d.offset(l * along + k * across));
         let bend =
             |l: isize, k: isize, dir: isize| abs(s(l, k + 2 * dir) - 2 * s(l, k + dir) + s(l, k));
         let (dp0, dp3) = (bend(0, -1, -1), bend(3, -1, -1));
@@ -1359,13 +1359,13 @@ pub(crate) unsafe fn deblock_chroma(
     along: isize,
     max: i32,
 ) {
-    let tc = e.tc as i32;
+    let tc = i32::from(e.tc);
     unsafe {
         let mut l = 0;
         while l < e.lines as isize {
             let at = |k: isize| d.offset(l * along + k * across);
-            let (p1, p0) = (*at(-2) as i32, *at(-1) as i32);
-            let (q0, q1) = (*at(0) as i32, *at(1) as i32);
+            let (p1, p0) = (i32::from(*at(-2)), i32::from(*at(-1)));
+            let (q0, q1) = (i32::from(*at(0)), i32::from(*at(1)));
             let delta = clip3(-tc, tc, (((q0 - p0) << 2) + p1 - q1 + 4) >> 3);
             if e.flags & KEEP_P == 0 {
                 *at(-1) = clip3(0, max, p0 + delta) as u16;
@@ -1422,7 +1422,7 @@ unsafe fn sao_component(p: &HevcPicture, ctb: &HevcSao, comp: usize, cx: u32, cy
         let src = p.recon.get_unchecked(comp).cast_const();
         let dst = *p.output.get_unchecked(comp);
         let kind = *ctb.kind.get_unchecked(comp);
-        let class = *ctb.class.get_unchecked(comp) as i32;
+        let class = i32::from(*ctb.class.get_unchecked(comp));
         let offsets = ctb.offsets.get_unchecked(comp);
         let depth = depth_of(p, comp);
         let max = (1 << depth) - 1;
@@ -1445,7 +1445,7 @@ unsafe fn sao_component(p: &HevcPicture, ctb: &HevcSao, comp: usize, cx: u32, cy
             let mut x = x0;
             while x < x1 {
                 let at = y as isize * pw as isize + x as isize;
-                let v = *src.offset(at) as i32;
+                let v = i32::from(*src.offset(at));
                 let mut offset = 0;
                 let exempt = !p.exempt.is_null()
                     && *p
@@ -1455,7 +1455,7 @@ unsafe fn sao_component(p: &HevcPicture, ctb: &HevcSao, comp: usize, cx: u32, cy
                 if kind == 1 && !exempt {
                     let k = ((v >> (depth - 5)) - class) & 31;
                     if k < 4 {
-                        offset = *offsets.get_unchecked(k as usize) as i32;
+                        offset = i32::from(*offsets.get_unchecked(k as usize));
                     }
                 } else if kind == 2 && !exempt {
                     let usable = |x2: i32, y2: i32| {
@@ -1467,13 +1467,13 @@ unsafe fn sao_component(p: &HevcPicture, ctb: &HevcSao, comp: usize, cx: u32, cy
                     };
                     if usable(x + dx, y + dy) && usable(x - dx, y - dy) {
                         let step = dy as isize * pw as isize + dx as isize;
-                        let a = *src.offset(at + step) as i32;
-                        let b = *src.offset(at - step) as i32;
+                        let a = i32::from(*src.offset(at + step));
+                        let b = i32::from(*src.offset(at - step));
                         let e = sign(v - a) + sign(v - b);
                         if e != 0 {
                             // -2, -1, 1, 2 take SaoOffsetVal 1, 2, 3, 4.
                             let k = if e < 0 { e + 2 } else { e + 1 };
-                            offset = *offsets.get_unchecked(k as usize) as i32;
+                            offset = i32::from(*offsets.get_unchecked(k as usize));
                         }
                     }
                 }
@@ -1504,6 +1504,7 @@ pub unsafe fn hevc_fill(p: &HevcFill, item: u32) {
 
 /// The items of a [`hevc_pack`] launch.
 #[inline(always)]
+#[must_use]
 pub fn pack_items(p: &HevcPack) -> u32 {
     let of = |c: usize| p.width[c].div_ceil(PACK_SAMPLES) * p.height[c];
     of(0) + of(1) + of(2)
@@ -1514,6 +1515,10 @@ pub fn pack_items(p: &HevcPack) -> u32 {
 ///
 /// # Safety
 /// `p` describes a picture and a buffer its cropping window fits.
+#[allow(
+    clippy::cast_ptr_alignment,
+    reason = "whole words are read and written only where both addresses are checked to be aligned"
+)]
 pub unsafe fn hevc_pack(p: &HevcPack, item: u32) {
     unsafe {
         let mut item = item;

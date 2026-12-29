@@ -1,13 +1,17 @@
-//! NEON versions of the H.265 kernels (AArch64).
+//! NEON versions of the H.265 kernels (`AArch64`).
 //!
 //! Eight 16-bit lanes per vector. Interpolation multiplies each tap into
 //! 32-bit accumulators (`vmlal`), narrows with saturation; the inverse DCT is
 //! the matrix product across columns then along rows with `vmlal_n` per
 //! coefficient, restricted to the nonzero region. Every kernel is checked
-//! bit-exact against the scalar reference by the tests (run on AArch64 in CI).
+//! bit-exact against the scalar reference by the tests (run on `AArch64` in CI).
 
 #![cfg(target_arch = "aarch64")]
 
+#[allow(
+    clippy::wildcard_imports,
+    reason = "SIMD intrinsics are used by name throughout"
+)]
 use std::arch::aarch64::*;
 
 use super::hevc::HevcDsp;
@@ -245,7 +249,7 @@ unsafe fn fir_h<const TAPS: usize, const MODE: u8>(
     unsafe {
         let mut c = [0i16; 8];
         for k in 0..TAPS {
-            c[k] = taps[k] as i16;
+            c[k] = i16::from(taps[k]);
         }
         for y in 0..h {
             let s = src.add(y * src_stride);
@@ -279,7 +283,7 @@ unsafe fn fir_v<const TAPS: usize, const MODE: u8>(
     unsafe {
         let mut c = [0i16; 8];
         for k in 0..TAPS {
-            c[k] = taps[k] as i16;
+            c[k] = i16::from(taps[k]);
         }
         for y in 0..h {
             let mut x = 0;
@@ -319,7 +323,7 @@ fn qpel_h_neon(
             h,
             &QPEL_FILTERS[frac][..8],
             shift,
-        )
+        );
     }
 }
 
@@ -339,13 +343,13 @@ fn qpel_v_neon(
     unsafe {
         fir_v::<8, MODE_I16>(
             &Out16::i16(dst.as_mut_ptr(), w),
-            src.as_ptr() as *const i16,
+            src.as_ptr().cast::<i16>(),
             src_stride,
             w,
             h,
             &QPEL_FILTERS[frac][..8],
             shift,
-        )
+        );
     }
 }
 
@@ -369,7 +373,7 @@ pub(super) fn qpel_v2_neon(
             h,
             &QPEL_FILTERS[frac][..8],
             6,
-        )
+        );
     }
 }
 
@@ -394,7 +398,7 @@ fn epel_h_neon(
             h,
             &EPEL_FILTERS[frac],
             shift,
-        )
+        );
     }
 }
 
@@ -413,13 +417,13 @@ fn epel_v_neon(
     unsafe {
         fir_v::<4, MODE_I16>(
             &Out16::i16(dst.as_mut_ptr(), w),
-            src.as_ptr() as *const i16,
+            src.as_ptr().cast::<i16>(),
             src_stride,
             w,
             h,
             &EPEL_FILTERS[frac],
             shift,
-        )
+        );
     }
 }
 
@@ -443,7 +447,7 @@ pub(super) fn epel_v2_neon(
             h,
             &EPEL_FILTERS[frac],
             6,
-        )
+        );
     }
 }
 
@@ -561,7 +565,7 @@ fn fused16<const TAPS: usize, const MODE: u8>(
             // Samples < 2^15: reinterpreting the u16 plane as i16 is exact.
             (0, _) => fir_v::<TAPS, MODE>(
                 &out,
-                src.as_ptr().add(reach) as *const i16,
+                src.as_ptr().add(reach).cast::<i16>(),
                 src_stride,
                 w,
                 h,
@@ -609,7 +613,7 @@ fn qpel_uni_neon(
         tmp,
         &[],
         bit_depth,
-    )
+    );
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -637,7 +641,7 @@ fn epel_uni_neon(
         tmp,
         &[],
         bit_depth,
-    )
+    );
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -656,7 +660,7 @@ fn qpel_bi_neon(
 ) {
     fused16::<8, MODE_BI>(
         dst, dst_stride, src, src_stride, w, h, fx, fy, tmp, other, bit_depth,
-    )
+    );
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -675,7 +679,7 @@ fn epel_bi_neon(
 ) {
     fused16::<4, MODE_BI>(
         dst, dst_stride, src, src_stride, w, h, fx, fy, tmp, other, bit_depth,
-    )
+    );
 }
 
 // ----------------------------------------------------------------------
@@ -885,19 +889,19 @@ static T16: [[i16; 32]; 32] = build_t16();
 unsafe fn put<S: crate::hevc::frame::Sample>(dst: *mut S, v: uint16x8_t, n: usize) {
     unsafe {
         if S::BYTES == 2 {
-            return store_n_u16(dst as *mut u16, v, n);
+            return store_n_u16(dst.cast::<u16>(), v, n);
         }
         let b = vmovn_u16(v);
         match n {
-            8 => vst1_u8(dst as *mut u8, b),
+            8 => vst1_u8(dst.cast::<u8>(), b),
             4 => std::ptr::write_unaligned(
-                dst as *mut u32,
+                dst.cast::<u32>(),
                 vget_lane_u32::<0>(vreinterpret_u32_u8(b)),
             ),
             _ => {
                 let mut t = [0u8; 8];
                 vst1_u8(t.as_mut_ptr(), b);
-                std::ptr::copy_nonoverlapping(t.as_ptr(), dst as *mut u8, n);
+                std::ptr::copy_nonoverlapping(t.as_ptr(), dst.cast::<u8>(), n);
             }
         }
     }
@@ -957,7 +961,7 @@ pub(super) fn intra_planar_neon<S: crate::hevc::frame::Sample>(
                 let wl = vsubq_u16(vdupq_n_u16((n - 1) as u16), xs); // n-1-x
                 let wr = vaddq_u16(xs, vdupq_n_u16(1)); // x+1
                 let t = vld1q_u16(top.as_ptr().add(x));
-                let base = vdupq_n_u32((y as u32 + 1) * ln as u32 + n as u32);
+                let base = vdupq_n_u32((y as u32 + 1) * u32::from(ln) + n as u32);
                 let lo = vmlal_n_u16(
                     vmlal_n_u16(
                         vmlal_n_u16(base, vget_low_u16(wl), ly),
@@ -997,7 +1001,7 @@ pub(super) fn intra_dc_neon<S: crate::hevc::frame::Sample>(
         + top[..n]
             .iter()
             .chain(&left[..n])
-            .map(|&v| v as i32)
+            .map(|&v| i32::from(v))
             .sum::<i32>();
     let dc = sum >> (log2n + 1);
     unsafe {
@@ -1012,12 +1016,12 @@ pub(super) fn intra_dc_neon<S: crate::hevc::frame::Sample>(
         }
     }
     if edge {
-        dst[0] = S::from_i32((left[0] as i32 + 2 * dc + top[0] as i32 + 2) >> 2);
+        dst[0] = S::from_i32((i32::from(left[0]) + 2 * dc + i32::from(top[0]) + 2) >> 2);
         for x in 1..n {
-            dst[x] = S::from_i32((top[x] as i32 + 3 * dc + 2) >> 2);
+            dst[x] = S::from_i32((i32::from(top[x]) + 3 * dc + 2) >> 2);
         }
         for (y, &l) in left[..n].iter().enumerate().skip(1) {
-            dst[y * stride] = S::from_i32((l as i32 + 3 * dc + 2) >> 2);
+            dst[y * stride] = S::from_i32((i32::from(l) + 3 * dc + 2) >> 2);
         }
     }
 }
@@ -1056,7 +1060,7 @@ pub(super) fn intra_angular_neon<S: crate::hevc::frame::Sample>(
                 };
                 if transposed {
                     store_n_u16(
-                        tmp.as_mut_ptr().add(y * n + x) as *mut u16,
+                        tmp.as_mut_ptr().add(y * n + x).cast::<u16>(),
                         v,
                         (n - x).min(8),
                     );
@@ -1069,10 +1073,10 @@ pub(super) fn intra_angular_neon<S: crate::hevc::frame::Sample>(
         if !transposed {
             return;
         }
-        let t = tmp.as_ptr() as *const u16;
+        let t = tmp.as_ptr().cast::<u16>();
         if n == 4 {
             let rows: [int16x4_t; 4] =
-                std::array::from_fn(|j| vld1_s16(t.add(4 * j) as *const i16));
+                std::array::from_fn(|j| vld1_s16(t.add(4 * j).cast::<i16>()));
             let c = transpose4x4_s16(rows);
             for (j, v) in c.iter().enumerate() {
                 put(
@@ -1175,7 +1179,7 @@ pub(super) fn idct_neon<const N: usize>(
 ) {
     if max_x == 0 && max_y == 0 {
         let round2 = 1i32 << (bd_shift - 1);
-        let v = ((coeffs[0] as i32 * 64 + 64) >> 7).clamp(-32768, 32767);
+        let v = ((i32::from(coeffs[0]) * 64 + 64) >> 7).clamp(-32768, 32767);
         let r = ((v * 64 + round2) >> bd_shift).clamp(-32768, 32767) as i16;
         coeffs[..N * N].fill(r);
         return;
@@ -1315,11 +1319,11 @@ fn sao_edge_neon(
                 {
                     for xx in x..w {
                         let ii = origin + y * stride + xx;
-                        let v = src[ii] as i32;
-                        let a = src[(ii as isize + na) as usize] as i32;
-                        let b = src[(ii as isize + nb) as usize] as i32;
+                        let v = i32::from(src[ii]);
+                        let a = i32::from(src[(ii as isize + na) as usize]);
+                        let b = i32::from(src[(ii as isize + nb) as usize]);
                         let e = (2 + (v - a).signum() + (v - b).signum()) as usize;
-                        dst[ii] = (v + off[e] as i32).clamp(0, max) as u16;
+                        dst[ii] = (v + i32::from(off[e])).clamp(0, max) as u16;
                     }
                     break;
                 }
@@ -1623,10 +1627,10 @@ pub(super) unsafe fn chroma_lines4(
         let tcv = vld1q_s32(t.as_ptr());
         let m = |a: [bool; 2]| {
             let x = [
-                -(a[0] as i32),
-                -(a[0] as i32),
-                -(a[1] as i32),
-                -(a[1] as i32),
+                -i32::from(a[0]),
+                -i32::from(a[0]),
+                -i32::from(a[1]),
+                -i32::from(a[1]),
             ];
             vreinterpretq_u32_s32(vld1q_s32(x.as_ptr()))
         };

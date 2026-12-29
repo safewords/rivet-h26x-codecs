@@ -200,8 +200,8 @@ pub fn predict_partition<S: Sample>(
         let [pl, pcb, pcr] = &mut pred[list];
         let fb = rf.field_borders;
         // Luma: window two left / above the integer position, (w + 5) x (h + 5).
-        let xi = x as i32 + (mv.x as i32 >> 2);
-        let yi = y as i32 + (mv.y as i32 >> 2);
+        let xi = x as i32 + (i32::from(mv.x) >> 2);
+        let yi = y as i32 + (i32::from(mv.y) >> 2);
         let pos = ((mv.y & 3) as usize) * 4 + (mv.x & 3) as usize;
         let k = dsp.qpel[pos];
         interp(
@@ -245,20 +245,20 @@ pub fn predict_partition<S: Sample>(
         // subsampled vertically (4:2:2): `yFracC = (mv & 3) << 1` (8.4.1.4).
         // A field read of the opposite parity in 4:2:0 shifts the vertical
         // chroma vector by a quarter chroma sample (Table 8-10).
-        let mvcy = mv.y as i32
+        let mvcy = i32::from(mv.y)
             + if sh == 2 && cur_parity != PARITY_FRAME && rpar != PARITY_FRAME && rpar != cur_parity
             {
                 if cur_parity == 1 { 2 } else { -2 }
             } else {
                 0
             };
-        let xci = (x / sw) as i32 + (mv.x as i32 >> 3);
+        let xci = (x / sw) as i32 + (i32::from(mv.x) >> 3);
         let (yci, yf) = if sh == 2 {
             ((y / 2) as i32 + (mvcy >> 3), mvcy & 7)
         } else {
             (y as i32 + (mvcy >> 2), (mvcy & 3) << 1)
         };
-        let xf = (mv.x & 7) as i32;
+        let xf = i32::from(mv.x & 7);
         let kc = dsp.chroma;
         interp(
             &SrcView::of(&rf.cb, rpar, fb),
@@ -282,7 +282,7 @@ pub fn predict_partition<S: Sample>(
         );
     }
     let both = ref0.is_some() && ref1.is_some();
-    let single = if ref0.is_some() { 0 } else { 1 };
+    let single = usize::from(ref0.is_none());
     // Destination rows in the frame buffer.
     let (dy, dyc) = (
         geom.y_dst + geom.step * y_in,
@@ -305,7 +305,7 @@ pub fn predict_partition<S: Sample>(
         let b = &pred[1][c][..];
         match (both, weighting) {
             (false, Weighting::Default) => {
-                (dsp.copy)(dst, stride, if single == 0 { a } else { b }, pwid, phei)
+                (dsp.copy)(dst, stride, if single == 0 { a } else { b }, pwid, phei);
             }
             (true, Weighting::Default) => (dsp.avg)(dst, stride, a, b, pwid, phei),
             (false, Weighting::Weighted { log_wd, w: wt, o }) => {

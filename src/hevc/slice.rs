@@ -10,47 +10,47 @@ use super::sps::{Sps, StRps, parse_st_rps};
 /// NAL unit types the decoder distinguishes.
 #[allow(dead_code)]
 pub mod nal_type {
-    /// TRAIL_N.
+    /// `TRAIL_N`.
     pub const TRAIL_N: u8 = 0;
-    /// TRAIL_R.
+    /// `TRAIL_R`.
     pub const TRAIL_R: u8 = 1;
-    /// RADL_N.
+    /// `RADL_N`.
     pub const RADL_N: u8 = 6;
-    /// RADL_R.
+    /// `RADL_R`.
     pub const RADL_R: u8 = 7;
-    /// RASL_N.
+    /// `RASL_N`.
     pub const RASL_N: u8 = 8;
-    /// RASL_R.
+    /// `RASL_R`.
     pub const RASL_R: u8 = 9;
-    /// BLA_W_LP.
+    /// `BLA_W_LP`.
     pub const BLA_W_LP: u8 = 16;
-    /// BLA_W_RADL.
+    /// `BLA_W_RADL`.
     pub const BLA_W_RADL: u8 = 17;
-    /// BLA_N_LP.
+    /// `BLA_N_LP`.
     pub const BLA_N_LP: u8 = 18;
-    /// IDR_W_RADL.
+    /// `IDR_W_RADL`.
     pub const IDR_W_RADL: u8 = 19;
-    /// IDR_N_LP.
+    /// `IDR_N_LP`.
     pub const IDR_N_LP: u8 = 20;
-    /// CRA_NUT.
+    /// `CRA_NUT`.
     pub const CRA: u8 = 21;
-    /// VPS_NUT.
+    /// `VPS_NUT`.
     pub const VPS: u8 = 32;
-    /// SPS_NUT.
+    /// `SPS_NUT`.
     pub const SPS: u8 = 33;
-    /// PPS_NUT.
+    /// `PPS_NUT`.
     pub const PPS: u8 = 34;
-    /// AUD_NUT.
+    /// `AUD_NUT`.
     pub const AUD: u8 = 35;
-    /// EOS_NUT.
+    /// `EOS_NUT`.
     pub const EOS: u8 = 36;
-    /// EOB_NUT.
+    /// `EOB_NUT`.
     pub const EOB: u8 = 37;
-    /// FD_NUT.
+    /// `FD_NUT`.
     pub const FD: u8 = 38;
-    /// PREFIX_SEI_NUT.
+    /// `PREFIX_SEI_NUT`.
     pub const SEI_PREFIX: u8 = 39;
-    /// SUFFIX_SEI_NUT.
+    /// `SUFFIX_SEI_NUT`.
     pub const SEI_SUFFIX: u8 = 40;
 
     /// IRAP (16..=23).
@@ -136,6 +136,10 @@ pub struct LtEntry {
 
 /// A parsed slice segment header.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "flags of the syntax, each coded by itself"
+)]
 pub struct SliceHeader {
     /// NAL unit type.
     pub nal_type: u8,
@@ -161,7 +165,7 @@ pub struct SliceHeader {
     pub poc_lsb: u32,
     /// The short-term RPS in effect (from the SPS or coded here).
     pub st_rps: StRps,
-    /// Number of bits the coded st_ref_pic_set took (for the entry-point-less
+    /// Number of bits the coded `st_ref_pic_set` took (for the entry-point-less
     /// path nothing needs it; kept for completeness).
     pub st_rps_bits: u32,
     /// Long-term entries.
@@ -317,11 +321,7 @@ impl SliceHeader {
             poc_lsb = r.bits(sps.log2_max_poc_lsb);
             let short_term_ref_pic_set_sps_flag = r.flag();
             let num_sets = sps.st_rps.len();
-            if !short_term_ref_pic_set_sps_flag {
-                let before = r.position();
-                st_rps = parse_st_rps(&mut r, num_sets, num_sets, &sps.st_rps)?;
-                st_rps_bits = (r.position() - before) as u32;
-            } else {
+            if short_term_ref_pic_set_sps_flag {
                 if num_sets == 0 {
                     return Err(Error::bitstream(
                         "short_term_ref_pic_set_sps_flag with no SPS sets",
@@ -337,6 +337,10 @@ impl SliceHeader {
                     return Err(Error::bitstream("short_term_ref_pic_set_idx out of range"));
                 }
                 st_rps = sps.st_rps[idx].clone();
+            } else {
+                let before = r.position();
+                st_rps = parse_st_rps(&mut r, num_sets, num_sets, &sps.st_rps)?;
+                st_rps_bits = (r.position() - before) as u32;
             }
             if sps.long_term_ref_pics_present {
                 let mut num_lt_sps = 0;
@@ -438,7 +442,7 @@ impl SliceHeader {
             // NumPicTotalCurr (7-57) for the list modification bit width;
             // the current picture counts when it may reference itself.
             let num_pic_total_curr =
-                num_pic_total_curr_minus_cur(&st_rps, &lt) + pps.curr_pic_ref() as u32;
+                num_pic_total_curr_minus_cur(&st_rps, &lt) + u32::from(pps.curr_pic_ref());
             if pps.lists_modification_present && num_pic_total_curr > 1 {
                 let bits = 32 - (num_pic_total_curr - 1).leading_zeros();
                 if r.flag() {

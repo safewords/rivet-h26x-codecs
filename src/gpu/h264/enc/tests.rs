@@ -330,9 +330,9 @@ fn b_pictures_decode_to_the_reconstruction() {
                 (Entropy::Cabac, false, 2, false),
             ] {
                 let cfg = Config {
+                    bframes,
                     entropy,
                     transform_8x8,
-                    bframes,
                     pyramid,
                     ..config(112, 80, qp)
                 };
@@ -576,7 +576,7 @@ fn adaptive_quantisers_are_the_softwares() {
             frame,
             reference: false,
         };
-        let flying = engine.encode(vec![pic]).unwrap().pop().unwrap();
+        let flying = engine.encode(&[pic]).unwrap().pop().unwrap();
         let (heads, _) = engine.records(flying).unwrap();
         let (w, h) = (width as usize, height as usize);
         let want = crate::encode::aq::ctb_offsets(&picture[..w * h], w, w, h, 4, 8, strength);

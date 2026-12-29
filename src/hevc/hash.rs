@@ -177,7 +177,7 @@ fn crc16(data: &[u8]) -> u16 {
     for &b in data {
         for bit in 0..8 {
             let msb = (crc >> 15) & 1;
-            let v = ((b >> (7 - bit)) & 1) as u32;
+            let v = u32::from((b >> (7 - bit)) & 1);
             crc = (((crc << 1) + v) & 0xFFFF) ^ (msb * 0x1021);
         }
     }
@@ -196,9 +196,9 @@ fn checksum(bytes: &[u8], width: usize, wide: bool) -> u32 {
         let x = i % width;
         let y = i / width;
         let mask = ((x & 0xFF) ^ (y & 0xFF) ^ (x >> 8) ^ (y >> 8)) as u32;
-        sum = sum.wrapping_add((chunk[0] as u32) ^ mask);
+        sum = sum.wrapping_add(u32::from(chunk[0]) ^ mask);
         if wide {
-            sum = sum.wrapping_add((chunk[1] as u32) ^ mask);
+            sum = sum.wrapping_add(u32::from(chunk[1]) ^ mask);
         }
     }
     sum
@@ -266,7 +266,7 @@ mod tests {
 
     #[test]
     fn md5_known_answers() {
-        let hex = |d: [u8; 16]| d.iter().map(|b| format!("{b:02x}")).collect::<String>();
+        let hex = |d: [u8; 16]| format!("{:032x}", u128::from_be_bytes(d));
         assert_eq!(hex(md5(b"")), "d41d8cd98f00b204e9800998ecf8427e");
         assert_eq!(hex(md5(b"abc")), "900150983cd24fb0d6963f7d28e17f72");
         assert_eq!(

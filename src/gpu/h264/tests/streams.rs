@@ -69,10 +69,10 @@ fn source(c: &Config, n: u32) -> Vec<Vec<u8>> {
         .collect()
 }
 
-fn encoded(name: &str, c: Config, n: u32) {
+fn encoded(name: &str, c: &Config, n: u32) {
     let mut e = H264Encoder::new(c.clone()).unwrap_or_else(|e| panic!("{name}: {e}"));
     let mut stream = Vec::new();
-    for p in source(&c, n) {
+    for p in source(c, n) {
         for a in e.push(&p).unwrap() {
             stream.extend(a.data);
         }
@@ -108,7 +108,7 @@ fn every_format_and_depth() {
                     entropy,
                     ..config(chroma, depth)
                 };
-                encoded(&format!("{chroma:?} {depth} qp {qp}"), c, 5);
+                encoded(&format!("{chroma:?} {depth} qp {qp}"), &c, 5);
             }
         }
     }
@@ -132,7 +132,7 @@ fn interlaced() {
                     field_coding,
                     ..config(chroma, depth)
                 };
-                encoded(&format!("{chroma:?} {depth} {field_coding:?}"), c, 6);
+                encoded(&format!("{chroma:?} {depth} {field_coding:?}"), &c, 6);
             }
         }
     }
@@ -235,7 +235,7 @@ fn tools() {
         ),
     ];
     for (name, c) in all {
-        encoded(name, c, 7);
+        encoded(name, &c, 7);
     }
 }
 
@@ -372,7 +372,7 @@ fn launches_per_picture() {
             ..config(Yuv420, 10)
         };
         super::LAUNCHES.lock().unwrap().clear();
-        encoded(name, c, 7);
+        encoded(name, &c, 7);
         let mut l = super::LAUNCHES.lock().unwrap().clone();
         l.truncate(l.len() / 2);
         println!("{name}: (launches, of them intra) {l:?}");

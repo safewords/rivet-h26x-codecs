@@ -48,6 +48,10 @@ use crate::sample::Sample;
 
 /// How much analysis a macroblock gets — one per preset tier.
 #[derive(Clone, Copy, Debug)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "tools of the search, switched one by one"
+)]
 pub(crate) struct AnalysisCfg {
     /// The motion search.
     pub(crate) me: MeCfg,
@@ -66,7 +70,7 @@ pub(crate) struct AnalysisCfg {
     /// prediction this close leaves is a few levels of one, which the
     /// decision on the estimates would rarely keep.
     pub(crate) skip_loose: f32,
-    /// Intra_4x4 is analysed in P and B pictures (I pictures always
+    /// `Intra_4x4` is analysed in P and B pictures (I pictures always
     /// analyse it).
     pub(crate) i4x4: bool,
     /// How far the best intra estimate may trail the best inter one and
@@ -117,10 +121,10 @@ pub(crate) struct AnalysisCfg {
     /// of the best 16x16 or direct estimate (0: always searched).
     pub(crate) b_part_gate: f32,
     /// A P macroblock whose best 16x16 estimate is this factor of
-    /// Intra_16x16's estimate or more searches no partitions below 16x16
+    /// `Intra_16x16`'s estimate or more searches no partitions below 16x16
     /// (0: always does). Where intra leads, inter rarely wins at all: of
-    /// park_joy's P macroblocks (medium, QP 27) whose 16x16 estimate was
-    /// 1.2x Intra_16x16's or more, 11,500 went intra and 20 to a
+    /// `park_joy`'s P macroblocks (medium, QP 27) whose 16x16 estimate was
+    /// 1.2x `Intra_16x16`'s or more, 11,500 went intra and 20 to a
     /// partition shape.
     pub(crate) part_lead: f32,
     /// ... and one whose best inter estimate is this factor of it or more
@@ -134,14 +138,14 @@ pub(crate) struct AnalysisCfg {
     /// A B macroblock's 16x16 pair is refined only when it starts within
     /// this factor of the better single list's cost (0: always). A pair
     /// starting 1.1x behind never ended as the macroblock's 16x16 choice
-    /// in the measurement (park_joy, ducks_take_off, foreman, mobile).
+    /// in the measurement (`park_joy`, `ducks_take_off`, foreman, mobile).
     pub(crate) bi_ratio: f32,
     /// A 16x16 search at a further reference (P: past the first; B: each
     /// list past its first) is refined to sub-samples only when its
     /// whole-sample cost (SAD plus rate, the reference's bits included)
     /// is within this factor of the best whole-sample cost an earlier
     /// reference of the list reached (0: always refined). One that is not
-    /// is scored where its whole-sample search ended. Of park_joy's
+    /// is scored where its whole-sample search ended. Of `park_joy`'s
     /// (medium, QP 27) further references 1.5x or more behind, 4 of
     /// 17,500 P searches and 25 of 18,300 B ones would have won the
     /// list's 16x16 after refinement.
@@ -152,14 +156,14 @@ pub(crate) struct AnalysisCfg {
     /// the blocks after it will predict from, where the plain quantiser's
     /// reconstruction was not the one the stream carries.
     pub(crate) i_trellis_rd: bool,
-    /// I pictures: per Intra_4x4 / Intra_8x8 block, the modes whose
+    /// I pictures: per `Intra_4x4` / `Intra_8x8` block, the modes whose
     /// estimate (SATD plus mode bits) is within this factor of the best
     /// are coded and compared on `SSD + lambda * R`, `R` the block's mode
     /// and residual bins priced from the macroblock's context states ...
     pub(crate) i_rd_ratio: f32,
     /// ... at most this many of them (1: the estimate decides).
     pub(crate) i_rd_modes: usize,
-    /// I pictures: the best this many Intra_16x16 modes by estimate are
+    /// I pictures: the best this many `Intra_16x16` modes by estimate are
     /// coded and priced, not only the best one.
     pub(crate) i_rd_i16: usize,
     /// I pictures: the best this many chroma modes by estimate are priced
@@ -177,7 +181,7 @@ impl AnalysisCfg {
     /// within 0.98x (was 1.02: with the shape ratio, +0.41 % for 13 %).
     /// B pictures analyse intra only within 1.0x (+0.08 % for 2.4 % fewer
     /// instructions). Since the ninth round a P macroblock whose 16x16
-    /// estimate is no better than Intra_16x16's searches no partitions and
+    /// estimate is no better than `Intra_16x16`'s searches no partitions and
     /// no third reference past 1.2x, and one whose best inter estimate is
     /// 1.1x behind it codes no inter candidate (inter almost never wins
     /// there); a B pair is refined only from within 1.05x of the better
@@ -188,7 +192,7 @@ impl AnalysisCfg {
     /// veryfast, +0.04 % for 0.4 %, are left without it). Round 12B spent
     /// time where it buys BD-rate faster than x264's slope there (0.05 %
     /// per 1 %): four P references (was three), partitions searched up to
-    /// 1.1x Intra_16x16's estimate (was 1.0x) and partition pairs refined
+    /// 1.1x `Intra_16x16`'s estimate (was 1.0x) and partition pairs refined
     /// from within 1.1x, together -0.42 % for 5.6 % more cycles.
     pub(crate) const MEDIUM: AnalysisCfg = AnalysisCfg {
         me: MeCfg {
@@ -243,7 +247,7 @@ impl AnalysisCfg {
     /// P and B macroblocks decided on their estimates, only the winner
     /// coded (by the trellis in reference pictures), its transform size
     /// from the two Hadamard SATDs; skip is priced against the winner only
-    /// where its estimate is no worse, and Intra_4x4 is left to I pictures,
+    /// where its estimate is no worse, and `Intra_4x4` is left to I pictures,
     /// which are decided by pricing. Against the tier that priced one
     /// shape, skip and intra in every macroblock: +1.9 % BD-rate against
     /// x264 veryfast for 24 % fewer instructions. (The estimate decision
@@ -431,6 +435,10 @@ impl<'a, S: Sample> PicAn<'a, S> {
 
     /// Run the trellis from these CABAC context states (a CABAC picture's
     /// at its start), when the configuration asks for it.
+    #[allow(
+        clippy::large_types_passed_by_value,
+        reason = "it is moved into the trellis"
+    )]
     pub(crate) fn with_trellis(mut self, ctx: Option<[u8; 1024]>, bit_depth: u32) -> Self {
         if self.cfg.trellis {
             self.trellis = ctx.map(|ctx| Trellis {
@@ -740,7 +748,7 @@ fn put_block<S: Sample, const N: usize>(rec: &mut Recon<S>, off: usize, b: &[S])
     }
 }
 
-/// Bits an Intra_4x4 / Intra_8x8 mode costs: one for the predicted mode,
+/// Bits an `Intra_4x4` / `Intra_8x8` mode costs: one for the predicted mode,
 /// four otherwise.
 #[inline]
 fn mode_bits(mode: u8, predicted: u8) -> f32 {
@@ -762,7 +770,7 @@ fn rd_modes<const N: usize>(costs: &[f32; N], limit: f32, max: usize) -> ([u8; N
     (idx, n.min(max))
 }
 
-/// What a per-block rate-distortion choice of Intra_4x4 / Intra_8x8 modes
+/// What a per-block rate-distortion choice of `Intra_4x4` / `Intra_8x8` modes
 /// prices with: the CABAC context states the macroblock starts from and
 /// the squared-error multiplier.
 #[derive(Clone, Copy)]
@@ -782,7 +790,7 @@ impl BlockRd<'_> {
         crate::cabac_enc::state_bits(self.states[ctx], bin)
     }
 
-    /// The bits of an Intra_NxN mode: `prev_intra_pred_mode_flag` (ctxIdx
+    /// The bits of an `Intra_NxN` mode: `prev_intra_pred_mode_flag` (ctxIdx
     /// 68) and, when the mode is not the predicted one, its three
     /// `rem_intra_pred_mode` bins (ctxIdx 69), 9.3.3.1.1 / Table 9-34.
     fn mode(&self, mode: u8, predicted: u8) -> f32 {
@@ -792,12 +800,12 @@ impl BlockRd<'_> {
             let rem = if mode < predicted { mode } else { mode - 1 };
             self.bits(68, 0)
                 + (0..3)
-                    .map(|b| self.bits(69, (rem as u32 >> b) & 1))
+                    .map(|b| self.bits(69, (u32::from(rem) >> b) & 1))
                     .sum::<f32>()
         }
     }
 
-    /// The bits of one frame-coded residual block of Intra_NxN luma —
+    /// The bits of one frame-coded residual block of `Intra_NxN` luma —
     /// ctxBlockCat 2 (4x4, `n` 16, with its `coded_block_flag` at
     /// increment `cbf_inc`) or 5 (8x8, `n` 64) — levels in raster order,
     /// priced bin by bin from the states (9.3.3.1.3; the bypass bins at
@@ -843,7 +851,7 @@ impl BlockRd<'_> {
             if l == 0 {
                 b += self.bits(s, 0);
             } else {
-                b += self.bits(s, 1) + self.bits(t, (i == lp) as u32);
+                b += self.bits(s, 1) + self.bits(t, u32::from(i == lp));
             }
         }
         let (mut eq1, mut gt1) = (0usize, 0usize);
@@ -851,7 +859,7 @@ impl BlockRd<'_> {
             if l == 0 {
                 continue;
             }
-            let m = l.unsigned_abs() as u32 - 1;
+            let m = u32::from(l.unsigned_abs()) - 1;
             let inc0 = if gt1 != 0 { 0 } else { (1 + eq1).min(4) };
             b += 1.0; // the sign
             if m == 0 {
@@ -867,7 +875,7 @@ impl BlockRd<'_> {
                 b += self.bits(abs + inc, 0);
             } else {
                 let v = m - 14;
-                b += (2 * (31 - (v + 1).leading_zeros()) + 1) as f32;
+                b += (2 * (v + 1).ilog2() + 1) as f32;
             }
             gt1 += 1;
         }
@@ -875,7 +883,7 @@ impl BlockRd<'_> {
     }
 }
 
-/// Intra_4x4 over the macroblock: per block (decode order), each legal
+/// `Intra_4x4` over the macroblock: per block (decode order), each legal
 /// mode scored by SATD plus `lam` times its mode bits, the winner coded
 /// and reconstructed before the next block predicts from it. `None` when
 /// the running estimate passes `budget`.
@@ -959,7 +967,7 @@ fn i4x4<S: Sample>(
                     } else {
                         true
                     };
-                    a as usize + 2 * b as usize
+                    usize::from(a) + 2 * usize::from(b)
                 };
                 let mut keep = (f32::MAX, 2u8, [0i16; 16], 0u32, [S::default(); 16]);
                 for &mode in &order[..n] {
@@ -989,17 +997,16 @@ fn i4x4<S: Sample>(
                 done = Some((keep.1, keep.2, keep.3));
             }
         }
-        let (m, lv, n) = match done {
-            Some(d) => d,
-            None => {
-                put_block::<S, 4>(rec, boff, &preds[best.1 as usize]);
-                let (lv, n, _) =
-                    code_block_4x4(ctx, rec, boff, &src[soff..], ss, 0, ctx.qp_prime, true);
-                if n != 0 {
-                    reconstruct_4x4(ctx, rec, boff, &lv, 0, ctx.qp_prime, None);
-                }
-                (best.1, lv, n)
+        let (m, lv, n) = if let Some(d) = done {
+            d
+        } else {
+            put_block::<S, 4>(rec, boff, &preds[best.1 as usize]);
+            let (lv, n, _) =
+                code_block_4x4(ctx, rec, boff, &src[soff..], ss, 0, ctx.qp_prime, true);
+            if n != 0 {
+                reconstruct_4x4(ctx, rec, boff, &lv, 0, ctx.qp_prime, None);
             }
+            (best.1, lv, n)
         };
         chosen[raster] = m;
         dec.luma[raster] = lv;
@@ -1019,7 +1026,7 @@ fn i4x4<S: Sample>(
     })
 }
 
-/// Intra_8x8 over the macroblock, as [`i4x4`] over four quads.
+/// `Intra_8x8` over the macroblock, as [`i4x4`] over four quads.
 #[allow(clippy::too_many_arguments)]
 fn i8x8<S: Sample>(
     ctx: &IntraCtx<S>,
@@ -1110,15 +1117,14 @@ fn i8x8<S: Sample>(
                 done = Some((keep.1, keep.2, keep.3));
             }
         }
-        let (m, lv, counts) = match done {
-            Some(d) => d,
-            None => {
-                put_block::<S, 8>(rec, boff, &preds[best.1 as usize]);
-                let (lv, counts) =
-                    code_block_8x8(ctx, rec, boff, &src[soff..], ss, 0, ctx.qp_prime, true);
-                reconstruct_8x8(ctx, rec, boff, &lv, 0, ctx.qp_prime);
-                (best.1, lv, counts)
-            }
+        let (m, lv, counts) = if let Some(d) = done {
+            d
+        } else {
+            put_block::<S, 8>(rec, boff, &preds[best.1 as usize]);
+            let (lv, counts) =
+                code_block_8x8(ctx, rec, boff, &src[soff..], ss, 0, ctx.qp_prime, true);
+            reconstruct_8x8(ctx, rec, boff, &lv, 0, ctx.qp_prime);
+            (best.1, lv, counts)
         };
         dec.luma.as_flattened_mut()[blk8 * 64..blk8 * 64 + 64].copy_from_slice(&lv);
         let syn = as_syntax(m, predicted);
@@ -1140,7 +1146,7 @@ fn i8x8<S: Sample>(
     })
 }
 
-/// The cheapest Intra_16x16 mode by SATD plus mode bits, predicting into
+/// The cheapest `Intra_16x16` mode by SATD plus mode bits, predicting into
 /// `rec` (which the caller then overwrites). `(estimate, mode)`.
 fn best_i16<S: Sample>(
     ctx: &IntraCtx<S>,
@@ -1170,7 +1176,7 @@ fn best_i16<S: Sample>(
     (best.0 + 2.0 * lam, best.1)
 }
 
-/// What an Intra_16x16 (or chroma) prediction may read.
+/// What an `Intra_16x16` (or chroma) prediction may read.
 fn i16_avail(mb: MbAvail) -> crate::h264::intra::IntraAvail {
     crate::h264::intra::IntraAvail {
         top: mb.top,
@@ -1180,7 +1186,7 @@ fn i16_avail(mb: MbAvail) -> crate::h264::intra::IntraAvail {
     }
 }
 
-/// Every Intra_16x16 mode's SATD plus mode bits, cheapest first (the
+/// Every `Intra_16x16` mode's SATD plus mode bits, cheapest first (the
 /// unavailable ones last, at `f32::MAX`), predicting into `rec`.
 fn i16_ranked<S: Sample>(
     ctx: &IntraCtx<S>,
@@ -1294,7 +1300,7 @@ fn chroma_costs<S: Sample>(
     r
 }
 
-/// The cheapest intra estimate this macroblock has — Intra_16x16's —
+/// The cheapest intra estimate this macroblock has — `Intra_16x16`'s —
 /// predicting into `rec`. What the inter decisions compare against before
 /// paying for a full intra analysis; `(estimate, mode)`, which
 /// [`intra_mb`] takes back rather than finding the same mode again (it
@@ -1342,7 +1348,7 @@ pub(crate) fn intra_mb<S: Sample>(
     rate: &mut dyn FnMut(&MbDecision) -> f64,
 ) -> (MbDecision, [u8; 16], f64) {
     let lam1 = lambda_satd(ctx.qp);
-    let lam2 = lambda_ssd(ctx.qp) as f64;
+    let lam2 = f64::from(lambda_ssd(ctx.qp));
     let (px, py) = (mb_x * 16, mb_y * 16);
     // An I picture's macroblock: decided by pricing, with the trellis
     // handed over for the winner (a P or B macroblock priced here brings
@@ -1373,9 +1379,9 @@ pub(crate) fn intra_mb<S: Sample>(
             src.c,
             src.cs,
             nb.avail,
-            nb.left_modes,
-            nb.top_modes,
-            nb.left_modes,
+            *nb.left_modes,
+            *nb.top_modes,
+            *nb.left_modes,
         );
         let residual = dec.kind == MbKind::I16x16 || dec.cbp_luma != 0 || dec.cbp_chroma != 0;
         dec.qp_delta = delta(ctx.qp, qp_pred, residual);
@@ -1461,7 +1467,7 @@ pub(crate) fn intra_mb<S: Sample>(
             }
             ssd + lam2 * rate(&d)
         } else {
-            est as f64
+            f64::from(est)
         };
         if best.as_ref().is_none_or(|b| j < b.0) {
             best_pix.save_luma(rec, mb_x, mb_y);
@@ -1526,6 +1532,10 @@ pub(crate) fn intra_mb<S: Sample>(
         // An I picture's next-best Intra_16x16 modes by estimate, priced
         // too.
         for &(c, m) in i16r.iter().take(k16) {
+            #[allow(
+                clippy::float_cmp,
+                reason = "`f32::MAX` marks an empty place, and is stored, not computed"
+            )]
             if m == m16 || c == f32::MAX {
                 continue;
             }
@@ -1552,6 +1562,10 @@ pub(crate) fn intra_mb<S: Sample>(
         let mut cbest = csd(rec) + lam2 * rate(&dec);
         let mut last = dec.chroma_mode;
         for &(c, m) in chroma_r.iter().take(kc) {
+            #[allow(
+                clippy::float_cmp,
+                reason = "`f32::MAX` marks an empty place, and is stored, not computed"
+            )]
             if m == dec.chroma_mode || c == f32::MAX {
                 continue;
             }
@@ -1774,7 +1788,7 @@ pub(crate) fn p_mb<S: Sample>(
     let cfg = an.cfg;
     let (px, py) = (mb_x * 16, mb_y * 16);
     let lam1 = lambda_satd(ctx.qp);
-    let lam2 = lambda_ssd(ctx.qp) as f64;
+    let lam2 = f64::from(lambda_ssd(ctx.qp));
     let planes2 = [pref.planes, pref.planes];
     st.reset_mb();
     let pmv = st.predict(0, 0, 0, 0, 16, 16);
@@ -1840,32 +1854,31 @@ pub(crate) fn p_mb<S: Sample>(
             // under the ceiling: the error first, it is one SSD.
             let lssd = ssd_luma(ctx, rec, src, mb_x, mb_y) as f32;
             let low = lssd < early_skip_ssd(ctx.qp, cfg.skip_ssd);
-            let empty = (low && loose_skip(ctx, rec, src, mb_x, mb_y, lssd, cfg.skip_loose))
-                || low
-                    && match inter_residual_is_empty(
-                        ctx, rec, mb_x, mb_y, src.y, src.ys, src.c, src.cs,
-                    ) {
-                        Some(e) => e,
-                        None => {
-                            let r = code_inter_mb_residual(
-                                ctx,
-                                rec,
-                                mb_x,
-                                mb_y,
-                                src.y,
-                                src.ys,
-                                src.c,
-                                src.cs,
-                                false,
-                                Some(false),
-                            );
-                            let e = r.cbp_luma == 0 && r.cbp_chroma == 0;
-                            if !e {
-                                predict(rec, 0, 0, 16, 16, skip_mv);
-                            }
-                            e
+            let empty = low
+                && (loose_skip(ctx, rec, src, mb_x, mb_y, lssd, cfg.skip_loose)
+                    || if let Some(e) =
+                        inter_residual_is_empty(ctx, rec, mb_x, mb_y, src.y, src.ys, src.c, src.cs)
+                    {
+                        e
+                    } else {
+                        let r = code_inter_mb_residual(
+                            ctx,
+                            rec,
+                            mb_x,
+                            mb_y,
+                            src.y,
+                            src.ys,
+                            src.c,
+                            src.cs,
+                            false,
+                            Some(false),
+                        );
+                        let e = r.cbp_luma == 0 && r.cbp_chroma == 0;
+                        if !e {
+                            predict(rec, 0, 0, 16, 16, skip_mv);
                         }
-                    };
+                        e
+                    });
             if empty {
                 st.commit_part(0, 0, 16, 16, [Some(skip_mv), None]);
                 return MbChoice::Inter(skip_dec);
@@ -2106,7 +2119,7 @@ pub(crate) fn p_mb<S: Sample>(
                 qp_pred,
                 tr,
                 Some(i16),
-                inter as f64,
+                f64::from(inter),
                 &mut |_: &MbDecision| 0.0,
             );
             if (e as f32) < inter {
@@ -2495,7 +2508,6 @@ fn b_type_bits(kind: BMbKind, dirs: (u8, u8)) -> f32 {
                 3.0
             }
         }
-        BMbKind::B16x8 | BMbKind::B8x16 => 6.0,
         _ => 6.0,
     }
 }
@@ -2521,12 +2533,12 @@ pub(crate) fn b_mb<S: Sample>(
     let cfg = an.cfg;
     let (px, py) = (mb_x * 16, mb_y * 16);
     let lam1 = lambda_satd(ctx.qp);
-    let lam2 = lambda_ssd(ctx.qp) as f64 * B_LAMBDA_SCALE;
+    let lam2 = f64::from(lambda_ssd(ctx.qp)) * B_LAMBDA_SCALE;
     let sy = &src.y[py * src.ys + px..];
     st.reset_mb();
     let (dref, dmv) = spatial_direct(st, col, addr, false, col.map.cur_parity);
     let dused = [dref[0] >= 0, dref[1] >= 0];
-    let ddir = (dused[0] as u8) * PRED_L0 + (dused[1] as u8) * PRED_L1;
+    let ddir = u8::from(dused[0]) * PRED_L0 + u8::from(dused[1]) * PRED_L1;
     let mut direct = BCand::new(BMbKind::BDirect16);
     for part in 0..4 {
         let r = ((part & 1) * 8, (part >> 1) * 8, 8, 8);
@@ -2560,7 +2572,7 @@ pub(crate) fn b_mb<S: Sample>(
             let (ax, ay) = ((px + x) as i32, (py + y) as i32);
             let inside = |l: usize| {
                 let (lx, hx, ly, hy) = search_bounds(refs.search[l], ax, ay, w, h, i32::MAX);
-                let (mx, my) = (mv[l].x as i32 >> 2, mv[l].y as i32 >> 2);
+                let (mx, my) = (i32::from(mv[l].x) >> 2, i32::from(mv[l].y) >> 2);
                 !used[l] || (mx >= lx && mx < hx && my >= ly && my < hy)
             };
             if matches!(wt, Weighting::Default) && inside(0) && inside(1) {
@@ -2576,7 +2588,7 @@ pub(crate) fn b_mb<S: Sample>(
                     {
                         // SAFETY: a one-byte `Sample` is `u8`.
                         let as8 = |v: &[S]| unsafe {
-                            std::slice::from_raw_parts(v.as_ptr() as *const u8, v.len())
+                            std::slice::from_raw_parts(v.as_ptr().cast::<u8>(), v.len())
                         };
                         return f(as8(s), src.ys, as8(p0), s0, as8(p1), s1, w, h);
                     }
@@ -2584,7 +2596,7 @@ pub(crate) fn b_mb<S: Sample>(
                     avg_into(&mut avg, 16, p0, s0, p1, s1, w, h);
                     return (ctx.dist.satd)(s, src.ys, &avg, 16, w, h);
                 }
-                let l = if used[0] { 0 } else { 1 };
+                let l = usize::from(!used[0]);
                 let (p, ps) = me_at(l, rf[l]).pred(ax, ay, mv[l], w, h, b0);
                 return (ctx.dist.satd)(s, src.ys, p, ps, w, h);
             }
@@ -2662,32 +2674,31 @@ pub(crate) fn b_mb<S: Sample>(
             // survives quantisation.
             let lssd = ssd_luma(ctx, rec, src, mb_x, mb_y) as f32;
             let low = lssd < early_skip_ssd(ctx.qp, cfg.skip_ssd);
-            let empty = (low && loose_skip(ctx, rec, src, mb_x, mb_y, lssd, cfg.skip_loose))
-                || low
-                    && match inter_residual_is_empty(
-                        ctx, rec, mb_x, mb_y, src.y, src.ys, src.c, src.cs,
-                    ) {
-                        Some(e) => e,
-                        None => {
-                            let r = code_inter_mb_residual(
-                                ctx,
-                                rec,
-                                mb_x,
-                                mb_y,
-                                src.y,
-                                src.ys,
-                                src.c,
-                                src.cs,
-                                false,
-                                Some(false),
-                            );
-                            let e = r.cbp_luma == 0 && r.cbp_chroma == 0;
-                            if !e {
-                                predict_cand(rec, st, &direct);
-                            }
-                            e
+            let empty = low
+                && (loose_skip(ctx, rec, src, mb_x, mb_y, lssd, cfg.skip_loose)
+                    || if let Some(e) =
+                        inter_residual_is_empty(ctx, rec, mb_x, mb_y, src.y, src.ys, src.c, src.cs)
+                    {
+                        e
+                    } else {
+                        let r = code_inter_mb_residual(
+                            ctx,
+                            rec,
+                            mb_x,
+                            mb_y,
+                            src.y,
+                            src.ys,
+                            src.c,
+                            src.cs,
+                            false,
+                            Some(false),
+                        );
+                        let e = r.cbp_luma == 0 && r.cbp_chroma == 0;
+                        if !e {
+                            predict_cand(rec, st, &direct);
                         }
-                    };
+                        e
+                    });
             if empty {
                 return MbChoice::Inter(skip_dec);
             }
@@ -2806,7 +2817,7 @@ pub(crate) fn b_mb<S: Sample>(
             // A list's vector reads inside its search planes (see `satd`).
             let inside = |l: usize, mv: Mv| {
                 let (lx, hx, ly, hy) = search_bounds(refs.search[l], ax, ay, w, h, i32::MAX);
-                let (mx, my) = (mv.x as i32 >> 2, mv.y as i32 >> 2);
+                let (mx, my) = (i32::from(mv.x) >> 2, i32::from(mv.y) >> 2);
                 mx >= lx && mx < hx && my >= ly && my < hy
             };
             let plain = matches!(refs.weighting_for([true, true]), Weighting::Default);
@@ -2852,7 +2863,7 @@ pub(crate) fn b_mb<S: Sample>(
                             let rs = mr.g.stride;
                             // SAFETY: a one-byte `Sample` is `u8`.
                             let as8 = |v: &[S]| unsafe {
-                                std::slice::from_raw_parts(v.as_ptr() as *const u8, v.len())
+                                std::slice::from_raw_parts(v.as_ptr().cast::<u8>(), v.len())
                             };
                             let pair = |k: usize| {
                                 let (a, b) = mr.pair(ax, ay, ms[k.min(npts - 1)][l]);
@@ -2913,7 +2924,7 @@ pub(crate) fn b_mb<S: Sample>(
         let est = if dir == PRED_BI {
             bi_cost as f32
         } else {
-            let l = if used[0] { 0 } else { 1 };
+            let l = usize::from(!used[0]);
             c16[l] as f32
         } + lam1 * b_type_bits(BMbKind::B16, (dir, dir));
         if est < b16_est {
@@ -3138,7 +3149,7 @@ pub(crate) fn b_mb<S: Sample>(
                 qp_pred,
                 tr,
                 Some(i16),
-                best.est as f64,
+                f64::from(best.est),
                 &mut |_: &MbDecision| 0.0,
             );
             if (e as f32) < best.est {

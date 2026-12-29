@@ -58,7 +58,7 @@ use crate::h264::cabac_mb::NUM_CTX;
 /// expression [`CabacEncoder::encode_decision`] used to evaluate inline,
 /// and looked up thereafter. The values are the same f64s bit for bit —
 /// which is the point: `f64::log2` was 8–24% of every CABAC encode
-/// profile (docs/encode_speed.md), charged per bin in the emitting
+/// profile (`docs/encode_speed.md`), charged per bin in the emitting
 /// encoder too, and the table makes it one load without moving any
 /// decision.
 ///
@@ -68,10 +68,10 @@ static BIN_COST: LazyLock<Box<[f64]>> = LazyLock::new(|| {
     let mut t = vec![0f64; 255 * 64 * 2].into_boxed_slice();
     for range in 256u32..=510 {
         for p in 0..64usize {
-            let lps = LPS_RANGE[p][((range >> 6) & 3) as usize] as u32;
+            let lps = u32::from(LPS_RANGE[p][((range >> 6) & 3) as usize]);
             let i = ((range - 256) as usize * 64 + p) * 2;
-            t[i] = (range as f64 / (range - lps) as f64).log2();
-            t[i + 1] = (range as f64 / lps as f64).log2();
+            t[i] = (f64::from(range) / f64::from(range - lps)).log2();
+            t[i + 1] = (f64::from(range) / f64::from(lps)).log2();
         }
     }
     t
@@ -181,11 +181,11 @@ static EST_NEXT: [u8; 256] = {
         let mps = (c & 1) as u8;
         let mut bin = 0;
         while bin < 2 {
-            t[(c << 1) | bin] = if bin as u8 != mps {
+            t[(c << 1) | bin] = if bin as u8 == mps {
+                (NEXT_STATE_MPS[p] << 1) | mps
+            } else {
                 let flipped = if p == 0 { mps ^ 1 } else { mps };
                 (NEXT_STATE_LPS[p] << 1) | flipped
-            } else {
-                (NEXT_STATE_MPS[p] << 1) | mps
             };
             bin += 1;
         }
@@ -208,7 +208,7 @@ static EST_COST: [f32; 256] = {
 
 #[inline]
 pub(crate) fn state_bits(state: u8, bin: u32) -> f32 {
-    STATE_COST[(state >> 1) as usize][(bin != (state & 1) as u32) as usize]
+    STATE_COST[(state >> 1) as usize][usize::from(bin != u32::from(state & 1))]
 }
 
 /// Where an encoder's output goes: a caller's writer, or nowhere.
@@ -243,7 +243,7 @@ impl Out<'_> {
     fn bits(&mut self, n: u32, v: u32) {
         match self {
             Out::Bits(w) => w.bits(n, v),
-            Out::Count(c) => *c += n as u64,
+            Out::Count(c) => *c += u64::from(n),
             Out::Estimate => {}
         }
     }
@@ -393,24 +393,24 @@ impl<'a> CabacEncoder<'a> {
         let state = *ctx;
         if let Out::Estimate = self.w {
             let i = ((state as usize) << 1 | bin as usize) & 255;
-            self.frac += EST_COST[i] as f64;
+            self.frac += f64::from(EST_COST[i]);
             *ctx = EST_NEXT[i];
             return;
         }
         let p = (state >> 1) as usize;
-        let mps = (state & 1) as u32;
-        let lps = LPS_RANGE[p][((self.range >> 6) & 3) as usize] as u32;
+        let mps = u32::from(state & 1);
+        let lps = u32::from(LPS_RANGE[p][((self.range >> 6) & 3) as usize]);
         let before = self.range;
         self.range -= lps;
-        if bin != mps {
+        if bin == mps {
+            *ctx = (NEXT_STATE_MPS[p] << 1) | mps as u8;
+        } else {
             // The LPS sub-interval sits above the MPS one, so the low end
             // moves up by the whole MPS range.
             self.low += self.range;
             self.range = lps;
             let flipped = if p == 0 { mps ^ 1 } else { mps };
             *ctx = (NEXT_STATE_LPS[p] << 1) | flipped as u8;
-        } else {
-            *ctx = (NEXT_STATE_MPS[p] << 1) | mps as u8;
         }
         // The bin's own information content: the interval it survived
         // divided by the interval it left. Renormalisation only rescales
@@ -419,7 +419,7 @@ impl<'a> CabacEncoder<'a> {
         // value the expression `(before as f64 / self.range as f64).log2()`
         // would produce here — see `BIN_COST`.
         if let Out::Count(_) = self.w {
-            self.frac += BIN_COST[((before - 256) as usize * 64 + p) * 2 + (bin != mps) as usize];
+            self.frac += BIN_COST[((before - 256) as usize * 64 + p) * 2 + usize::from(bin != mps)];
         }
         self.renorm();
     }
@@ -471,9 +471,9 @@ impl<'a> CabacEncoder<'a> {
         self.range -= 2;
         self.frac += if bin != 0 {
             // Ending the codeword costs what the 2/range sub-interval is worth.
-            (before as f64 / 2.0).log2()
+            (f64::from(before) / 2.0).log2()
         } else {
-            (before as f64 / self.range as f64).log2()
+            (f64::from(before) / f64::from(self.range)).log2()
         };
         if bin != 0 {
             self.low += self.range;
@@ -665,7 +665,7 @@ impl<'a> CabacWriter<'a> {
         }
         let w = &mut *self.w;
         for &b in &self.buf {
-            w.bits(8, b as u32);
+            w.bits(8, u32::from(b));
         }
         self.buf.clear();
         if rest > 0 {
@@ -710,7 +710,7 @@ impl<'a> BinCore<CabacWriter<'a>> for WCore {
     #[inline(always)]
     fn decision(&mut self, out: &mut CabacWriter<'a>, ctx: &mut Ctx, bin: u32) {
         let state = *ctx;
-        let mps = (state & 1) as u32;
+        let mps = u32::from(state & 1);
         // The context's four LPS sub-ranges are one word, loaded from the
         // state alone; the range only picks a byte of it by a shift — off
         // the range's dependency chain, where a table load indexed by the
@@ -722,7 +722,7 @@ impl<'a> BinCore<CabacWriter<'a>> for WCore {
         // range has 23 leading zeros) rather than branches.
         let rmps = self.range - lps;
         let is_lps = bin != mps;
-        self.low += if is_lps { rmps as u64 } else { 0 };
+        self.low += if is_lps { u64::from(rmps) } else { 0 };
         let range = if is_lps { lps } else { rmps };
         *ctx = EST_NEXT[((state as usize) << 1 | bin as usize) & 255];
         let s = range.leading_zeros() - 23;
@@ -734,7 +734,7 @@ impl<'a> BinCore<CabacWriter<'a>> for WCore {
 
     #[inline(always)]
     fn bypass(&mut self, out: &mut CabacWriter<'a>, bin: u32) {
-        self.low = (self.low << 1) + (self.range & 0u32.wrapping_sub((bin != 0) as u32)) as u64;
+        self.low = (self.low << 1) + u64::from(self.range & 0u32.wrapping_sub(u32::from(bin != 0)));
         self.queued += 1;
         self.settle(out);
     }
@@ -771,7 +771,7 @@ impl<'a> BinEnc for CabacWriter<'a> {
     fn encode_terminate(&mut self, bin: u32) {
         self.core.range -= 2;
         if bin != 0 {
-            self.core.low += self.core.range as u64;
+            self.core.low += u64::from(self.core.range);
             self.fast_flush();
         } else {
             let mut c = self.core;
@@ -845,7 +845,7 @@ fn sig_map_walk<O: ?Sized, C: BinCore<O>>(
     for i in 0..end {
         let b = ((mask >> i) & 1) as u32;
         c.decision(out, &mut ctx[(sig + i) & M], b);
-        c.decision_if(out, &mut ctx[(last + i) & M], (i == top) as u32, b != 0);
+        c.decision_if(out, &mut ctx[(last + i) & M], u32::from(i == top), b != 0);
     }
 }
 
@@ -892,11 +892,11 @@ pub(crate) struct Forward;
 impl<'a> BinCore<CabacEncoder<'a>> for Forward {
     #[inline(always)]
     fn decision(&mut self, out: &mut CabacEncoder<'a>, ctx: &mut Ctx, bin: u32) {
-        out.encode_decision(ctx, bin)
+        out.encode_decision(ctx, bin);
     }
     #[inline(always)]
     fn bypass(&mut self, out: &mut CabacEncoder<'a>, bin: u32) {
-        out.encode_bypass(bin)
+        out.encode_bypass(bin);
     }
 }
 
@@ -911,19 +911,19 @@ impl<'a> BinEnc for CabacEncoder<'a> {
     fn join(&mut self, _: Forward) {}
     #[inline]
     fn encode_decision(&mut self, ctx: &mut Ctx, bin: u32) {
-        CabacEncoder::encode_decision(self, ctx, bin)
+        CabacEncoder::encode_decision(self, ctx, bin);
     }
     #[inline]
     fn encode_bypass(&mut self, bin: u32) {
-        CabacEncoder::encode_bypass(self, bin)
+        CabacEncoder::encode_bypass(self, bin);
     }
     #[inline]
     fn encode_bypass_bits(&mut self, n: u32, v: u32) {
-        CabacEncoder::encode_bypass_bits(self, n, v)
+        CabacEncoder::encode_bypass_bits(self, n, v);
     }
     #[inline]
     fn encode_terminate(&mut self, bin: u32) {
-        CabacEncoder::encode_terminate(self, bin)
+        CabacEncoder::encode_terminate(self, bin);
     }
 }
 
@@ -999,6 +999,10 @@ fn sig_map_simd() -> bool {
 #[cfg(target_arch = "aarch64")]
 #[target_feature(enable = "neon")]
 unsafe fn sig_map_neon(sig: *mut u8, last: *mut u8, mask: u64, top: usize, end: usize) -> u64 {
+    #[allow(
+        clippy::wildcard_imports,
+        reason = "SIMD intrinsics are used by name throughout"
+    )]
     use std::arch::aarch64::*;
     unsafe {
         const IOTA: [u8; 16] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
@@ -1014,7 +1018,7 @@ unsafe fn sig_map_neon(sig: *mut u8, last: *mut u8, mask: u64, top: usize, end: 
         let l = vld1q_u8(last);
         let ks = veorq_u8(s, vandq_u8(nz, one));
         let kl = veorq_u8(l, vandq_u8(vceqq_u8(iota, vdupq_n_u8(top as u8)), one));
-        let p = KEY_PLANES.as_ptr() as *const u8;
+        let p = KEY_PLANES.as_ptr().cast::<u8>();
         let (ks_hi, kl_hi) = (vsubq_u8(ks, vdupq_n_u8(64)), vsubq_u8(kl, vdupq_n_u8(64)));
         // A 128-byte plane looked up: its low half, then its high half
         // where the key is past it (out of range in the first, kept).
@@ -1036,7 +1040,7 @@ unsafe fn sig_map_neon(sig: *mut u8, last: *mut u8, mask: u64, top: usize, end: 
                 vpaddlq_u8(vandq_u8(look(b, ks, ks_hi), on)),
                 vpaddlq_u8(vandq_u8(look(b, kl, kl_hi), lon)),
             );
-            sum += (vaddvq_u16(c) as u64) << (8 * b);
+            sum += u64::from(vaddvq_u16(c)) << (8 * b);
         }
         sum
     }
@@ -1090,14 +1094,14 @@ impl BinCore<CabacEstimator> for EstCore {
     #[inline(always)]
     fn decision(&mut self, _: &mut CabacEstimator, ctx: &mut Ctx, bin: u32) {
         let i = ((*ctx as usize) << 1 | bin as usize) & 255;
-        self.0 += EST_COST_FX[i] as u64;
+        self.0 += u64::from(EST_COST_FX[i]);
         *ctx = EST_NEXT[i];
     }
     #[inline(always)]
     fn ones(&mut self, _: &mut CabacEstimator, ctx: &mut Ctx, n: u32) {
         debug_assert!(n <= ONES_MAX);
         let e = ONES[*ctx as usize & 127][n.min(ONES_MAX) as usize];
-        self.0 += (e >> 8) as u64;
+        self.0 += u64::from(e >> 8);
         *ctx = e as u8;
     }
     #[inline(always)]
@@ -1108,7 +1112,7 @@ impl BinCore<CabacEstimator> for EstCore {
     fn decision_if(&mut self, _: &mut CabacEstimator, ctx: &mut Ctx, bin: u32, cond: bool) {
         let i = ((*ctx as usize) << 1 | bin as usize) & 255;
         // The bin's cost masked in, the state's move selected: no branch.
-        self.0 += (EST_COST_FX[i] & 0u32.wrapping_sub(cond as u32)) as u64;
+        self.0 += u64::from(EST_COST_FX[i] & 0u32.wrapping_sub(u32::from(cond)));
         *ctx = if cond { EST_NEXT[i] } else { *ctx };
     }
     #[inline(always)]
@@ -1151,7 +1155,7 @@ impl BinEnc for CabacEstimator {
     #[inline(always)]
     fn encode_decision(&mut self, ctx: &mut Ctx, bin: u32) {
         let i = ((*ctx as usize) << 1 | bin as usize) & 255;
-        self.acc += EST_COST_FX[i] as u64;
+        self.acc += u64::from(EST_COST_FX[i]);
         *ctx = EST_NEXT[i];
     }
     #[inline(always)]
@@ -1160,7 +1164,7 @@ impl BinEnc for CabacEstimator {
     }
     #[inline(always)]
     fn encode_bypass_bits(&mut self, n: u32, _v: u32) {
-        self.acc += n as u64 * EST_ONE;
+        self.acc += u64::from(n) * EST_ONE;
     }
     #[inline(always)]
     fn encode_terminate(&mut self, bin: u32) {
@@ -1207,10 +1211,10 @@ mod tests {
     fn bin_cost_table_is_the_inline_expression() {
         for range in 256u32..=510 {
             for p in 0..64usize {
-                let lps = LPS_RANGE[p][((range >> 6) & 3) as usize] as u32;
+                let lps = u32::from(LPS_RANGE[p][((range >> 6) & 3) as usize]);
                 let i = ((range - 256) as usize * 64 + p) * 2;
-                let mps_cost = (range as f64 / (range - lps) as f64).log2();
-                let lps_cost = (range as f64 / lps as f64).log2();
+                let mps_cost = (f64::from(range) / f64::from(range - lps)).log2();
+                let lps_cost = (f64::from(range) / f64::from(lps)).log2();
                 assert_eq!(
                     BIN_COST[i].to_bits(),
                     mps_cost.to_bits(),
@@ -1493,12 +1497,12 @@ mod tests {
         ];
         for trial in 0..20000 {
             let mut ctx = [0u8; NUM_CTX];
-            for v in ctx.iter_mut() {
+            for v in &mut ctx {
                 *v = (lcg() % 126) as u8;
             }
             let (sig, last) = bases[trial % bases.len()];
             let n = [4usize, 15, 16][trial % 3];
-            let mask = (lcg() as u64 & ((1 << n) - 1)) | (1 << (lcg() as usize % n));
+            let mask = (u64::from(lcg()) & ((1 << n) - 1)) | (1 << (lcg() as usize % n));
             let top = 63 - mask.leading_zeros() as usize;
             let end = if top == n - 1 { n - 1 } else { top + 1 };
             let mut a = ctx;
@@ -1523,9 +1527,9 @@ mod tests {
             for bin in 0..2usize {
                 let i = (s << 1) | bin;
                 let k = s ^ bin;
-                let c = KEY_PLANES[0][k] as u32
-                    | (KEY_PLANES[1][k] as u32) << 8
-                    | (KEY_PLANES[2][k] as u32) << 16;
+                let c = u32::from(KEY_PLANES[0][k])
+                    | u32::from(KEY_PLANES[1][k]) << 8
+                    | u32::from(KEY_PLANES[2][k]) << 16;
                 assert_eq!(c, EST_COST_FX[i], "state {s} bin {bin}");
                 assert_eq!(KEY_PLANES[3][k] ^ (s & 1) as u8, EST_NEXT[i]);
             }

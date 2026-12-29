@@ -1,7 +1,7 @@
 //! H.265 kernels: inverse transforms, residual add, interpolation filters,
 //! sample combination / weighting, SAO. Every kernel has a scalar reference
 //! here; [`HevcDsp::new`] swaps in the SIMD versions from
-//! `super::hevc_avx2` (x86-64) / `super::hevc_neon` (AArch64) /
+//! `super::hevc_avx2` (x86-64) / `super::hevc_neon` (`AArch64`) /
 //! `super::hevc_wasm128` (wasm32) when the CPU has them.
 //!
 //! Sample planes are `u16` at any bit depth; interpolation intermediates are
@@ -16,7 +16,7 @@ use crate::hevc::frame::Sample;
 use crate::hevc::tables::{EPEL_FILTERS, QPEL_FILTERS, TRANSFORM32};
 
 /// Inverse DCT of an `n x n` block in place: `coeffs` (raster, scaled
-/// coefficients) becomes residual samples. `bd_shift` = 20 − BitDepth;
+/// coefficients) becomes residual samples. `bd_shift` = 20 − `BitDepth`;
 /// `max_x` / `max_y` bound the nonzero coefficients (inclusive).
 pub type IdctFn = fn(coeffs: &mut [i16], bd_shift: i32, max_x: usize, max_y: usize);
 /// Add a residual block to `dst` with clipping to `0..=max`.
@@ -24,7 +24,7 @@ pub type AddResidualFn<S> = fn(dst: &mut [S], stride: usize, res: &[i16], n: usi
 /// Interpolate a `w x h` block. `src` points at the first tap of the first
 /// output sample (3 samples / rows before the block for luma, 1 for chroma),
 /// `frac` is the sub-sample phase (1..=3 luma, 1..=7 chroma), `shift` the
-/// normalisation shift (shift1 = Min(4, BitDepth − 8)).
+/// normalisation shift (shift1 = Min(4, `BitDepth` − 8)).
 pub type InterpFn<S> =
     fn(dst: &mut [i16], src: &[S], src_stride: usize, w: usize, h: usize, frac: usize, shift: i32);
 /// Copy with `<< shift` into the 14-bit domain.
@@ -257,6 +257,7 @@ pub type ChromaDeblockFn<S> = fn(
 
 impl<S: Sample> HevcDsp<S> {
     /// The scalar reference table.
+    #[must_use]
     pub fn scalar() -> Self {
         HevcDsp {
             cpu: Cpu::SCALAR,
@@ -288,16 +289,16 @@ impl<S: Sample> HevcDsp<S> {
             sao_band: sao_band_scalar::<S>,
             sao_edge: sao_edge_scalar::<S>,
             deblock_luma_v: |d, off, stride, beta, tc, np, nq, max| {
-                deblock_luma_scalar(d, off, 1, stride, beta, tc, np, nq, max)
+                deblock_luma_scalar(d, off, 1, stride, beta, tc, np, nq, max);
             },
             deblock_luma_h: |d, off, stride, beta, tc, np, nq, max| {
-                deblock_luma_scalar(d, off, stride, 1, beta, tc, np, nq, max)
+                deblock_luma_scalar(d, off, stride, 1, beta, tc, np, nq, max);
             },
             deblock_chroma_v: |d, off, stride, tc, np, nq, max| {
-                deblock_chroma_scalar(d, off, 1, stride, tc, np, nq, max)
+                deblock_chroma_scalar(d, off, 1, stride, tc, np, nq, max);
             },
             deblock_chroma_h: |d, off, stride, tc, np, nq, max| {
-                deblock_chroma_scalar(d, off, stride, 1, tc, np, nq, max)
+                deblock_chroma_scalar(d, off, stride, 1, tc, np, nq, max);
             },
             intra_planar: intra_planar_scalar::<S>,
             intra_dc: intra_dc_scalar::<S>,
@@ -306,6 +307,7 @@ impl<S: Sample> HevcDsp<S> {
     }
 
     /// The best table for `cpu`.
+    #[must_use]
     pub fn new(cpu: Cpu) -> Self {
         let mut d = Self::scalar();
         d.cpu = cpu;
@@ -346,16 +348,16 @@ impl HevcDsp<u16> {
         sao_band: sao_band_scalar::<u16>,
         sao_edge: sao_edge_scalar::<u16>,
         deblock_luma_v: |d, off, stride, beta, tc, np, nq, max| {
-            deblock_luma_scalar(d, off, 1, stride, beta, tc, np, nq, max)
+            deblock_luma_scalar(d, off, 1, stride, beta, tc, np, nq, max);
         },
         deblock_luma_h: |d, off, stride, beta, tc, np, nq, max| {
-            deblock_luma_scalar(d, off, stride, 1, beta, tc, np, nq, max)
+            deblock_luma_scalar(d, off, stride, 1, beta, tc, np, nq, max);
         },
         deblock_chroma_v: |d, off, stride, tc, np, nq, max| {
-            deblock_chroma_scalar(d, off, 1, stride, tc, np, nq, max)
+            deblock_chroma_scalar(d, off, 1, stride, tc, np, nq, max);
         },
         deblock_chroma_h: |d, off, stride, tc, np, nq, max| {
-            deblock_chroma_scalar(d, off, stride, 1, tc, np, nq, max)
+            deblock_chroma_scalar(d, off, stride, 1, tc, np, nq, max);
         },
         intra_planar: intra_planar_scalar::<u16>,
         intra_dc: intra_dc_scalar::<u16>,
@@ -395,16 +397,16 @@ impl HevcDsp<u8> {
         sao_band: sao_band_scalar::<u8>,
         sao_edge: sao_edge_scalar::<u8>,
         deblock_luma_v: |d, off, stride, beta, tc, np, nq, max| {
-            deblock_luma_scalar(d, off, 1, stride, beta, tc, np, nq, max)
+            deblock_luma_scalar(d, off, 1, stride, beta, tc, np, nq, max);
         },
         deblock_luma_h: |d, off, stride, beta, tc, np, nq, max| {
-            deblock_luma_scalar(d, off, stride, 1, beta, tc, np, nq, max)
+            deblock_luma_scalar(d, off, stride, 1, beta, tc, np, nq, max);
         },
         deblock_chroma_v: |d, off, stride, tc, np, nq, max| {
-            deblock_chroma_scalar(d, off, 1, stride, tc, np, nq, max)
+            deblock_chroma_scalar(d, off, 1, stride, tc, np, nq, max);
         },
         deblock_chroma_h: |d, off, stride, tc, np, nq, max| {
-            deblock_chroma_scalar(d, off, stride, 1, tc, np, nq, max)
+            deblock_chroma_scalar(d, off, stride, 1, tc, np, nq, max);
         },
         intra_planar: intra_planar_scalar::<u8>,
         intra_dc: intra_dc_scalar::<u8>,
@@ -477,7 +479,7 @@ pub fn install_simd_u8(d: &mut HevcDsp<u8>, cpu: Cpu) {
 #[inline]
 fn idct1(src: &[i16], stride: usize, n: usize, nz: usize, out: &mut [i32]) {
     if n == 1 {
-        out[0] = 64 * src[0] as i32;
+        out[0] = 64 * i32::from(src[0]);
         return;
     }
     let half = n / 2;
@@ -488,7 +490,7 @@ fn idct1(src: &[i16], stride: usize, n: usize, nz: usize, out: &mut [i32]) {
         let mut o = 0i32;
         let mut j = 1;
         while j < nz {
-            o += TRANSFORM32[j * step][k] as i32 * src[j * stride] as i32;
+            o += i32::from(TRANSFORM32[j * step][k]) * i32::from(src[j * stride]);
             j += 2;
         }
         out[k] = e[k] + o;
@@ -502,7 +504,7 @@ fn idct_scalar<const N: usize>(coeffs: &mut [i16], bd_shift: i32, max_x: usize, 
     let round2 = 1i32 << (bd_shift - 1);
     if max_x == 0 && max_y == 0 {
         // DC only: every output sample is the same.
-        let v = ((coeffs[0] as i32 * 64 + 64) >> 7).clamp(-32768, 32767);
+        let v = ((i32::from(coeffs[0]) * 64 + 64) >> 7).clamp(-32768, 32767);
         let r = ((v * 64 + round2) >> bd_shift).clamp(-32768, 32767) as i16;
         coeffs[..N * N].fill(r);
         return;
@@ -539,7 +541,7 @@ fn idst4_scalar(coeffs: &mut [i16], bd_shift: i32, _max_x: usize, _max_y: usize)
         for i in 0..4 {
             let mut s = 0i32;
             for j in 0..4 {
-                s += M[j][i] * coeffs[j * 4 + x] as i32;
+                s += M[j][i] * i32::from(coeffs[j * 4 + x]);
             }
             tmp[i * 4 + x] = ((s + 64) >> 7).clamp(-32768, 32767) as i16;
         }
@@ -548,7 +550,7 @@ fn idst4_scalar(coeffs: &mut [i16], bd_shift: i32, _max_x: usize, _max_y: usize)
         for i in 0..4 {
             let mut s = 0i32;
             for j in 0..4 {
-                s += M[j][i] * tmp[y * 4 + j] as i32;
+                s += M[j][i] * i32::from(tmp[y * 4 + j]);
             }
             coeffs[y * 4 + i] = ((s + round2) >> bd_shift).clamp(-32768, 32767) as i16;
         }
@@ -560,7 +562,7 @@ fn add_residual_scalar<S: Sample>(dst: &mut [S], stride: usize, res: &[i16], n: 
         let row = &mut dst[y * stride..y * stride + n];
         let r = &res[y * n..y * n + n];
         for x in 0..n {
-            row[x] = S::from_i32((row[x].to_i32() + r[x] as i32).clamp(0, max));
+            row[x] = S::from_i32((row[x].to_i32() + i32::from(r[x])).clamp(0, max));
         }
     }
 }
@@ -576,7 +578,7 @@ fn add_residual_scalar<S: Sample>(dst: &mut [S], stride: usize, res: &[i16], n: 
 /// range, 32 products of 90 do not fit `i32`.
 fn idct1_wide(src: &[i32], stride: usize, n: usize, nz: usize, out: &mut [i64]) {
     if n == 1 {
-        out[0] = 64 * src[0] as i64;
+        out[0] = 64 * i64::from(src[0]);
         return;
     }
     let half = n / 2;
@@ -587,7 +589,7 @@ fn idct1_wide(src: &[i32], stride: usize, n: usize, nz: usize, out: &mut [i64]) 
         let mut o = 0i64;
         let mut j = 1;
         while j < nz {
-            o += TRANSFORM32[j * step][k] as i64 * src[j * stride] as i64;
+            o += i64::from(TRANSFORM32[j * step][k]) * i64::from(src[j * stride]);
             j += 2;
         }
         out[k] = e[k] + o;
@@ -642,7 +644,7 @@ pub fn idst4_wide(coeffs: &mut [i32], log2_range: u32, bd_shift: i32) {
         for i in 0..4 {
             let mut s = 0i64;
             for j in 0..4 {
-                s += M[j][i] * coeffs[j * 4 + x] as i64;
+                s += M[j][i] * i64::from(coeffs[j * 4 + x]);
             }
             tmp[i * 4 + x] = ((s + 64) >> 7).clamp(cmin, cmax);
         }
@@ -664,8 +666,9 @@ pub fn add_residual_wide<S: Sample>(dst: &mut [S], stride: usize, res: &[i32], n
         let row = &mut dst[y * stride..y * stride + n];
         let r = &res[y * n..y * n + n];
         for x in 0..n {
-            row[x] =
-                S::from_i32((row[x].to_i32() as i64 + r[x] as i64).clamp(0, max as i64) as i32);
+            row[x] = S::from_i32(
+                (i64::from(row[x].to_i32()) + i64::from(r[x])).clamp(0, i64::from(max)) as i32,
+            );
         }
     }
 }
@@ -706,7 +709,7 @@ fn qpel_h_scalar<S: Sample>(
         for x in 0..w {
             let mut acc = 0i32;
             for k in 0..8 {
-                acc += f[k] as i32 * src[base + x + k].to_i32();
+                acc += i32::from(f[k]) * src[base + x + k].to_i32();
             }
             dst[y * w + x] = (acc >> shift) as i16;
         }
@@ -727,7 +730,7 @@ fn qpel_v_scalar<S: Sample>(
         for x in 0..w {
             let mut acc = 0i32;
             for k in 0..8 {
-                acc += f[k] as i32 * src[(y + k) * src_stride + x].to_i32();
+                acc += i32::from(f[k]) * src[(y + k) * src_stride + x].to_i32();
             }
             dst[y * w + x] = (acc >> shift) as i16;
         }
@@ -747,7 +750,7 @@ fn qpel_v2_scalar(
         for x in 0..w {
             let mut acc = 0i32;
             for k in 0..8 {
-                acc += f[k] as i32 * src[(y + k) * src_stride + x] as i32;
+                acc += i32::from(f[k]) * i32::from(src[(y + k) * src_stride + x]);
             }
             dst[y * w + x] = (acc >> 6) as i16;
         }
@@ -769,7 +772,7 @@ fn epel_h_scalar<S: Sample>(
         for x in 0..w {
             let mut acc = 0i32;
             for k in 0..4 {
-                acc += f[k] as i32 * src[base + x + k].to_i32();
+                acc += i32::from(f[k]) * src[base + x + k].to_i32();
             }
             dst[y * w + x] = (acc >> shift) as i16;
         }
@@ -790,7 +793,7 @@ fn epel_v_scalar<S: Sample>(
         for x in 0..w {
             let mut acc = 0i32;
             for k in 0..4 {
-                acc += f[k] as i32 * src[(y + k) * src_stride + x].to_i32();
+                acc += i32::from(f[k]) * src[(y + k) * src_stride + x].to_i32();
             }
             dst[y * w + x] = (acc >> shift) as i16;
         }
@@ -810,7 +813,7 @@ fn epel_v2_scalar(
         for x in 0..w {
             let mut acc = 0i32;
             for k in 0..4 {
-                acc += f[k] as i32 * src[(y + k) * src_stride + x] as i32;
+                acc += i32::from(f[k]) * i32::from(src[(y + k) * src_stride + x]);
             }
             dst[y * w + x] = (acc >> 6) as i16;
         }
@@ -848,7 +851,7 @@ fn interp_scalar<S: Sample>(
                     h,
                     fx,
                     shift1,
-                )
+                );
             } else {
                 epel_h_scalar(
                     pred,
@@ -858,14 +861,14 @@ fn interp_scalar<S: Sample>(
                     h,
                     fx,
                     shift1,
-                )
+                );
             }
         }
         (0, _) => {
             if luma {
-                qpel_v_scalar(pred, &src[reach..], src_stride, w, h, fy, shift1)
+                qpel_v_scalar(pred, &src[reach..], src_stride, w, h, fy, shift1);
             } else {
-                epel_v_scalar(pred, &src[reach..], src_stride, w, h, fy, shift1)
+                epel_v_scalar(pred, &src[reach..], src_stride, w, h, fy, shift1);
             }
         }
         _ => {
@@ -1007,7 +1010,7 @@ fn uni_scalar<S: Sample>(
     for y in 0..h {
         for x in 0..w {
             dst[y * stride + x] =
-                S::from_i32(((src[y * w + x] as i32 + round) >> shift).clamp(0, max));
+                S::from_i32(((i32::from(src[y * w + x]) + round) >> shift).clamp(0, max));
         }
     }
 }
@@ -1026,7 +1029,8 @@ fn bi_scalar<S: Sample>(
     for y in 0..h {
         for x in 0..w {
             dst[y * stride + x] = S::from_i32(
-                ((a[y * w + x] as i32 + b[y * w + x] as i32 + round) >> shift).clamp(0, max),
+                ((i32::from(a[y * w + x]) + i32::from(b[y * w + x]) + round) >> shift)
+                    .clamp(0, max),
             );
         }
     }
@@ -1049,14 +1053,15 @@ fn weighted_uni_scalar<S: Sample>(
         for y in 0..h {
             for x in 0..w {
                 dst[y * stride + x] = S::from_i32(
-                    (((src[y * w + x] as i32 * wt + round) >> log2_wd) + o).clamp(0, max),
+                    (((i32::from(src[y * w + x]) * wt + round) >> log2_wd) + o).clamp(0, max),
                 );
             }
         }
     } else {
         for y in 0..h {
             for x in 0..w {
-                dst[y * stride + x] = S::from_i32((src[y * w + x] as i32 * wt + o).clamp(0, max));
+                dst[y * stride + x] =
+                    S::from_i32((i32::from(src[y * w + x]) * wt + o).clamp(0, max));
             }
         }
     }
@@ -1080,7 +1085,8 @@ fn weighted_bi_scalar<S: Sample>(
     let round = (o0 + o1 + 1) << log2_wd;
     for y in 0..h {
         for x in 0..w {
-            let v = (a[y * w + x] as i32 * w0 + b[y * w + x] as i32 * w1 + round) >> (log2_wd + 1);
+            let v = (i32::from(a[y * w + x]) * w0 + i32::from(b[y * w + x]) * w1 + round)
+                >> (log2_wd + 1);
             dst[y * stride + x] = S::from_i32(v.clamp(0, max));
         }
     }
@@ -1098,14 +1104,14 @@ fn intra_planar_scalar<S: Sample>(
     n: usize,
 ) {
     let log2n = n.trailing_zeros();
-    let (ln, tn) = (left[n] as i32, top[n] as i32);
+    let (ln, tn) = (i32::from(left[n]), i32::from(top[n]));
     for y in 0..n {
         let row = &mut dst[y * stride..y * stride + n];
-        let (ly, ry) = (left[y] as i32, n as i32 - 1 - y as i32);
+        let (ly, ry) = (i32::from(left[y]), n as i32 - 1 - y as i32);
         for (x, d) in row.iter_mut().enumerate() {
             let v = ((n as i32 - 1 - x as i32) * ly
                 + (x as i32 + 1) * tn
-                + ry * top[x] as i32
+                + ry * i32::from(top[x])
                 + (y as i32 + 1) * ln
                 + n as i32)
                 >> (log2n + 1);
@@ -1127,19 +1133,19 @@ fn intra_dc_scalar<S: Sample>(
         + top[..n]
             .iter()
             .chain(&left[..n])
-            .map(|&v| v as i32)
+            .map(|&v| i32::from(v))
             .sum::<i32>();
     let dc = sum >> (log2n + 1);
     for y in 0..n {
         dst[y * stride..y * stride + n].fill(S::from_i32(dc));
     }
     if edge {
-        dst[0] = S::from_i32((left[0] as i32 + 2 * dc + top[0] as i32 + 2) >> 2);
+        dst[0] = S::from_i32((i32::from(left[0]) + 2 * dc + i32::from(top[0]) + 2) >> 2);
         for x in 1..n {
-            dst[x] = S::from_i32((top[x] as i32 + 3 * dc + 2) >> 2);
+            dst[x] = S::from_i32((i32::from(top[x]) + 3 * dc + 2) >> 2);
         }
         for y in 1..n {
-            dst[y * stride] = S::from_i32((left[y] as i32 + 3 * dc + 2) >> 2);
+            dst[y * stride] = S::from_i32((i32::from(left[y]) + 3 * dc + 2) >> 2);
         }
     }
 }
@@ -1157,7 +1163,7 @@ fn intra_angular_scalar<S: Sample>(
         let i_fact = ((y as i32 + 1) * angle) & 31;
         let start = (i_idx + 1 + n as i32) as usize;
         for x in 0..n {
-            let (a, b) = (refs[start + x] as i32, refs[start + x + 1] as i32);
+            let (a, b) = (i32::from(refs[start + x]), i32::from(refs[start + x + 1]));
             let v = if i_fact != 0 {
                 ((32 - i_fact) * a + i_fact * b + 16) >> 5
             } else {
@@ -1193,7 +1199,7 @@ fn sao_band_scalar<S: Sample>(
         for x in 0..w {
             let v = src[y * src_stride + x].to_i32();
             dst[y * dst_stride + x] =
-                S::from_i32((v + table[(v >> shift) as usize] as i32).clamp(0, max));
+                S::from_i32((v + i32::from(table[(v >> shift) as usize])).clamp(0, max));
         }
     }
 }
@@ -1218,7 +1224,7 @@ fn sao_edge_scalar<S: Sample>(
             let a = src[(i as isize + na) as usize].to_i32();
             let b = src[(i as isize + nb) as usize].to_i32();
             let e = (2 + (v - a).signum() + (v - b).signum()) as usize;
-            dst[i] = S::from_i32((v + off[e] as i32).clamp(0, max));
+            dst[i] = S::from_i32((v + i32::from(off[e])).clamp(0, max));
         }
     }
 }
@@ -1422,7 +1428,7 @@ mod tests {
             for i in 0..n {
                 let mut s = 0i64;
                 for j in 0..n {
-                    s += TRANSFORM32[j * step][i] as i64 * coeffs[j * n + x] as i64;
+                    s += i64::from(TRANSFORM32[j * step][i]) * i64::from(coeffs[j * n + x]);
                 }
                 tmp[i * n + x] = ((s + 64) >> 7).clamp(-32768, 32767) as i32;
             }
@@ -1433,7 +1439,7 @@ mod tests {
             for i in 0..n {
                 let mut s = 0i64;
                 for j in 0..n {
-                    s += TRANSFORM32[j * step][i] as i64 * tmp[y * n + j] as i64;
+                    s += i64::from(TRANSFORM32[j * step][i]) * i64::from(tmp[y * n + j]);
                 }
                 out[y * n + i] = ((s + round) >> bd_shift).clamp(-32768, 32767) as i16;
             }
@@ -1472,21 +1478,21 @@ mod tests {
                 let bd_shift = 20 - 8 - (trial % 3) * 2;
                 let mut want = c.clone();
                 (HevcDsp::<u16>::SCALAR.idct[(log2 - 2) as usize])(&mut want, bd_shift, mx, my);
-                let mut got: Vec<i32> = c.iter().map(|&v| v as i32).collect();
+                let mut got: Vec<i32> = c.iter().map(|&v| i32::from(v)).collect();
                 idct_wide(&mut got, log2, 15, bd_shift, mx, my);
                 assert_eq!(
                     got,
-                    want.iter().map(|&v| v as i32).collect::<Vec<_>>(),
+                    want.iter().map(|&v| i32::from(v)).collect::<Vec<_>>(),
                     "n={n} trial={trial}"
                 );
                 if n == 4 {
                     let mut want = c.clone();
                     (HevcDsp::<u16>::SCALAR.idst4)(&mut want, bd_shift, mx, my);
-                    let mut got: Vec<i32> = c.iter().map(|&v| v as i32).collect();
+                    let mut got: Vec<i32> = c.iter().map(|&v| i32::from(v)).collect();
                     idst4_wide(&mut got, 15, bd_shift);
                     assert_eq!(
                         got,
-                        want.iter().map(|&v| v as i32).collect::<Vec<_>>(),
+                        want.iter().map(|&v| i32::from(v)).collect::<Vec<_>>(),
                         "dst trial={trial}"
                     );
                 }
@@ -1496,7 +1502,7 @@ mod tests {
         let mut a = vec![100u16, 65535, 0, 30000];
         let mut b = a.clone();
         let res16 = [-200i16, 5, -1, 32767];
-        let res32: Vec<i32> = res16.iter().map(|&v| v as i32).collect();
+        let res32: Vec<i32> = res16.iter().map(|&v| i32::from(v)).collect();
         (HevcDsp::<u16>::SCALAR.add_residual)(&mut a, 2, &res16, 2, 65535);
         add_residual_wide(&mut b, 2, &res32, 2, 65535);
         assert_eq!(a, b);

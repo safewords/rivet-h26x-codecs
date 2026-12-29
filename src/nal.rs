@@ -49,15 +49,14 @@ impl<'a> Iterator for AnnexBIter<'a> {
         // are already positioned right after one.
         let mut start = self.pos;
         if self.pos == 0 {
-            match find_start_code(data, 0) {
-                Some(sc) => start = sc + 3,
-                None => {
-                    // No start code at all: treat the whole buffer as one NAL
-                    // (a caller that hands us a raw NAL).
-                    self.pos = data.len();
-                    let nal = trim_trailing_zeros(data);
-                    return if nal.is_empty() { None } else { Some(nal) };
-                }
+            if let Some(sc) = find_start_code(data, 0) {
+                start = sc + 3;
+            } else {
+                // No start code at all: treat the whole buffer as one NAL
+                // (a caller that hands us a raw NAL).
+                self.pos = data.len();
+                let nal = trim_trailing_zeros(data);
+                return if nal.is_empty() { None } else { Some(nal) };
             }
         }
         if start >= data.len() {
@@ -93,6 +92,7 @@ fn trim_trailing_zeros(mut nal: &[u8]) -> &[u8] {
 /// as a start code and end the NAL early; the third and fourth would read as
 /// an emulation-prevention byte that was never written, and the unescaper
 /// would swallow a byte of payload.
+#[must_use]
 pub fn escape_rbsp(rbsp: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(rbsp.len() + rbsp.len() / 64 + 1);
     let mut zeros = 0usize;
@@ -118,6 +118,7 @@ pub fn escape_rbsp(rbsp: &[u8]) -> Vec<u8> {
 /// Remove emulation-prevention bytes: every `00 00 03` becomes `00 00`.
 /// Returns the RBSP (with the NAL header bytes still at the front — the
 /// header is never escaped, so callers can slice it off before or after).
+#[must_use]
 pub fn unescape_rbsp(nal: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(nal.len());
     let mut zeros = 0usize;
@@ -146,6 +147,7 @@ pub fn unescape_rbsp(nal: &[u8]) -> Vec<u8> {
 /// Like [`unescape_rbsp`], also returning the positions (indices into the
 /// escaped input) of every emulation-prevention byte removed, so byte
 /// offsets counted in the escaped stream (HEVC entry points) can be mapped.
+#[must_use]
 pub fn unescape_rbsp_positions(nal: &[u8]) -> (Vec<u8>, Vec<usize>) {
     let mut out = Vec::with_capacity(nal.len());
     let mut removed = Vec::new();
@@ -167,6 +169,7 @@ pub fn unescape_rbsp_positions(nal: &[u8]) -> (Vec<u8>, Vec<usize>) {
 }
 
 /// Map an offset in the unescaped RBSP to the escaped NAL offset.
+#[must_use]
 pub fn escaped_offset(unescaped: usize, removed: &[usize]) -> usize {
     let mut k = 0usize;
     for &rp in removed {
@@ -180,6 +183,7 @@ pub fn escaped_offset(unescaped: usize, removed: &[usize]) -> usize {
 }
 
 /// Map an offset in the escaped NAL to the unescaped RBSP offset.
+#[must_use]
 pub fn unescaped_offset(escaped: usize, removed: &[usize]) -> usize {
     let n = removed.iter().take_while(|&&rp| rp < escaped).count();
     escaped - n
@@ -197,6 +201,7 @@ pub struct H264NalHeader {
 impl H264NalHeader {
     /// Parse the first byte of an H.264 NAL unit. `None` if the forbidden bit
     /// is set (or the slice is empty).
+    #[must_use]
     pub fn parse(nal: &[u8]) -> Option<Self> {
         let b = *nal.first()?;
         if b & 0x80 != 0 {
@@ -222,6 +227,7 @@ pub struct HevcNalHeader {
 
 impl HevcNalHeader {
     /// Parse the first two bytes of an HEVC NAL unit.
+    #[must_use]
     pub fn parse(nal: &[u8]) -> Option<Self> {
         if nal.len() < 2 || nal[0] & 0x80 != 0 {
             return None;

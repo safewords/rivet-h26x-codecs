@@ -112,9 +112,9 @@ pub(crate) fn build_hpel<S: Sample>(
         debug_assert_eq!(max, 255);
         // SAFETY: `S` is `u8`, so these are the same slices.
         let as8 = |p: &mut [S]| unsafe {
-            std::slice::from_raw_parts_mut(p.as_mut_ptr() as *mut u8, p.len())
+            std::slice::from_raw_parts_mut(p.as_mut_ptr().cast::<u8>(), p.len())
         };
-        let d = unsafe { std::slice::from_raw_parts(r.data.as_ptr() as *const u8, len) };
+        let d = unsafe { std::slice::from_raw_parts(r.data.as_ptr().cast::<u8>(), len) };
         k(d, stride, as8(h), as8(v), as8(c));
     } else {
         hpel_planes(&r.data, stride, max, h, v, c);
@@ -240,13 +240,13 @@ impl<'a, S: Sample> MeRef<'a, S> {
     /// where the position is a plane sample: its own average).
     #[inline]
     pub(crate) fn pair(&self, x: i32, y: i32, mv: Mv) -> (&'a [S], &'a [S]) {
-        let (xi, yi) = (x + (mv.x as i32 >> 2), y + (mv.y as i32 >> 2));
+        let (xi, yi) = (x + (i32::from(mv.x) >> 2), y + (i32::from(mv.y) >> 2));
         let (p1, dx1, dy1, p2, dx2, dy2) = QPEL[((mv.y & 3) * 4 + (mv.x & 3)) as usize];
-        let a = self.at(p1, xi + dx1 as i32, yi + dy1 as i32);
+        let a = self.at(p1, xi + i32::from(dx1), yi + i32::from(dy1));
         if p2 == 255 {
             (a, a)
         } else {
-            (a, self.at(p2, xi + dx2 as i32, yi + dy2 as i32))
+            (a, self.at(p2, xi + i32::from(dx2), yi + i32::from(dy2)))
         }
     }
 
@@ -267,14 +267,14 @@ impl<'a, S: Sample> MeRef<'a, S> {
     where
         'a: 'b,
     {
-        let (xi, yi) = (x + (mv.x as i32 >> 2), y + (mv.y as i32 >> 2));
+        let (xi, yi) = (x + (i32::from(mv.x) >> 2), y + (i32::from(mv.y) >> 2));
         let (p1, dx1, dy1, p2, dx2, dy2) = QPEL[((mv.y & 3) * 4 + (mv.x & 3)) as usize];
-        let a = self.at(p1, xi + dx1 as i32, yi + dy1 as i32);
+        let a = self.at(p1, xi + i32::from(dx1), yi + i32::from(dy1));
         let stride = self.g.stride;
         if p2 == 255 {
             return (a, stride);
         }
-        let b = self.at(p2, xi + dx2 as i32, yi + dy2 as i32);
+        let b = self.at(p2, xi + i32::from(dx2), yi + i32::from(dy2));
         avg_into(buf, 16, a, stride, b, stride, w, h);
         (&buf[..], 16)
     }
@@ -305,11 +305,11 @@ fn avg_rows_u8<const W: usize>(
         // SAFETY: the assertion above covers row `y`'s `W` samples of all
         // three blocks.
         unsafe {
-            let ra = &*(a.as_ptr().add(y * as_) as *const [u8; W]);
-            let rb = &*(b.as_ptr().add(y * bs) as *const [u8; W]);
-            let ro = &mut *(out.as_mut_ptr().add(y * os) as *mut [u8; W]);
+            let ra = &*a.as_ptr().add(y * as_).cast::<[u8; W]>();
+            let rb = &*b.as_ptr().add(y * bs).cast::<[u8; W]>();
+            let ro = &mut *out.as_mut_ptr().add(y * os).cast::<[u8; W]>();
             for x in 0..W {
-                ro[x] = ((ra[x] as u16 + rb[x] as u16 + 1) >> 1) as u8;
+                ro[x] = ((u16::from(ra[x]) + u16::from(rb[x]) + 1) >> 1) as u8;
             }
         }
     }
@@ -366,9 +366,9 @@ pub(crate) fn avg_into<S: Sample>(
         // the same lengths.
         let (out, a, b) = unsafe {
             (
-                std::slice::from_raw_parts_mut(out.as_mut_ptr() as *mut u8, out.len()),
-                std::slice::from_raw_parts(a.as_ptr() as *const u8, a.len()),
-                std::slice::from_raw_parts(b.as_ptr() as *const u8, b.len()),
+                std::slice::from_raw_parts_mut(out.as_mut_ptr().cast::<u8>(), out.len()),
+                std::slice::from_raw_parts(a.as_ptr().cast::<u8>(), a.len()),
+                std::slice::from_raw_parts(b.as_ptr().cast::<u8>(), b.len()),
             )
         };
         // Fixed widths, so each row is one vector rounding-average (the
@@ -382,7 +382,7 @@ pub(crate) fn avg_into<S: Sample>(
                     let (ra, rb) = (&a[y * as_..y * as_ + w], &b[y * bs..y * bs + w]);
                     let ro = &mut out[y * os..y * os + w];
                     for ((o, &p), &q) in ro.iter_mut().zip(ra).zip(rb) {
-                        *o = ((p as u16 + q as u16 + 1) >> 1) as u8;
+                        *o = ((u16::from(p) + u16::from(q) + 1) >> 1) as u8;
                     }
                 }
             }
@@ -443,11 +443,12 @@ const MV_TAB: usize = 2 * MV_SPAN as usize + 1;
 /// to the array's own length).
 #[inline(always)]
 fn mv_comp(tab: &[u16; MV_TAB], d: i32) -> u32 {
-    tab[(d.clamp(-MV_SPAN, MV_SPAN) + MV_SPAN) as usize] as u32
+    u32::from(tab[(d.clamp(-MV_SPAN, MV_SPAN) + MV_SPAN) as usize])
 }
 
 impl MvCostTable {
     pub(crate) fn new(lambda: f32) -> Self {
+        #[allow(clippy::large_stack_arrays, reason = "it goes straight into its box")]
         let mut tab = Box::new([0u16; MV_TAB]);
         for (t, d) in tab.iter_mut().zip(-MV_SPAN..=MV_SPAN) {
             *t = (lambda * mvd_bits(d) + 0.5).min(65535.0) as u16;
@@ -464,7 +465,7 @@ impl MvCostTable {
     /// The cost of `mv` against predictor `p`.
     #[inline(always)]
     pub(crate) fn of(&self, mv: Mv, p: Mv) -> u32 {
-        self.comp(mv.x as i32 - p.x as i32) + self.comp(mv.y as i32 - p.y as i32)
+        self.comp(i32::from(mv.x) - i32::from(p.x)) + self.comp(i32::from(mv.y) - i32::from(p.y))
     }
 }
 
@@ -594,13 +595,13 @@ impl<'a, S: Sample> Hot<'a, S> {
     /// [`MeRef::pair`] for the block.
     #[inline(always)]
     fn pair(&self, mv: Mv) -> (&'a [S], &'a [S]) {
-        let (xi, yi) = (mv.x as i32 >> 2, mv.y as i32 >> 2);
+        let (xi, yi) = (i32::from(mv.x) >> 2, i32::from(mv.y) >> 2);
         let (p1, dx1, dy1, p2, dx2, dy2) = QPEL[((mv.y & 3) * 4 + (mv.x & 3)) as usize];
-        let a = self.at(p1, xi + dx1 as i32, yi + dy1 as i32);
+        let a = self.at(p1, xi + i32::from(dx1), yi + i32::from(dy1));
         if p2 == 255 {
             (a, a)
         } else {
-            (a, self.at(p2, xi + dx2 as i32, yi + dy2 as i32))
+            (a, self.at(p2, xi + i32::from(dx2), yi + i32::from(dy2)))
         }
     }
 
@@ -620,7 +621,7 @@ impl<S: Sample> Search<'_, '_, S> {
             stride: g.stride as isize,
             org: g.offset(self.x as isize, self.y as isize) as isize,
             tab: &self.cost.tab,
-            pred: (self.pred.x as i32, self.pred.y as i32),
+            pred: (i32::from(self.pred.x), i32::from(self.pred.y)),
         }
     }
 
@@ -645,7 +646,7 @@ impl<S: Sample> Search<'_, '_, S> {
         if let Some(f) = self.sad_x4.filter(|_| S::BYTES == 1 && n > 1) {
             // SAFETY: a one-byte `Sample` is `u8`.
             let as8 =
-                |v: &[S]| unsafe { std::slice::from_raw_parts(v.as_ptr() as *const u8, v.len()) };
+                |v: &[S]| unsafe { std::slice::from_raw_parts(v.as_ptr().cast::<u8>(), v.len()) };
             let at = |k: usize| {
                 let (fx, fy) = pts.p[k.min(n - 1)];
                 as8(hot.at(0, fx, fy))
@@ -694,9 +695,9 @@ impl<S: Sample> Search<'_, '_, S> {
                 // SAFETY: a one-byte `Sample` is `u8`.
                 let (s8, a8, b8) = unsafe {
                     (
-                        std::slice::from_raw_parts(self.src.as_ptr() as *const u8, self.src.len()),
-                        std::slice::from_raw_parts(a.as_ptr() as *const u8, a.len()),
-                        std::slice::from_raw_parts(b.as_ptr() as *const u8, b.len()),
+                        std::slice::from_raw_parts(self.src.as_ptr().cast::<u8>(), self.src.len()),
+                        std::slice::from_raw_parts(a.as_ptr().cast::<u8>(), a.len()),
+                        std::slice::from_raw_parts(b.as_ptr().cast::<u8>(), b.len()),
                     )
                 };
                 return f(s8, self.src_stride, a8, rs, b8, rs, self.w, self.h);
@@ -727,7 +728,7 @@ impl<S: Sample> Search<'_, '_, S> {
         {
             // SAFETY: a one-byte `Sample` is `u8`.
             let as8 =
-                |v: &[S]| unsafe { std::slice::from_raw_parts(v.as_ptr() as *const u8, v.len()) };
+                |v: &[S]| unsafe { std::slice::from_raw_parts(v.as_ptr().cast::<u8>(), v.len()) };
             let at = |k: usize| as8(hot.pair(mvs[k.min(n - 1)]).0);
             let s8 = as8(self.src);
             let mut k = 0;
@@ -747,7 +748,7 @@ impl<S: Sample> Search<'_, '_, S> {
             let rs = hot.stride as usize;
             // SAFETY: a one-byte `Sample` is `u8`.
             let as8 =
-                |v: &[S]| unsafe { std::slice::from_raw_parts(v.as_ptr() as *const u8, v.len()) };
+                |v: &[S]| unsafe { std::slice::from_raw_parts(v.as_ptr().cast::<u8>(), v.len()) };
             // A plane sample is the pair of one view twice: its rounded
             // average is itself.
             let pair = |k: usize| {
@@ -787,12 +788,14 @@ impl<S: Sample> Search<'_, '_, S> {
     /// The whole-sample stage of [`Search::run`]: the best whole-sample
     /// vector (in quarter samples) and its cost, SAD plus rate.
     pub(crate) fn int_search(&self, cands: &[Mv], cfg: &MeCfg) -> (Mv, u32) {
+        const HEX: [(i32, i32); 6] = [(-2, 0), (-1, -2), (1, -2), (2, 0), (1, 2), (-1, 2)];
+
         let hot = self.hot();
         let (lx, hx, ly, hy) = self.bounds;
         let clampf = |m: Mv| {
             (
-                ((m.x as i32 + 2) >> 2).clamp(lx, hx),
-                ((m.y as i32 + 2) >> 2).clamp(ly, hy),
+                ((i32::from(m.x) + 2) >> 2).clamp(lx, hx),
+                ((i32::from(m.y) + 2) >> 2).clamp(ly, hy),
             )
         };
         let mut best = clampf(self.pred);
@@ -915,7 +918,6 @@ impl<S: Sample> Search<'_, '_, S> {
         // Hexagon descent. After the first ring, a move to one of the six
         // vertices leaves three of the new ring's points already scored
         // (they were the old ring's), so only the other three are tried.
-        const HEX: [(i32, i32); 6] = [(-2, 0), (-1, -2), (1, -2), (2, 0), (1, 2), (-1, 2)];
         let c = best;
         let mut dir = ring(c, &HEX, &mut best, &mut bcost);
         let mut it = 1;
@@ -954,13 +956,6 @@ impl<S: Sample> Search<'_, '_, S> {
     /// Sub-sample refinement from `mv`: square rings at half, then quarter
     /// samples, scored by SATD plus rate. Returns `(mv, satd, cost)`.
     pub(crate) fn refine(&self, mv: Mv, cfg: &MeCfg) -> (Mv, u32, u32) {
-        let hot = self.hot();
-        let (lx, hx, ly, hy) = self.bounds;
-        let (lx, hx, ly, hy) = (lx * 4, hx * 4, ly * 4, hy * 4);
-        let mut buf = [S::default(); 256];
-        let mut best = mv;
-        let mut bsatd = self.satd(&hot, best, &mut buf);
-        let mut bcost = bsatd + hot.rate(best.x as i32, best.y as i32);
         const RING: [(i16, i16); 8] = [
             (0, -1),
             (-1, 0),
@@ -971,6 +966,14 @@ impl<S: Sample> Search<'_, '_, S> {
             (-1, 1),
             (1, 1),
         ];
+
+        let hot = self.hot();
+        let (lx, hx, ly, hy) = self.bounds;
+        let (lx, hx, ly, hy) = (lx * 4, hx * 4, ly * 4, hy * 4);
+        let mut buf = [S::default(); 256];
+        let mut best = mv;
+        let mut bsatd = self.satd(&hot, best, &mut buf);
+        let mut bcost = bsatd + hot.rate(i32::from(best.x), i32::from(best.y));
         // A second ring around a neighbour of the first's centre shares
         // three to five of its points (those within one step of the old
         // centre), and each of those lost to a cost no lower than the best
@@ -992,7 +995,7 @@ impl<S: Sample> Search<'_, '_, S> {
                 let mut n = 0;
                 for &(dx, dy) in &RING[..pts] {
                     let m = Mv::new(c.x + dx * step, c.y + dy * step);
-                    let (x, y) = (m.x as i32, m.y as i32);
+                    let (x, y) = (i32::from(m.x), i32::from(m.y));
                     if !(x >= lx && x <= hx && y >= ly && y <= hy)
                         || prev
                             .is_some_and(|p| (m.x - p.x).abs() <= step && (m.y - p.y).abs() <= step)
@@ -1004,7 +1007,7 @@ impl<S: Sample> Search<'_, '_, S> {
                 }
                 let ss = self.satd_n(&hot, &ms, n, step == 2, &mut buf);
                 for (&m, &s) in ms[..n].iter().zip(&ss[..n]) {
-                    let rc = hot.rate(m.x as i32, m.y as i32);
+                    let rc = hot.rate(i32::from(m.x), i32::from(m.y));
                     if s + rc < bcost {
                         bcost = s + rc;
                         bsatd = s;
@@ -1056,8 +1059,8 @@ mod tests {
                 let mut buf = [0u8; 256];
                 let (p, ps) = me.pred(bx, by, mv, 16, 16, &mut buf);
                 let mut want = [0u8; 16 * PRED_STRIDE];
-                let xi = bx + (mx as i32 >> 2);
-                let yi = by + (my as i32 >> 2);
+                let xi = bx + (i32::from(mx) >> 2);
+                let yi = by + (i32::from(my) >> 2);
                 let k = dsp.qpel[((my & 3) * 4 + (mx & 3)) as usize];
                 let o = r.offset((xi - 2) as isize, (yi - 2) as isize);
                 k(&mut want, &r.data[o..], r.stride, 16, 16, 255);

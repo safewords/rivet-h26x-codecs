@@ -32,6 +32,10 @@
 //! two-operand encoding forces before every non-commutative op.
 
 #![cfg(target_arch = "x86_64")]
+#![allow(
+    clippy::cast_ptr_alignment,
+    reason = "every load and store here is an unaligned one"
+)]
 
 use super::Cpu;
 use super::h264::H264Dsp;
@@ -50,7 +54,7 @@ macro_rules! codec_compat {
         #[inline]
         unsafe fn tap6_u8(p: *const u8, step: usize) -> __m128i {
             unsafe {
-                let ld = |k: usize| zx8(_mm_loadl_epi64(p.add(k * step) as *const __m128i));
+                let ld = |k: usize| zx8(_mm_loadl_epi64(p.add(k * step).cast::<__m128i>()));
                 let (a, b, c, d, e, f) = (ld(0), ld(1), ld(2), ld(3), ld(4), ld(5));
                 let t = _mm_add_epi16(c, d);
                 let u = _mm_add_epi16(b, e);
@@ -83,7 +87,7 @@ macro_rules! codec_compat {
         #[inline]
         unsafe fn chroma_row(w: &ChromaW, r0: *const u8, r1: *const u8) -> __m128i {
             unsafe {
-                let ld = |p: *const u8| zx8(_mm_loadl_epi64(p as *const __m128i));
+                let ld = |p: *const u8| zx8(_mm_loadl_epi64(p.cast::<__m128i>()));
                 _mm_add_epi16(
                     _mm_add_epi16(
                         _mm_mullo_epi16(ld(r0), w.0[0]),
@@ -105,7 +109,7 @@ macro_rules! codec_compat {
         /// byte multiplies the even sample of an interleaved pair).
         #[inline(always)]
         fn pair8(a: i8, b: i8) -> i16 {
-            (a as u8 as i16) | ((b as i16) << 8)
+            i16::from(a as u8) | (i16::from(b) << 8)
         }
 
         /// Six-tap `a - 5b + 20c + 20d - 5e + f` over the eight u8 samples at
@@ -118,7 +122,7 @@ macro_rules! codec_compat {
         #[inline]
         unsafe fn tap6_u8(p: *const u8, step: usize) -> __m128i {
             unsafe {
-                let ld = |k: usize| _mm_loadl_epi64(p.add(k * step) as *const __m128i);
+                let ld = |k: usize| _mm_loadl_epi64(p.add(k * step).cast::<__m128i>());
                 let pr = |k: usize| _mm_unpacklo_epi8(ld(k), ld(k + 1));
                 let m = |v, t| _mm_maddubs_epi16(v, _mm_set1_epi16(t));
                 _mm_add_epi16(
@@ -149,8 +153,8 @@ macro_rules! codec_compat {
             unsafe {
                 let pr = |p: *const u8| {
                     _mm_unpacklo_epi8(
-                        _mm_loadl_epi64(p as *const __m128i),
-                        _mm_loadl_epi64(p.add(1) as *const __m128i),
+                        _mm_loadl_epi64(p.cast::<__m128i>()),
+                        _mm_loadl_epi64(p.add(1).cast::<__m128i>()),
                     )
                 };
                 _mm_add_epi16(
@@ -251,19 +255,19 @@ macro_rules! kernels {
         unsafe fn store_u8_n(dst: *mut u8, v: __m128i, n: usize) {
             unsafe {
                 if n == 16 {
-                    _mm_storeu_si128(dst as *mut __m128i, v);
+                    _mm_storeu_si128(dst.cast::<__m128i>(), v);
                 } else if n == 8 {
-                    _mm_storel_epi64(dst as *mut __m128i, v);
+                    _mm_storel_epi64(dst.cast::<__m128i>(), v);
                 } else if n == 4 {
                     // write_unaligned, not a plain store: `dst` is a row of a picture
                     // and is aligned to nothing in particular. A `*mut i32` store
                     // promises 4-byte alignment, which is UB when it is not true —
                     // x86 tolerates it and release builds do not check, so this was
                     // invisible until a debug test run aborted on it.
-                    std::ptr::write_unaligned(dst as *mut i32, _mm_cvtsi128_si32(v));
+                    std::ptr::write_unaligned(dst.cast::<i32>(), _mm_cvtsi128_si32(v));
                 } else {
                     let mut t = [0u8; 16];
-                    _mm_storeu_si128(t.as_mut_ptr() as *mut __m128i, v);
+                    _mm_storeu_si128(t.as_mut_ptr().cast::<__m128i>(), v);
                     std::ptr::copy_nonoverlapping(t.as_ptr(), dst, n);
                 }
             }
@@ -273,14 +277,14 @@ macro_rules! kernels {
         #[target_feature(enable = $feat)]
         #[inline]
         unsafe fn load8(p: *const u8) -> __m128i {
-            unsafe { zx8(_mm_loadl_epi64(p as *const __m128i)) }
+            unsafe { zx8(_mm_loadl_epi64(p.cast::<__m128i>())) }
         }
 
         /// Store 8 × i16 as 8 bytes, saturating to `0..=255`.
         #[target_feature(enable = $feat)]
         #[inline]
         unsafe fn store8(p: *mut u8, v: __m128i) {
-            unsafe { _mm_storel_epi64(p as *mut __m128i, _mm_packus_epi16(v, v)) }
+            unsafe { _mm_storel_epi64(p.cast::<__m128i>(), _mm_packus_epi16(v, v)) }
         }
 
         /// `clip((v + 16) >> 5)` of 8 i16 lanes packed to 8 u8 (low 64 bits).
@@ -294,7 +298,7 @@ macro_rules! kernels {
         /// A tap pair as one i32 lane, for `pmaddwd`.
         #[inline(always)]
         fn pair(a: i16, b: i16) -> i32 {
-            (a as u16 as i32) | ((b as u16 as i32) << 16)
+            i32::from(a as u16) | (i32::from(b as u16) << 16)
         }
 
         // ------------------------------------------------------------------
@@ -354,7 +358,7 @@ macro_rules! kernels {
         #[target_feature(enable = $feat)]
         #[inline]
         unsafe fn g_row(src: *const u8, stride: usize, y: usize, dx: usize, x: usize) -> __m128i {
-            unsafe { _mm_loadl_epi64(src.add((y + 2) * stride + 2 + dx + x) as *const __m128i) }
+            unsafe { _mm_loadl_epi64(src.add((y + 2) * stride + 2 + dx + x).cast::<__m128i>()) }
         }
 
         fn qpel<const XF: usize, const YF: usize>(
@@ -389,7 +393,7 @@ macro_rules! kernels {
             // y+1..y+6, so five of every six are shared: computed once and
             // slid down, not recomputed. Sliding needs y innermost, which is
             // why that kernel nests its loops the other way round.
-            if matches!((XF, YF), (2, 2) | (2, 1) | (2, 3) | (1, 2) | (3, 2)) {
+            if matches!((XF, YF), (1..=3, 2) | (2, 1 | 3)) {
                 return unsafe { qpel_centre_impl::<XF, YF>(dst, src, stride, w, h) };
             }
             unsafe {
@@ -411,7 +415,7 @@ macro_rules! kernels {
                             (0, 1) => _mm_avg_epu8(g_row(s, stride, y, 0, x), hh()),
                             (0, 2) => hh(),
                             (0, 3) => _mm_avg_epu8(
-                                _mm_loadl_epi64(s.add((y + 3) * stride + 2 + x) as *const __m128i),
+                                _mm_loadl_epi64(s.add((y + 3) * stride + 2 + x).cast::<__m128i>()),
                                 hh(),
                             ),
                             (1, 1) => _mm_avg_epu8(b(), hh()),
@@ -420,7 +424,7 @@ macro_rules! kernels {
                             (3, 3) => _mm_avg_epu8(hh_right(), b_below()),
                             _ => unreachable!(),
                         };
-                        _mm_storel_epi64(d as *mut __m128i, v);
+                        _mm_storel_epi64(d.cast::<__m128i>(), v);
                     }
                 }
             }
@@ -466,7 +470,7 @@ macro_rules! kernels {
                             _ => unreachable!(),
                         };
                         _mm_storel_epi64(
-                            dst.as_mut_ptr().add(y * PRED_STRIDE + x) as *mut __m128i,
+                            dst.as_mut_ptr().add(y * PRED_STRIDE + x).cast::<__m128i>(),
                             v,
                         );
                         // Not on the last row: the caller's bounds check
@@ -518,7 +522,7 @@ macro_rules! kernels {
                     let v = chroma_row(&cw, s.add(y * stride), s.add((y + 1) * stride));
                     let v = _mm_srli_epi16(_mm_add_epi16(v, round), 6);
                     _mm_storel_epi64(
-                        dst.as_mut_ptr().add(y * PRED_STRIDE) as *mut __m128i,
+                        dst.as_mut_ptr().add(y * PRED_STRIDE).cast::<__m128i>(),
                         _mm_packus_epi16(v, v),
                     );
                 }
@@ -538,16 +542,16 @@ macro_rules! kernels {
                     let d = dst.add(y * stride);
                     match w {
                         16 => _mm_storeu_si128(
-                            d as *mut __m128i,
-                            _mm_loadu_si128(s as *const __m128i),
+                            d.cast::<__m128i>(),
+                            _mm_loadu_si128(s.cast::<__m128i>()),
                         ),
                         8 => std::ptr::write_unaligned(
-                            d as *mut u64,
-                            std::ptr::read_unaligned(s as *const u64),
+                            d.cast::<u64>(),
+                            std::ptr::read_unaligned(s.cast::<u64>()),
                         ),
                         4 => std::ptr::write_unaligned(
-                            d as *mut u32,
-                            std::ptr::read_unaligned(s as *const u32),
+                            d.cast::<u32>(),
+                            std::ptr::read_unaligned(s.cast::<u32>()),
                         ),
                         _ => std::ptr::copy_nonoverlapping(s, d, w),
                     }
@@ -565,8 +569,8 @@ macro_rules! kernels {
                 // The scratch rows are 16 wide, so a full load is always in
                 // bounds; only the store into the plane is sized.
                 for y in 0..h {
-                    let va = _mm_loadu_si128(a.as_ptr().add(y * PRED_STRIDE) as *const __m128i);
-                    let vb = _mm_loadu_si128(b.as_ptr().add(y * PRED_STRIDE) as *const __m128i);
+                    let va = _mm_loadu_si128(a.as_ptr().add(y * PRED_STRIDE).cast::<__m128i>());
+                    let vb = _mm_loadu_si128(b.as_ptr().add(y * PRED_STRIDE).cast::<__m128i>());
                     store_u8_n(dst.as_mut_ptr().add(y * stride), _mm_avg_epu8(va, vb), w);
                 }
             }
@@ -838,7 +842,7 @@ macro_rules! kernels {
             unsafe {
                 let mut r = [_mm_setzero_si128(); 8];
                 for i in 0..8 {
-                    r[i] = _mm_loadl_epi64(data.add(i * stride).sub(4) as *const __m128i);
+                    r[i] = _mm_loadl_epi64(data.add(i * stride).sub(4).cast::<__m128i>());
                 }
                 // Bytes: pairs of rows.
                 let a0 = _mm_unpacklo_epi8(r[0], r[1]);
@@ -894,9 +898,9 @@ macro_rules! kernels {
                     _mm_unpackhi_epi32(bp_hi, bq_hi), // rows 6,7
                 ];
                 for (k, pair) in rows.iter().enumerate() {
-                    _mm_storel_epi64(data.add(2 * k * stride).sub(4) as *mut __m128i, *pair);
+                    _mm_storel_epi64(data.add(2 * k * stride).sub(4).cast::<__m128i>(), *pair);
                     _mm_storel_epi64(
-                        data.add((2 * k + 1) * stride).sub(4) as *mut __m128i,
+                        data.add((2 * k + 1) * stride).sub(4).cast::<__m128i>(),
                         _mm_srli_si128(*pair, 8),
                     );
                 }
@@ -1175,7 +1179,7 @@ macro_rules! kernels {
                 let mut r = [_mm_setzero_si128(); 8];
                 for i in 0..8 {
                     r[i] = _mm_cvtsi32_si128(std::ptr::read_unaligned(
-                        data.add(i * stride).sub(2) as *const i32
+                        data.add(i * stride).sub(2).cast::<i32>(),
                     ));
                 }
                 let a0 = _mm_unpacklo_epi8(r[0], r[1]); // p1r0 p1r1 p0r0 p0r1 q0r0 q0r1 q1r0 q1r1
@@ -1200,7 +1204,7 @@ macro_rules! kernels {
                 let q0 = _mm_packus_epi16(v[2], v[2]);
                 let pq = _mm_unpacklo_epi8(p0, q0); // p0r0 q0r0 p0r1 q0r1 ...
                 let mut t = [0u8; 16];
-                _mm_storeu_si128(t.as_mut_ptr() as *mut __m128i, pq);
+                _mm_storeu_si128(t.as_mut_ptr().cast::<__m128i>(), pq);
                 for i in 0..8 {
                     let d = data.add(i * stride).sub(1);
                     *d = t[2 * i];
@@ -1344,11 +1348,11 @@ macro_rules! kernels {
                         dst as *const i32,
                     )));
                     let s = _mm_packus_epi16(_mm_add_epi16(p, r), _mm_setzero_si128());
-                    std::ptr::write_unaligned(dst as *mut i32, _mm_cvtsi128_si32(s));
+                    std::ptr::write_unaligned(dst.cast::<i32>(), _mm_cvtsi128_si32(s));
                 } else {
                     let p = load8(dst);
                     let s = _mm_packus_epi16(_mm_add_epi16(p, r), _mm_setzero_si128());
-                    _mm_storel_epi64(dst as *mut __m128i, s);
+                    _mm_storel_epi64(dst.cast::<__m128i>(), s);
                 }
             }
         }
@@ -1361,10 +1365,10 @@ macro_rules! kernels {
         #[target_feature(enable = $feat)]
         unsafe fn idct4_add_impl(dst: *mut u8, stride: usize, c: &[i16; 16]) {
             unsafe {
-                let r0 = _mm_loadl_epi64(c.as_ptr() as *const __m128i);
-                let r1 = _mm_loadl_epi64(c.as_ptr().add(4) as *const __m128i);
-                let r2 = _mm_loadl_epi64(c.as_ptr().add(8) as *const __m128i);
-                let r3 = _mm_loadl_epi64(c.as_ptr().add(12) as *const __m128i);
+                let r0 = _mm_loadl_epi64(c.as_ptr().cast::<__m128i>());
+                let r1 = _mm_loadl_epi64(c.as_ptr().add(4).cast::<__m128i>());
+                let r2 = _mm_loadl_epi64(c.as_ptr().add(8).cast::<__m128i>());
+                let r3 = _mm_loadl_epi64(c.as_ptr().add(12).cast::<__m128i>());
                 // Columns of the block, four lanes each.
                 let t0 = _mm_unpacklo_epi16(r0, r1);
                 let t1 = _mm_unpacklo_epi16(r2, r3);
@@ -1479,7 +1483,7 @@ macro_rules! kernels {
             unsafe {
                 let mut r = [_mm_setzero_si128(); 8];
                 for i in 0..8 {
-                    r[i] = _mm_loadu_si128(c.as_ptr().add(i * 8) as *const __m128i);
+                    r[i] = _mm_loadu_si128(c.as_ptr().add(i * 8).cast::<__m128i>());
                 }
                 transpose8(&mut r);
                 let mut f = idct8_pass(&r);
@@ -1518,8 +1522,8 @@ macro_rules! kernels {
         unsafe fn coefs16(coefs: *const i32) -> __m128i {
             unsafe {
                 _mm_packs_epi32(
-                    _mm_loadu_si128(coefs as *const __m128i),
-                    _mm_loadu_si128(coefs.add(4) as *const __m128i),
+                    _mm_loadu_si128(coefs.cast::<__m128i>()),
+                    _mm_loadu_si128(coefs.add(4).cast::<__m128i>()),
                 )
             }
         }
@@ -1535,7 +1539,7 @@ macro_rules! kernels {
                 let mut c0 = coefs16(coefs.as_ptr());
                 let c1 = coefs16(coefs.as_ptr().add(8));
                 if dc != NO_DC {
-                    c0 = _mm_insert_epi16(c0, dc as i16 as i32, 0);
+                    c0 = _mm_insert_epi16(c0, i32::from(dc as i16), 0);
                 }
                 // Any AC nonzero? Zero lane 0, compare the rest with zero.
                 let ac = _mm_or_si128(
@@ -1543,15 +1547,15 @@ macro_rules! kernels {
                     c1,
                 );
                 if is_zero(ac) {
-                    let d = _mm_extract_epi16(c0, 0) as i16 as i32;
+                    let d = i32::from(_mm_extract_epi16(c0, 0) as i16);
                     if d != 0 {
                         dc_add_impl(dst, stride, d, 4);
                     }
                     return;
                 }
                 let mut coeffs = [0i16; 16];
-                _mm_storeu_si128(coeffs.as_mut_ptr() as *mut __m128i, c0);
-                _mm_storeu_si128(coeffs.as_mut_ptr().add(8) as *mut __m128i, c1);
+                _mm_storeu_si128(coeffs.as_mut_ptr().cast::<__m128i>(), c0);
+                _mm_storeu_si128(coeffs.as_mut_ptr().add(8).cast::<__m128i>(), c1);
                 idct4_add_impl(dst, stride, &coeffs);
             }
         }
@@ -1568,7 +1572,7 @@ macro_rules! kernels {
                 let mut ac = _mm_setzero_si128();
                 for k in 0..8 {
                     let c = coefs16(coefs.as_ptr().add(8 * k));
-                    _mm_storeu_si128(coeffs.as_mut_ptr().add(8 * k) as *mut __m128i, c);
+                    _mm_storeu_si128(coeffs.as_mut_ptr().add(8 * k).cast::<__m128i>(), c);
                     let masked = if k == 0 {
                         _mm_andnot_si128(_mm_setr_epi16(-1, 0, 0, 0, 0, 0, 0, 0), c)
                     } else {
@@ -1577,7 +1581,7 @@ macro_rules! kernels {
                     ac = _mm_or_si128(ac, masked);
                 }
                 if is_zero(ac) {
-                    let d = coeffs[0] as i32;
+                    let d = i32::from(coeffs[0]);
                     if d != 0 {
                         dc_add_impl(dst, stride, d, 8);
                     }
@@ -1806,7 +1810,7 @@ mod tests {
                 let alpha = (lcg(&mut seed) % 256) as i32;
                 let beta = (lcg(&mut seed) % 20) as i32;
                 let mut tc0 = [0i16; 4];
-                for t in tc0.iter_mut() {
+                for t in &mut tc0 {
                     *t = (lcg(&mut seed) % 6) as i16 - 1;
                 }
                 let off = 8 * stride + 8;

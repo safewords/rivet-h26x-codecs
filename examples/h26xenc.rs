@@ -177,29 +177,29 @@ fn main() {
             "--cpb-ms" => {
                 cfg.cpb_ms = val(&mut i, &args, "--cpb-ms")
                     .parse()
-                    .unwrap_or_else(|_| die("--cpb-ms"))
+                    .unwrap_or_else(|_| die("--cpb-ms"));
             }
             "--cbr" => cfg.cbr = true,
             "--gop" => {
                 cfg.gop = val(&mut i, &args, "--gop")
                     .parse()
-                    .unwrap_or_else(|_| die("--gop"))
+                    .unwrap_or_else(|_| die("--gop"));
             }
             "--bframes" => {
                 cfg.bframes = val(&mut i, &args, "--bframes")
                     .parse()
-                    .unwrap_or_else(|_| die("--bframes"))
+                    .unwrap_or_else(|_| die("--bframes"));
             }
             "--no-sao" => cfg.sao = false,
             "--depth" => {
                 cfg.bit_depth = val(&mut i, &args, "--depth")
                     .parse()
-                    .unwrap_or_else(|_| die("--depth"))
+                    .unwrap_or_else(|_| die("--depth"));
             }
             "--threads" => {
                 cfg.threads = val(&mut i, &args, "--threads")
                     .parse()
-                    .unwrap_or_else(|_| die("--threads"))
+                    .unwrap_or_else(|_| die("--threads"));
             }
             "--cavlc" => cfg.entropy = Entropy::Cavlc,
             // H.264 only: offer the 8x8 transform in the PPS and let the
@@ -244,20 +244,20 @@ fn main() {
             "--tree" => {
                 cfg.tree_lookahead = val(&mut i, &args, "--tree")
                     .parse()
-                    .unwrap_or_else(|_| die("--tree"))
+                    .unwrap_or_else(|_| die("--tree"));
             }
             // Both codecs: adaptive quantisation at this strength (0 off).
             "--aq" => {
                 cfg.aq_strength = val(&mut i, &args, "--aq")
                     .parse()
-                    .unwrap_or_else(|_| die("--aq"))
+                    .unwrap_or_else(|_| die("--aq"));
             }
             // H.265 only, with --bitrate: hold this many pictures back and
             // let the rate controller see them. H.264 refuses it by name.
             "--lookahead" => {
                 cfg.lookahead = val(&mut i, &args, "--lookahead")
                     .parse()
-                    .unwrap_or_else(|_| die("--lookahead"))
+                    .unwrap_or_else(|_| die("--lookahead"));
             }
             // Both codecs: weighted prediction, a fitted gain and offset per
             // reference in every P and B slice.
@@ -271,7 +271,7 @@ fn main() {
                     "implicit" => BWeighting::Implicit,
                     "explicit" => BWeighting::Explicit,
                     _ => die("--bweight wants default, implicit or explicit"),
-                })
+                });
             }
             // How many past pictures a P slice may choose between. 1 is
             // the default and every stream written with it is
@@ -279,7 +279,7 @@ fn main() {
             "--refs" => {
                 cfg.max_refs = val(&mut i, &args, "--refs")
                     .parse()
-                    .unwrap_or_else(|_| die("--refs"))
+                    .unwrap_or_else(|_| die("--refs"));
             }
             // H.265 only: how many levels the coding quadtree may split a
             // CTB. Absent, the encoder's default (2); 0 codes one unit per
@@ -289,7 +289,7 @@ fn main() {
                     val(&mut i, &args, "--cu-depth")
                         .parse()
                         .unwrap_or_else(|_| die("--cu-depth")),
-                )
+                );
             }
             // H.265 only: the inter prediction-unit shapes a coding unit
             // may take besides 2Nx2N. Absent, none: every stream is
@@ -308,7 +308,7 @@ fn main() {
                     "tff" => FieldOrder::TopFirst,
                     "bff" => FieldOrder::BottomFirst,
                     _ => die("--interlace wants tff or bff"),
-                })
+                });
             }
             // With --interlace: every frame as two field pictures, or the
             // frame/field choice made per picture or per macroblock pair.

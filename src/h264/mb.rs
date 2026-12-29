@@ -1,7 +1,7 @@
 //! Macroblock-level definitions shared by the CAVLC and CABAC parsers and
 //! the reconstruction: macroblock types and partitions, the per-picture
 //! macroblock info arrays, neighbour derivation (6.4.11), motion vector
-//! prediction (8.4.1) including P_Skip and the B direct modes.
+//! prediction (8.4.1) including `P_Skip` and the B direct modes.
 
 use super::frame::{BlockMotion, Frame, Mv};
 use super::slice::SliceType;
@@ -19,10 +19,10 @@ pub enum MbKind {
     I16x16,
     /// Raw samples.
     IPcm,
-    /// SI (an SI slice's `mb_type` 0): Intra_4x4 prediction reconstructed
+    /// SI (an SI slice's `mb_type` 0): `Intra_4x4` prediction reconstructed
     /// through the switching-picture path of 8.6.2.
     Si,
-    /// One 16x16 inter partition (P_L0_16x16 or a B 16x16 with any direction).
+    /// One 16x16 inter partition (`P_L0_16x16` or a B 16x16 with any direction).
     Inter16x16,
     /// Two 16x8 partitions.
     Inter16x8,
@@ -30,11 +30,11 @@ pub enum MbKind {
     Inter8x16,
     /// Four 8x8 partitions with sub-macroblock types.
     Inter8x8,
-    /// P_Skip.
+    /// `P_Skip`.
     PSkip,
-    /// B_Skip.
+    /// `B_Skip`.
     BSkip,
-    /// B_Direct_16x16.
+    /// `B_Direct_16x16`.
     BDirect16x16,
 }
 
@@ -52,7 +52,7 @@ impl MbKind {
     pub fn is_skip(self) -> bool {
         matches!(self, MbKind::PSkip | MbKind::BSkip)
     }
-    /// Uses whole-macroblock direct prediction (B_Skip / B_Direct_16x16)?
+    /// Uses whole-macroblock direct prediction (`B_Skip` / `B_Direct_16x16`)?
     #[inline]
     pub fn is_direct16x16(self) -> bool {
         matches!(self, MbKind::BSkip | MbKind::BDirect16x16)
@@ -70,7 +70,7 @@ pub enum SubMbShape {
     S4x8,
     /// Four 4x4.
     S4x4,
-    /// B_Direct_8x8.
+    /// `B_Direct_8x8`.
     Direct,
 }
 
@@ -157,7 +157,7 @@ pub struct MbLayer {
     /// or 4 rows)][raster within block, 0 unused].
     pub chroma_ac: [[[i32; 16]; 8]; 2],
     /// Per plane, which 4x4 blocks (raster) have any nonzero coefficient —
-    /// the count for CAVLC nC, `!= 0` for the CABAC coded_block_flag and
+    /// the count for CAVLC nC, `!= 0` for the CABAC `coded_block_flag` and
     /// (luma) the deblocking bS 2 rule.
     pub nz: [[u8; 16]; 3],
     /// Chroma AC nonzero counts (4:2:0 / 4:2:2): [component][block raster]
@@ -319,6 +319,10 @@ impl Jobs {
 /// What the picture remembers about each decoded macroblock, for its
 /// neighbours and for the deblocking filter.
 #[derive(Debug, Clone, Copy)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "flags of the syntax, each coded by itself"
+)]
 pub struct MbInfo {
     /// Kind (`IPcm`, skip and intra matter to neighbours).
     pub kind: MbKind,
@@ -341,14 +345,14 @@ pub struct MbInfo {
     /// Coded-block flags of the DC blocks (CABAC): bit 0 luma DC (I16x16),
     /// bit 1 Cb DC, bit 2 Cr DC.
     pub dc_cbf: u8,
-    /// For `Inter8x8`: which 8x8 partitions are B_Direct_8x8 (bitmask).
+    /// For `Inter8x8`: which 8x8 partitions are `B_Direct_8x8` (bitmask).
     pub sub_direct: u8,
     /// A field macroblock (of a field picture, or a field pair of an MBAFF
     /// frame): its motion is in field units.
     pub field: bool,
     /// The deblocking filter's "has coefficients" mask of the 4x4 luma
     /// blocks (raster), an 8x8 transform's four blocks all set when any is;
-    /// all set for I_PCM.
+    /// all set for `I_PCM`.
     pub nz_mask: u16,
     /// Internal 4x4 edges that are partition boundaries (where motion can
     /// differ): bit `e * 4 + k` for vertical edge `e` (1..4) at block row
@@ -399,7 +403,7 @@ pub struct PicInfo {
     /// Per macroblock.
     pub mbs: Vec<MbInfo>,
     /// Per 4x4 luma block (raster within MB): nonzero coefficient count
-    /// (`TotalCoeff` for CAVLC nC; `!= 0` is the CABAC coded_block_flag).
+    /// (`TotalCoeff` for CAVLC nC; `!= 0` is the CABAC `coded_block_flag`).
     pub luma_nz: Vec<u8>,
     /// Per 4x4 chroma block: `addr * 32 + comp * 16 + blk` — four blocks
     /// per component in 4:2:0, eight in 4:2:2, sixteen (luma-style raster)
@@ -421,15 +425,14 @@ impl InfoPool {
     /// A reset info block for the geometry, recycled when one is available.
     pub fn take(&self, mb_width: usize, mb_height: usize) -> PicInfo {
         let mut g = self.0.lock().unwrap();
-        let mut info = match g
+        let mut info = if let Some(i) = g
             .iter()
             .position(|i| i.mb_width == mb_width && i.mb_height == mb_height)
         {
-            Some(i) => g.swap_remove(i),
-            None => {
-                drop(g);
-                PicInfo::new(mb_width, mb_height)
-            }
+            g.swap_remove(i)
+        } else {
+            drop(g);
+            PicInfo::new(mb_width, mb_height)
         };
         info.reset();
         info
@@ -520,7 +523,7 @@ pub struct MbNeighbours {
     /// [`Self::gather_nz`]): whether the left / top side is available.
     pub nz_avail: [bool; 2],
     /// Per luma-like plane, the count of the block left of block row `r`
-    /// (0 for a skipped neighbour, 16 for I_PCM — the stored values).
+    /// (0 for a skipped neighbour, 16 for `I_PCM` — the stored values).
     pub nz_left: [[u8; 4]; 3],
     /// Per luma-like plane, the count of the block above block column `c`.
     pub nz_top: [[u8; 4]; 3],
@@ -571,10 +574,10 @@ impl MbNeighbours {
     }
 
     /// Gather the neighbouring nonzero counts CAVLC's nC (9.2.1) and
-    /// CABAC's coded_block_flag contexts (9.3.3.1.1.9) read: the blocks
+    /// CABAC's `coded_block_flag` contexts (9.3.3.1.1.9) read: the blocks
     /// left of each block row and above each block column, for `planes`
     /// luma-like planes (1, or 3 in 4:4:4) and, when `chroma_rows` is 2 or
-    /// 4, the 4:2:0 / 4:2:2 chroma blocks. Skipped and I_PCM neighbours
+    /// 4, the 4:2:0 / 4:2:2 chroma blocks. Skipped and `I_PCM` neighbours
     /// are already stored as 0 / 16 in the picture's arrays; unavailable
     /// sides are flagged in `nz_avail` (`nz_left` / `nz_top` read 0 then).
     pub fn gather_nz(&mut self, info: &PicInfo, planes: usize, chroma_rows: usize) {
@@ -730,6 +733,7 @@ impl MbNeighbours {
         let bot = |t: usize| t + w;
         let (n, ym): (usize, i32) = if xn < 0 && yn < 0 {
             match (cf, top) {
+                #[allow(clippy::match_same_arms, reason = "the rows of Table 6-4, one by one")]
                 (true, true) => (bot(pd?), yn),
                 (true, false) => {
                     let a = pa?;
@@ -792,6 +796,7 @@ impl MbNeighbours {
         } else if xn < maxw {
             if yn < 0 {
                 match (cf, top) {
+                    #[allow(clippy::match_same_arms, reason = "the rows of Table 6-4, one by one")]
                     (true, true) => (bot(pb?), yn),
                     (true, false) => (self.addr - w, yn),
                     (false, true) => {
@@ -806,6 +811,7 @@ impl MbNeighbours {
         } else {
             // xn > maxw - 1, yn < 0
             match (cf, top) {
+                #[allow(clippy::match_same_arms, reason = "the rows of Table 6-4, one by one")]
                 (true, true) => (bot(pc?), yn),
                 (true, false) => return None,
                 (false, true) => {
@@ -886,10 +892,10 @@ impl MbNeighbours {
         let second = self
             .locate(-1, (y0 + 1).min(y1 - 1), 16, 16)
             .map(|(a, _, _)| a);
-        if first != last {
-            (first, last)
-        } else {
+        if first == last {
             (first, second)
+        } else {
+            (first, last)
         }
     }
 }
@@ -1015,6 +1021,14 @@ impl MotionCache {
     /// Gather the neighbours of macroblock `nb` from `frame`'s motion into
     /// `self` (in place: the cache lives in the slice decoder's scratch).
     pub fn gather<S: Sample>(&mut self, nb: &MbNeighbours, frame: &Frame<S>, info: &PicInfo) {
+        // An intra neighbour is available but "not used for inter
+        // prediction": refIdx -1, mv 0.
+        const INTRA: NbMotion = NbMotion {
+            avail: true,
+            ref_idx: -1,
+            mv: Mv::ZERO,
+        };
+
         let c = self;
         if nb.mbaff {
             // Table 6-4 neighbours, through the general derivation.
@@ -1034,13 +1048,6 @@ impl MotionCache {
             }
             return;
         }
-        // An intra neighbour is available but "not used for inter
-        // prediction": refIdx -1, mv 0.
-        const INTRA: NbMotion = NbMotion {
-            avail: true,
-            ref_idx: -1,
-            mv: Mv::ZERO,
-        };
         let of = |list: usize, addr: usize, blk: usize| -> NbMotion {
             let m = frame.motion[list][addr * 16 + blk];
             NbMotion {
@@ -1110,6 +1117,10 @@ impl MotionCache {
     /// the current macroblock (6.4.11.7): a cached neighbour outside it, a
     /// live read of `cur` inside it (available once `done` has the block).
     #[inline(always)]
+    #[allow(
+        clippy::verbose_bit_mask,
+        reason = "the mask is the fraction of a vector or a position"
+    )]
     pub fn at(&self, cur: &MbMotion, done: u16, list: usize, xn: i32, yn: i32) -> NbMotion {
         if yn < 0 {
             if xn < 0 {
@@ -1230,7 +1241,7 @@ pub fn predict_mv(
     median_mvp(a, b, c, ref_idx)
 }
 
-/// P_Skip motion (8.4.1.1): reference index 0 and either the zero vector or
+/// `P_Skip` motion (8.4.1.1): reference index 0 and either the zero vector or
 /// the 16x16 median prediction.
 pub fn p_skip_mv(cache: &MotionCache, cur: &MbMotion) -> Mv {
     let a = cache.at(cur, 0, 0, -1, 0);
@@ -1330,7 +1341,7 @@ pub(crate) fn chroma_qp(qp: i32, offset: i32, qp_bd_offset: i32) -> i32 {
     if qpi < 0 {
         qpi
     } else {
-        super::tables::CHROMA_QP[qpi as usize] as i32
+        i32::from(super::tables::CHROMA_QP[qpi as usize])
     }
 }
 
@@ -1408,7 +1419,7 @@ impl<'a> MbDequant<'a> {
                 (q / 6 + 2) as u32,
             );
             q8[p] = (
-                &dq.scale8[2 * list + inter as usize][(q % 6) as usize],
+                &dq.scale8[2 * list + usize::from(inter)][(q % 6) as usize],
                 (q / 6) as u32,
             );
         }
@@ -1428,7 +1439,7 @@ pub(crate) fn dequant_level(level: i32, table: i32, shift: u32) -> i32 {
 }
 
 /// `H26X_TRACE_IPM`: trace syntax elements (macroblock starts, intra
-/// modes, coded_block_flags, ref_idx, mvd, CAVLC blocks) to stderr, for
+/// modes, `coded_block_flags`, `ref_idx`, mvd, CAVLC blocks) to stderr, for
 /// lining a desync up against a reference decoder's trace.
 #[inline]
 pub(crate) fn syntax_trace() -> bool {
@@ -1438,6 +1449,10 @@ pub(crate) fn syntax_trace() -> bool {
 
 /// Slice-level facts the parsers need at every macroblock.
 #[derive(Debug, Clone, Copy)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "flags of the active parameter sets and the slice"
+)]
 pub struct SliceCtx {
     /// Slice type.
     pub slice_type: SliceType,
@@ -1468,7 +1483,7 @@ pub struct SliceCtx {
     /// plane's index is added on top).
     pub scaling_plane: usize,
     /// Reproduce x264's (builds before 151) 4:4:4 CABAC 8x8
-    /// coded_block_flag context bug: a neighbour that is not 8x8-transformed
+    /// `coded_block_flag` context bug: a neighbour that is not 8x8-transformed
     /// counts as coded for an intra macroblock and uncoded for an inter one.
     pub x264_old_444: bool,
     /// The slice belongs to a field picture (`field_pic_flag`): field scans

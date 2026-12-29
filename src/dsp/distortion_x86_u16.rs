@@ -32,6 +32,10 @@
 //! the scalar reference at 9 to 16 bits (`super::u16_sweep`).
 
 #![cfg(target_arch = "x86_64")]
+#![allow(
+    clippy::cast_ptr_alignment,
+    reason = "every load and store here is an unaligned one"
+)]
 
 use super::Cpu;
 use super::distortion::DistortionDsp;
@@ -61,14 +65,14 @@ macro_rules! kernels {
         #[target_feature(enable = $feat)]
         #[inline]
         unsafe fn load8(p: *const u16) -> __m128i {
-            unsafe { _mm_loadu_si128(p as *const __m128i) }
+            unsafe { _mm_loadu_si128(p.cast::<__m128i>()) }
         }
 
         /// Four samples at `p` in the low lanes, the rest zero.
         #[target_feature(enable = $feat)]
         #[inline]
         unsafe fn load4(p: *const u16) -> __m128i {
-            unsafe { _mm_loadl_epi64(p as *const __m128i) }
+            unsafe { _mm_loadl_epi64(p.cast::<__m128i>()) }
         }
 
         /// `|a − b|` per u16 lane, exact for any samples.
@@ -95,8 +99,8 @@ macro_rules! kernels {
         unsafe fn lanes_i64(v: __m128i) -> i64 {
             unsafe {
                 let mut t = [0i32; 4];
-                _mm_storeu_si128(t.as_mut_ptr() as *mut __m128i, v);
-                t.iter().map(|&x| x as i64).sum()
+                _mm_storeu_si128(t.as_mut_ptr().cast::<__m128i>(), v);
+                t.iter().map(|&x| i64::from(x)).sum()
             }
         }
 
@@ -483,6 +487,10 @@ pub(crate) mod avx {
 /// AVX2: sixteen samples a vector, for the block widths that have them.
 /// Narrower blocks take the [`avx`] kernels.
 pub(crate) mod avx2 {
+    #[allow(
+        clippy::wildcard_imports,
+        reason = "SIMD intrinsics are used by name throughout"
+    )]
     use std::arch::x86_64::*;
 
     use crate::dsp::distortion::DistortionDsp;
@@ -496,7 +504,7 @@ pub(crate) mod avx2 {
     #[target_feature(enable = "avx2")]
     #[inline]
     unsafe fn load16(p: *const u16) -> __m256i {
-        unsafe { _mm256_loadu_si256(p as *const __m256i) }
+        unsafe { _mm256_loadu_si256(p.cast::<__m256i>()) }
     }
 
     #[target_feature(enable = "avx2")]
@@ -521,8 +529,8 @@ pub(crate) mod avx2 {
     unsafe fn lanes_i64(v: __m256i) -> i64 {
         unsafe {
             let mut t = [0i32; 8];
-            _mm256_storeu_si256(t.as_mut_ptr() as *mut __m256i, v);
-            t.iter().map(|&x| x as i64).sum()
+            _mm256_storeu_si256(t.as_mut_ptr().cast::<__m256i>(), v);
+            t.iter().map(|&x| i64::from(x)).sum()
         }
     }
 
@@ -748,8 +756,8 @@ pub(crate) mod avx2 {
                 while y < h {
                     let rows = |p: *const u16, s: usize| {
                         std::array::from_fn(|r| {
-                            let lo = _mm_loadu_si128(p.add((y + r) * s) as *const __m128i);
-                            let hi = _mm_loadu_si128(p.add((y + r + 4) * s) as *const __m128i);
+                            let lo = _mm_loadu_si128(p.add((y + r) * s).cast::<__m128i>());
+                            let hi = _mm_loadu_si128(p.add((y + r + 4) * s).cast::<__m128i>());
                             _mm256_inserti128_si256::<1>(_mm256_castsi128_si256(lo), hi)
                         })
                     };
@@ -915,7 +923,7 @@ mod tests {
     /// distortion_x86_u16 -- --ignored --nocapture` prints it; the two
     /// scalar rows are the same-table control.
     #[test]
-    #[ignore]
+    #[ignore = "a benchmark, which prints times"]
     fn kernel_bench() {
         use std::time::Instant;
         let mut seed = 0xbe9c_u64;
@@ -935,7 +943,7 @@ mod tests {
             let a: Vec<u16> = (0..96 * 96).map(|_| (lcg() % (m + 1)) as u16).collect();
             let b: Vec<u16> = a
                 .iter()
-                .map(|&v| (v as i32 + (lcg() % 33) as i32 - 16).clamp(0, m as i32) as u16)
+                .map(|&v| (i32::from(v) + (lcg() % 33) as i32 - 16).clamp(0, m as i32) as u16)
                 .collect();
             for &(w, h) in &[(4, 4), (8, 8), (16, 16), (32, 32), (64, 64)] {
                 // Every table back to back within a round, seven rounds, the
@@ -955,8 +963,8 @@ mod tests {
                             for i in 0..per {
                                 let o = (i & 31) * 3;
                                 sink = sink.wrapping_add(match f {
-                                    0 => (d.sad)(&a[o..], 96, &b[o..], 96, w, h) as u64,
-                                    1 => (d.satd)(&a[o..], 96, &b[o..], 96, w, h) as u64,
+                                    0 => u64::from((d.sad)(&a[o..], 96, &b[o..], 96, w, h)),
+                                    1 => u64::from((d.satd)(&a[o..], 96, &b[o..], 96, w, h)),
                                     _ => (d.ssd)(&a[o..], 96, &b[o..], 96, w, h),
                                 });
                             }

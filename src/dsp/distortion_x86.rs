@@ -2,7 +2,7 @@
 //!
 //! These are the kernels the encoders call most — a profile of either
 //! encoder puts `satd` first at 12–49% of self time and `sad` at 5–11% in
-//! every inter configuration (docs/encode_speed.md) — and they are the
+//! every inter configuration (`docs/encode_speed.md`) — and they are the
 //! easiest kind of kernel to vectorise exactly, because there is no
 //! rounding anywhere in them: SAD and SSD are sums of integers, and SATD's
 //! one rounding step, `(tile + 1) >> 1`, is applied per 4x4 tile *after*
@@ -33,6 +33,10 @@
 //! two halves of a tile are added.
 
 #![cfg(target_arch = "x86_64")]
+#![allow(
+    clippy::cast_ptr_alignment,
+    reason = "every load and store here is an unaligned one"
+)]
 
 use super::Cpu;
 use super::distortion::DistortionDsp;
@@ -62,14 +66,14 @@ macro_rules! kernels {
         #[target_feature(enable = $feat)]
         #[inline]
         unsafe fn load4(p: *const u8) -> __m128i {
-            unsafe { _mm_cvtsi32_si128((p as *const u32).read_unaligned() as i32) }
+            unsafe { _mm_cvtsi32_si128(p.cast::<u32>().read_unaligned() as i32) }
         }
 
         /// Eight bytes at `p` in the low half of a vector, the rest zero.
         #[target_feature(enable = $feat)]
         #[inline]
         unsafe fn load8(p: *const u8) -> __m128i {
-            unsafe { _mm_loadl_epi64(p as *const __m128i) }
+            unsafe { _mm_loadl_epi64(p.cast::<__m128i>()) }
         }
 
         /// The two 64-bit lanes of a `psadbw` accumulator, summed.
@@ -100,8 +104,8 @@ macro_rules! kernels {
                     let rb = b.add(y * sb);
                     let mut x = 0;
                     while x + 16 <= w {
-                        let va = _mm_loadu_si128(ra.add(x) as *const __m128i);
-                        let vb = _mm_loadu_si128(rb.add(x) as *const __m128i);
+                        let va = _mm_loadu_si128(ra.add(x).cast::<__m128i>());
+                        let vb = _mm_loadu_si128(rb.add(x).cast::<__m128i>());
                         acc = _mm_add_epi64(acc, _mm_sad_epu8(va, vb));
                         x += 16;
                     }
@@ -174,8 +178,8 @@ macro_rules! kernels {
                     let mut row = zero;
                     let mut x = 0;
                     while x + 16 <= w {
-                        let va = _mm_loadu_si128(ra.add(x) as *const __m128i);
-                        let vb = _mm_loadu_si128(rb.add(x) as *const __m128i);
+                        let va = _mm_loadu_si128(ra.add(x).cast::<__m128i>());
+                        let vb = _mm_loadu_si128(rb.add(x).cast::<__m128i>());
                         let dh = _mm_sub_epi16(zx8h(va), zx8h(vb));
                         row = _mm_add_epi32(row, sq8(va, vb));
                         row = _mm_add_epi32(row, _mm_madd_epi16(dh, dh));
@@ -192,7 +196,7 @@ macro_rules! kernels {
                     acc = _mm_add_epi64(acc, _mm_unpackhi_epi32(row, zero));
                 }
                 let mut out = [0u64; 2];
-                _mm_storeu_si128(out.as_mut_ptr() as *mut __m128i, acc);
+                _mm_storeu_si128(out.as_mut_ptr().cast::<__m128i>(), acc);
                 out[0] + out[1]
             }
         }
@@ -391,6 +395,10 @@ pub(crate) mod avx {
 /// four tiles a transform). Narrower blocks take the [`avx`] kernels — the
 /// 256-bit body would spend half its lanes on nothing.
 pub(crate) mod avx2 {
+    #[allow(
+        clippy::wildcard_imports,
+        reason = "SIMD intrinsics are used by name throughout"
+    )]
     use std::arch::x86_64::*;
 
     use crate::dsp::distortion::{DistortionDsp, WpMoments};
@@ -471,8 +479,8 @@ pub(crate) mod avx2 {
                 let (mut rr, mut rc) = (z, z);
                 let mut x = 0;
                 while x < wide {
-                    let vc = _mm256_loadu_si256(c.add(x) as *const __m256i);
-                    let vr = _mm256_loadu_si256(r.add(x) as *const __m256i);
+                    let vc = _mm256_loadu_si256(c.add(x).cast::<__m256i>());
+                    let vr = _mm256_loadu_si256(r.add(x).cast::<__m256i>());
                     sr = _mm256_add_epi64(sr, _mm256_sad_epu8(vr, z));
                     sc = _mm256_add_epi64(sc, _mm256_sad_epu8(vc, z));
                     sad = _mm256_add_epi64(sad, _mm256_sad_epu8(vr, vc));
@@ -597,8 +605,8 @@ pub(crate) mod avx2 {
                 while x < wide {
                     // Sixteen samples as words, in the lane order
                     // `cvtepu8` leaves them: 0-7 low, 8-15 high.
-                    let vr = _mm256_cvtepu8_epi16(_mm_loadu_si128(r.add(x) as *const __m128i));
-                    let vc = _mm256_cvtepu8_epi16(_mm_loadu_si128(c.add(x) as *const __m128i));
+                    let vr = _mm256_cvtepu8_epi16(_mm_loadu_si128(r.add(x).cast::<__m128i>()));
+                    let vc = _mm256_cvtepu8_epi16(_mm_loadu_si128(c.add(x).cast::<__m128i>()));
                     let (pa, pb) = (
                         predict(_mm256_unpacklo_epi16(vr, ones)),
                         predict(_mm256_unpackhi_epi16(vr, ones)),
@@ -628,7 +636,7 @@ pub(crate) mod avx2 {
     #[target_feature(enable = "avx2")]
     #[inline]
     unsafe fn load16w(p: *const u8) -> __m256i {
-        unsafe { _mm256_cvtepu8_epi16(_mm_loadu_si128(p as *const __m128i)) }
+        unsafe { _mm256_cvtepu8_epi16(_mm_loadu_si128(p.cast::<__m128i>())) }
     }
 
     /// Two rows of sixteen bytes, one per 128-bit lane.
@@ -636,8 +644,8 @@ pub(crate) mod avx2 {
     #[inline]
     unsafe fn load2x16(p: *const u8, stride: usize) -> __m256i {
         unsafe {
-            let lo = _mm_loadu_si128(p as *const __m128i);
-            let hi = _mm_loadu_si128(p.add(stride) as *const __m128i);
+            let lo = _mm_loadu_si128(p.cast::<__m128i>());
+            let hi = _mm_loadu_si128(p.add(stride).cast::<__m128i>());
             _mm256_inserti128_si256(_mm256_castsi128_si256(lo), hi, 1)
         }
     }
@@ -648,7 +656,7 @@ pub(crate) mod avx2 {
     unsafe fn sum64(acc: __m256i) -> u64 {
         unsafe {
             let mut out = [0u64; 4];
-            _mm256_storeu_si256(out.as_mut_ptr() as *mut __m256i, acc);
+            _mm256_storeu_si256(out.as_mut_ptr().cast::<__m256i>(), acc);
             out[0] + out[1] + out[2] + out[3]
         }
     }
@@ -674,9 +682,9 @@ pub(crate) mod avx2 {
                 }
                 if y < h {
                     let va =
-                        _mm256_castsi128_si256(_mm_loadu_si128(a.add(y * sa) as *const __m128i));
+                        _mm256_castsi128_si256(_mm_loadu_si128(a.add(y * sa).cast::<__m128i>()));
                     let vb =
-                        _mm256_castsi128_si256(_mm_loadu_si128(b.add(y * sb) as *const __m128i));
+                        _mm256_castsi128_si256(_mm_loadu_si128(b.add(y * sb).cast::<__m128i>()));
                     acc = _mm256_add_epi64(acc, _mm256_sad_epu8(va, vb));
                 }
             } else {
@@ -685,16 +693,16 @@ pub(crate) mod avx2 {
                     let rb = b.add(y * sb);
                     let mut x = 0;
                     while x + 32 <= w {
-                        let va = _mm256_loadu_si256(ra.add(x) as *const __m256i);
-                        let vb = _mm256_loadu_si256(rb.add(x) as *const __m256i);
+                        let va = _mm256_loadu_si256(ra.add(x).cast::<__m256i>());
+                        let vb = _mm256_loadu_si256(rb.add(x).cast::<__m256i>());
                         acc = _mm256_add_epi64(acc, _mm256_sad_epu8(va, vb));
                         x += 32;
                     }
                     if x + 16 <= w {
                         let va =
-                            _mm256_castsi128_si256(_mm_loadu_si128(ra.add(x) as *const __m128i));
+                            _mm256_castsi128_si256(_mm_loadu_si128(ra.add(x).cast::<__m128i>()));
                         let vb =
-                            _mm256_castsi128_si256(_mm_loadu_si128(rb.add(x) as *const __m128i));
+                            _mm256_castsi128_si256(_mm_loadu_si128(rb.add(x).cast::<__m128i>()));
                         acc = _mm256_add_epi64(acc, _mm256_sad_epu8(va, vb));
                     }
                 }
@@ -819,8 +827,8 @@ pub(crate) mod avx2 {
         unsafe {
             let two = |p: *const u8, s: usize, y: usize| {
                 _mm256_cvtepu8_epi16(_mm_unpacklo_epi64(
-                    _mm_loadl_epi64(p.add(y * s) as *const __m128i),
-                    _mm_loadl_epi64(p.add((y + 4) * s) as *const __m128i),
+                    _mm_loadl_epi64(p.add(y * s).cast::<__m128i>()),
+                    _mm_loadl_epi64(p.add((y + 4) * s).cast::<__m128i>()),
                 ))
             };
             let row = |y: usize| _mm256_sub_epi16(two(a, sa, y), two(b, sb, y));
@@ -1071,6 +1079,8 @@ mod tests {
     /// its own, `distortion_x86_u16`).
     #[test]
     fn new_installs_the_kernels_of_its_sample_type() {
+        type Sad8 = crate::dsp::distortion::SadFn<u8>;
+
         let cpu = Cpu::detect();
         let d8 = DistortionDsp::<u8>::new(cpu);
         if cpu.sse2 {
@@ -1080,7 +1090,6 @@ mod tests {
             );
         }
         let d16 = DistortionDsp::<u16>::new(cpu);
-        type Sad8 = crate::dsp::distortion::SadFn<u8>;
         let ours = [
             sse2::sad as Sad8 as usize,
             ssse3::sad as Sad8 as usize,
@@ -1096,7 +1105,7 @@ mod tests {
     /// encoders use. Not a correctness test: `cargo test --release
     /// distortion_x86 -- --ignored --nocapture` prints it.
     #[test]
-    #[ignore]
+    #[ignore = "a benchmark, which prints times"]
     fn kernel_bench() {
         use std::time::Instant;
         let s = DistortionDsp::<u8>::scalar();
@@ -1113,8 +1122,8 @@ mod tests {
                 for i in 0..iters {
                     let o = (i & 31) * 3;
                     sink = sink
-                        .wrapping_add((d.sad)(&a[o..], 96, &b[o..], 96, w, h) as u64)
-                        .wrapping_add((d.satd)(&a[o..], 96, &b[o..], 96, w, h) as u64)
+                        .wrapping_add(u64::from((d.sad)(&a[o..], 96, &b[o..], 96, w, h)))
+                        .wrapping_add(u64::from((d.satd)(&a[o..], 96, &b[o..], 96, w, h)))
                         .wrapping_add((d.ssd)(&a[o..], 96, &b[o..], 96, w, h));
                 }
                 let ns = t.elapsed().as_nanos() as f64 / iters as f64;

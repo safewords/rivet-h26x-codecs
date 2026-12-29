@@ -62,6 +62,7 @@ pub struct HevcEncDsp {
 
 impl HevcEncDsp {
     /// The scalar reference table.
+    #[must_use]
     pub fn scalar() -> Self {
         HevcEncDsp {
             cpu: Cpu::SCALAR,
@@ -79,8 +80,9 @@ impl HevcEncDsp {
 
     /// The best table for `cpu`: the scalar reference, then each rung of
     /// the ladder replacing the entries it has a kernel for. The profile
-    /// that chose which (docs/encode_speed.md) put `fdct[16]` and `quant`
+    /// that chose which (`docs/encode_speed.md`) put `fdct[16]` and `quant`
     /// at 4–7% and 3–4% of an inter encode.
+    #[must_use]
     pub fn new(cpu: Cpu) -> Self {
         let mut d = Self::scalar();
         d.cpu = cpu;
@@ -113,14 +115,16 @@ pub const LEVEL_SCALE: [i32; 6] = [40, 45, 51, 57, 64, 72];
 /// there is one table and not two that must agree. Reproduces HM's
 /// `quantScales` exactly, which a test asserts.
 #[inline]
+#[must_use]
 pub fn quant_scale(m: usize) -> i32 {
-    let ls = LEVEL_SCALE[m] as i64;
+    let ls = i64::from(LEVEL_SCALE[m]);
     ((1i64 << 20) + ls / 2) as i32 / ls as i32
 }
 
 /// The quantiser's shift: `QUANT_SHIFT + QP/6 + (MAX_TR_DYNAMIC_RANGE -
 /// BitDepth - log2N)`, with HM's constants folded.
 #[inline]
+#[must_use]
 pub fn qbits(qp: i32, log2: u32, bit_depth: u32) -> u32 {
     (29 + qp / 6 - bit_depth as i32 - log2 as i32) as u32
 }
@@ -128,6 +132,7 @@ pub fn qbits(qp: i32, log2: u32, bit_depth: u32) -> u32 {
 /// A dead-zone rounding offset: a third of a step for intra, a sixth for
 /// inter, matching HM's 171/512 and 85/512.
 #[inline]
+#[must_use]
 pub fn quant_offset(qbits: u32, intra: bool) -> i32 {
     let denom = if intra { 3 } else { 6 };
     (1i32 << qbits) / denom
@@ -142,7 +147,7 @@ fn fdct1(x: &[i32], n: usize, out: &mut [i32]) {
         let row = &TRANSFORM32[j * step];
         let mut s = 0i32;
         for k in 0..n {
-            s += row[k] as i32 * x[k];
+            s += i32::from(row[k]) * x[k];
         }
         *o = s;
     }
@@ -158,7 +163,7 @@ pub(crate) fn fdct_scalar<const N: usize>(block: &mut [i16], log2: u32, bit_dept
     // then rows.
     for y in 0..N {
         for x in 0..N {
-            row[x] = block[y * N + x] as i32;
+            row[x] = i32::from(block[y * N + x]);
         }
         fdct1(&row, N, &mut out);
         for x in 0..N {
@@ -173,7 +178,7 @@ pub(crate) fn fdct_scalar<const N: usize>(block: &mut [i16], log2: u32, bit_dept
     let r2 = 1 << (s2 - 1);
     for x in 0..N {
         for y in 0..N {
-            row[y] = tmp[y * N + x] as i32;
+            row[y] = i32::from(tmp[y * N + x]);
         }
         fdct1(&row, N, &mut out);
         for y in 0..N {
@@ -368,7 +373,7 @@ pub(crate) fn fdst4_scalar(block: &mut [i16], bit_depth: u32) {
         for j in 0..4 {
             let mut s = 0i32;
             for k in 0..4 {
-                s += DST4[j][k] * block[y * 4 + k] as i32;
+                s += DST4[j][k] * i32::from(block[y * 4 + k]);
             }
             let v = if s1 > 0 {
                 (s + (1 << (s1 - 1))) >> s1
@@ -383,7 +388,7 @@ pub(crate) fn fdst4_scalar(block: &mut [i16], bit_depth: u32) {
         for j in 0..4 {
             let mut s = 0i32;
             for k in 0..4 {
-                s += DST4[j][k] * tmp[k * 4 + x] as i32;
+                s += DST4[j][k] * i32::from(tmp[k * 4 + x]);
             }
             block[j * 4 + x] = ((s + r2) >> s2).clamp(-32768, 32767) as i16;
         }
@@ -399,7 +404,7 @@ fn fskip_scalar(block: &mut [i16], log2: u32, bit_depth: u32) {
     let bd_shift = 20 - bit_depth as i32;
     let sh = ts_shift - bd_shift;
     for v in block.iter_mut().take(n * n) {
-        let x = *v as i32;
+        let x = i32::from(*v);
         *v = if sh >= 0 {
             (x + (1 << sh >> 1)) >> sh
         } else {
@@ -419,11 +424,11 @@ pub(crate) fn quant_scalar(
 ) -> u32 {
     let mut nz = 0;
     for i in 0..n * n {
-        let c = coeffs[i] as i32;
-        let m = (c.unsigned_abs() as i64 * scale as i64 + offset as i64) >> qbits;
+        let c = i32::from(coeffs[i]);
+        let m = (i64::from(c.unsigned_abs()) * i64::from(scale) + i64::from(offset)) >> qbits;
         let v = (if c < 0 { -(m as i32) } else { m as i32 }).clamp(-32768, 32767);
         levels[i] = v as i16;
-        nz += (v != 0) as u32;
+        nz += u32::from(v != 0);
     }
     nz
 }
@@ -491,7 +496,7 @@ mod tests {
                 let mut worst = 0;
                 for _ in 0..8 {
                     let mut res = vec![0i16; n * n];
-                    for r in res.iter_mut() {
+                    for r in &mut res {
                         *r = lcg(&mut seed) as i16;
                     }
                     let mut block = res.clone();
@@ -510,7 +515,7 @@ mod tests {
                     );
                     (dsp.idct[(log2 - 2) as usize])(&mut levels, 20 - bd as i32, n - 1, n - 1);
                     for i in 0..n * n {
-                        worst = worst.max((levels[i] as i32 - res[i] as i32).abs());
+                        worst = worst.max((i32::from(levels[i]) - i32::from(res[i])).abs());
                     }
                 }
                 assert!(
@@ -535,7 +540,7 @@ mod tests {
             let mut worst = 0;
             for _ in 0..16 {
                 let mut res = [0i16; 16];
-                for r in res.iter_mut() {
+                for r in &mut res {
                     *r = lcg(&mut seed) as i16;
                 }
                 let mut block = res;
@@ -545,7 +550,7 @@ mod tests {
                 scale_coefficients(&mut levels, 2, qp, bd, ScalingSource::Flat, false, 3, 3);
                 (dsp.idst4)(&mut levels, 20 - bd as i32, 3, 3);
                 for i in 0..16 {
-                    worst = worst.max((levels[i] as i32 - res[i] as i32).abs());
+                    worst = worst.max((i32::from(levels[i]) - i32::from(res[i])).abs());
                 }
             }
             assert!(worst <= 8 * step + 16, "qp={qp} worst={worst}");
@@ -561,7 +566,7 @@ mod tests {
             let n = 1usize << log2;
             for bd in [8u32, 10] {
                 let mut res = vec![0i16; n * n];
-                for r in res.iter_mut() {
+                for r in &mut res {
                     *r = lcg(&mut seed) as i16;
                 }
                 let mut block = res.clone();
@@ -569,7 +574,7 @@ mod tests {
                 transform_skip_residual(&mut block, log2, bd);
                 for i in 0..n * n {
                     assert!(
-                        (block[i] as i32 - res[i] as i32).abs() <= 1,
+                        (i32::from(block[i]) - i32::from(res[i])).abs() <= 1,
                         "log2={log2} bd={bd} i={i} {} vs {}",
                         block[i],
                         res[i]
@@ -588,7 +593,7 @@ mod tests {
             let n = 1usize << log2;
             for vertical in [false, true] {
                 let mut res = vec![0i16; n * n];
-                for r in res.iter_mut() {
+                for r in &mut res {
                     *r = lcg(&mut seed) as i16;
                 }
                 let mut block = res.clone();
@@ -616,12 +621,12 @@ mod tests {
                 for j in 0..n {
                     assert_eq!(
                         t[q * 2 * n + 2 * j],
-                        TRANSFORM32[j * step][2 * q] as i16,
+                        i16::from(TRANSFORM32[j * step][2 * q]),
                         "n={n} q={q} j={j}"
                     );
                     assert_eq!(
                         t[q * 2 * n + 2 * j + 1],
-                        TRANSFORM32[j * step][2 * q + 1] as i16,
+                        i16::from(TRANSFORM32[j * step][2 * q + 1]),
                         "n={n} q={q} j={j}"
                     );
                 }
@@ -650,7 +655,7 @@ mod tests {
                 for j in 0..n {
                     assert_eq!(
                         t[k * n + j],
-                        TRANSFORM32[j * step][k] as i16,
+                        i16::from(TRANSFORM32[j * step][k]),
                         "n={n} k={k} j={j}"
                     );
                 }
@@ -674,7 +679,7 @@ mod tests {
                 for k in 0..n {
                     assert_eq!(
                         t[j * n + k],
-                        TRANSFORM32[j * step][k] as i16,
+                        i16::from(TRANSFORM32[j * step][k]),
                         "n={n} j={j} k={k}"
                     );
                 }

@@ -137,6 +137,7 @@ pub struct DistortionDsp<S: Sample = u8> {
 impl<S: Sample> DistortionDsp<S> {
     /// The scalar reference table — the executable definition every wider
     /// rung is checked against.
+    #[must_use]
     pub fn scalar() -> Self {
         DistortionDsp {
             cpu: Cpu::SCALAR,
@@ -152,6 +153,7 @@ impl<S: Sample> DistortionDsp<S> {
     /// The best table for `cpu`, built the way the decoders' tables are:
     /// the scalar reference first, then each rung of the ladder replacing
     /// the entries it has a kernel for.
+    #[must_use]
     pub fn new(cpu: Cpu) -> Self {
         let mut d = Self::scalar();
         d.cpu = cpu;
@@ -294,7 +296,7 @@ pub(crate) fn sao_edge_stats_scalar<S: Sample>(
             let e = (2 + (r - a).signum() + (r - b).signum()) as usize;
             let err = src[y * src_stride + x].to_i32() - r;
             tally[e][0] += 1;
-            tally[e][1] += err as i64;
+            tally[e][1] += i64::from(err);
             if r < reach || max - r < reach {
                 near.push((e as u8, r as u16, err));
             }
@@ -314,7 +316,7 @@ pub(crate) fn ssd_scalar<S: Sample>(
     for y in 0..h {
         let (ra, rb) = (&a[y * a_stride..], &b[y * b_stride..]);
         for x in 0..w {
-            let d = (ra[x].to_i32() - rb[x].to_i32()) as i64;
+            let d = i64::from(ra[x].to_i32() - rb[x].to_i32());
             sum += (d * d) as u64;
         }
     }
@@ -389,7 +391,7 @@ mod tests {
     /// either standard's table carries at every denominator, offsets at
     /// both ends, odd widths that leave a tail, and strides wider than the
     /// region. Holds on every architecture CI runs (AVX2 on x86-64, NEON on
-    /// AArch64).
+    /// `AArch64`).
     #[test]
     fn weighted_prediction_kernels_match_scalar() {
         fn run<S: Sample>(max: i32) {
@@ -488,7 +490,7 @@ mod tests {
                 assert_eq!(sad_scalar(&a, 64, &b, 64, w, h), d as u32 * area);
                 assert_eq!(
                     ssd_scalar(&a, 64, &b, 64, w, h),
-                    (d * d) as u64 * area as u64
+                    (d * d) as u64 * u64::from(area)
                 );
                 let tiles = area / 16;
                 assert_eq!(
@@ -512,7 +514,7 @@ mod tests {
             let mut diff = [[0i32; 4]; 4];
             for y in 0..4 {
                 for x in 0..4 {
-                    diff[y][x] = a[y * 4 + x] as i32 - b[y * 4 + x] as i32;
+                    diff[y][x] = i32::from(a[y * 4 + x]) - i32::from(b[y * 4 + x]);
                 }
             }
             // H * diff * H^T, term by term.

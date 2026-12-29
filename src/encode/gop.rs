@@ -34,11 +34,13 @@ pub enum Kind {
 
 impl Kind {
     /// Whether a decoder may begin the stream here.
+    #[must_use]
     pub fn is_keyframe(self) -> bool {
         matches!(self, Kind::Idr)
     }
 
     /// Whether this picture may be predicted from at all.
+    #[must_use]
     pub fn is_intra(self) -> bool {
         matches!(self, Kind::Idr | Kind::I)
     }
@@ -87,6 +89,7 @@ pub struct Scheduler {
 impl Scheduler {
     /// `gop` is pictures between IDRs, 0 meaning every picture is an IDR.
     /// `bframes` is consecutive B pictures between anchors.
+    #[must_use]
     pub fn new(gop: u32, bframes: u32) -> Self {
         Self {
             gop,
@@ -103,6 +106,7 @@ impl Scheduler {
 
     /// The same cadence with a B pyramid (see the field) when `on` and
     /// there are at least two B pictures per run.
+    #[must_use]
     pub fn with_pyramid(mut self, on: bool) -> Self {
         self.pyramid = on && self.bframes >= 2;
         self
@@ -136,7 +140,7 @@ impl Scheduler {
         }
         match self.gop {
             0 => true,
-            g => (display - self.idr_at) >= g as u64,
+            g => (display - self.idr_at) >= u64::from(g),
         }
     }
 
@@ -231,6 +235,7 @@ impl Scheduler {
     /// cannot know is whether the stream ends inside the horizon — a B
     /// picture the caller will flush is previewed as the B it would have
     /// been, not the P it becomes.
+    #[must_use]
     pub fn preview(&self, ahead: u64) -> Vec<Coded> {
         let mut sim = self.clone();
         let horizon = self.display + ahead;
@@ -321,8 +326,7 @@ mod tests {
                     let prev = done.iter().copied().filter(|&d| d < c.display).max();
                     assert!(
                         prev.is_some(),
-                        "gop={gop} b={b} n={n}: {:?} coded with no earlier reference",
-                        c
+                        "gop={gop} b={b} n={n}: {c:?} coded with no earlier reference"
                     );
                     if c.kind == Kind::B {
                         let next = done.iter().copied().find(|&d| d > c.display);
