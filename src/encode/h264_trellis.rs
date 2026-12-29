@@ -755,11 +755,10 @@ unsafe fn prepass_neon<const N: usize>(
             tmax = vmaxq_u32(tmax, t);
             // Whether each rounds to a level, a byte per position.
             let n = vmovn_u16(vcombine_u16(vmovn_u32(vtstq_u32(t, t)), vdup_n_u16(0)));
-            #[allow(
-                clippy::cast_ptr_alignment,
-                reason = "AArch64 stores a lane at any address, and `nz` is made of bytes"
-            )]
-            vst1_lane_u32::<0>(nzp.add(4 * k).cast::<u32>(), vreinterpret_u32_u8(n));
+            // `nz` is made of bytes, at any address.
+            nzp.add(4 * k)
+                .cast::<[u8; 4]>()
+                .write(vget_lane_u32::<0>(vreinterpret_u32_u8(n)).to_ne_bytes());
         }
         // The positions' bytes to bits: the last one set is `last`.
         let w = vld1q_u8(W.as_ptr());

@@ -268,7 +268,9 @@ impl<S: Sample> SliceDec<'_, S> {
             let v = if prefix < 4 {
                 (prefix << rice) + self.cabac.bypass_bits_wide(rice)
             } else {
-                (4u32 << rice) + eg_k(&mut self.cabac, rice + 1)?
+                (4u32 << rice)
+                    .checked_add(eg_k(&mut self.cabac, rice + 1)?)
+                    .ok_or_else(|| Error::bitstream("num_palette_indices_minus1 out of range"))?
             };
             num_indices = v as usize + 1;
             if num_indices > nn {

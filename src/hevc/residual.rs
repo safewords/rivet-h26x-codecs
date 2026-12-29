@@ -1162,8 +1162,9 @@ fn decode_abs_level_remaining(cabac: &mut Cabac, rice: u32) -> Result<i32> {
             break;
         }
     }
-    v += cabac.bypass_bits(k) as i32;
-    Ok((4 << rice) + v)
+    v += cabac.bypass_bits_wide(k) as i32;
+    // Only a broken stream's level can pass 31 bits.
+    Ok((4i32 << rice).wrapping_add(v))
 }
 
 /// `coeff_abs_level_remaining` under `extended_precision_processing_flag`

@@ -1415,7 +1415,7 @@ impl<S: Sample> SliceDec<'_, S> {
                         break;
                     }
                 }
-                v += self.cabac.bypass_bits(k) as i32;
+                v += self.cabac.bypass_bits_wide(k) as i32;
                 abs = v + 2;
             }
             let sign = self.cabac.bypass();
@@ -1719,7 +1719,7 @@ impl<S: Sample> SliceDec<'_, S> {
                     break;
                 }
             }
-            v += self.cabac.bypass_bits(k) as i32;
+            v += self.cabac.bypass_bits_wide(k) as i32;
             val += v;
         }
         if val != 0 && self.cabac.bypass() != 0 {
