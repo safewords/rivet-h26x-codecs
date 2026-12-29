@@ -7,6 +7,8 @@
 #   FAIL         mismatch or bitstream error
 # Streams run in parallel: JOBS at a time (default 8), each decoder on THREADS threads
 # (default 4). `run_conf.sh <filter>` runs the streams whose name contains <filter>.
+# H26XDEC_HOST_DEVICE=n in the environment runs them through the device decoder on the
+# CPU (`src/gpu/h264`); DEC must then be built with `--features gpu`.
 cd "$(dirname "$0")"
 DEC=${DEC:-$(cd ../../../release/examples && pwd)/h26xdec_conf.exe}
 JOBS=${JOBS:-8}

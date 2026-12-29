@@ -6,6 +6,8 @@
 #   UNSUPPORTED  the decoder refused it (Error::Unsupported)
 #   FAIL         mismatch or bitstream error
 # Streams run JOBS at a time (default 8), THREADS per decoder (default 4).
+# HOST_DEVICE=n runs the GPU reconstruction instead, on n CPU threads posing as
+# the device (docs/gpu-hevc.md); h26xdec must be built with --features gpu.
 # Usage: run_conf.sh [name-filter]
 cd "$(dirname "$0")"
 DEC=${DEC:-$(cd ../../../release/examples && pwd)/h26xdec_conf.exe}
@@ -19,6 +21,7 @@ OUT=${OUT:-out}
 # the repository it is ../../ref_decode.py; from a copy under
 # $H26X_WORK/conf, point it at the repository's tools/ref_decode.py.
 REF_DECODE=${REF_DECODE:-$(cd ../.. && pwd)/ref_decode.py}
+[ -n "$HOST_DEVICE" ] && export H26XDEC_HOST_DEVICE=$HOST_DEVICE
 export DEC OUT REF_DECODE H26X_VERIFY_HASH=1 H26X_THREADS=${THREADS:-4}
 mkdir -p refs "$OUT"
 one() {

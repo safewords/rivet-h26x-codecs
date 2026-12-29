@@ -192,6 +192,10 @@ pub struct SliceDec<'a, S: Sample = u16> {
     /// Screen content coding state (palette, current-picture reference,
     /// adaptive colour transform).
     pub scc: SccDec<'a, S>,
+    /// Reconstruction on a device: what to do to the samples is written
+    /// down here and the frame has none.
+    #[cfg(feature = "gpu")]
+    pub(crate) recorder: Option<Box<crate::gpu::hevc::Recorder>>,
 }
 
 /// What to print while decoding (debugging aid; all off by default).
@@ -894,6 +898,28 @@ impl<'a, S: Sample> SliceDec<'a, S> {
         let (bdy, bdc) = (self.sps.pcm.0, self.sps.pcm.1);
         let shift_y = self.sps.bit_depth_luma - bdy;
         let shift_c = self.sps.bit_depth_chroma - bdc;
+        #[cfg(feature = "gpu")]
+        if let Some(rec) = &mut self.recorder {
+            let (sw, sh) = self.sps.sub_wh();
+            let comps = if self.frame.chroma == ChromaFormat::Monochrome {
+                1
+            } else {
+                3
+            };
+            let mut samples = Vec::with_capacity(n * n);
+            for c in 0..comps {
+                let (sw, sh, bd, shift) = if c == 0 {
+                    (1, 1, bdy, shift_y)
+                } else {
+                    (sw, sh, bdc, shift_c)
+                };
+                let (w, h) = (n / sw, n / sh);
+                samples.clear();
+                samples.extend((0..w * h).map(|_| (r.bits(bd) << shift) as i16));
+                rec.pcm(c, x0 as usize / sw, y0 as usize / sh, w, h, &samples);
+            }
+            return self.end_pcm(x0, y0, n);
+        }
         let stride = self.frame.y.stride;
         let off = self.frame.y.offset(x0 as isize, y0 as isize);
         for y in 0..n {
@@ -922,7 +948,12 @@ impl<'a, S: Sample> SliceDec<'a, S> {
                 }
             }
         }
-        if r.overrun() {
+        self.end_pcm(x0, y0, n)
+    }
+
+    /// The samples of a PCM coding unit have been read.
+    fn end_pcm(&mut self, x0: i32, y0: i32, n: usize) -> Result<()> {
+        if self.cabac.reader().overrun() {
             return Err(Error::bitstream("PCM samples truncated"));
         }
         self.cabac.reinit();
@@ -1132,6 +1163,15 @@ impl<'a, S: Sample> SliceDec<'a, S> {
                 ch,
                 mi,
             );
+        }
+        #[cfg(feature = "gpu")]
+        if let Some(mut rec) = self.recorder.take() {
+            let (x, y, w, h) = (x_pb as usize, y_pb as usize, cw, ch);
+            rec.inter(x, y, w, h, cand.ref_idx, cand.mv, || {
+                self.weighting_for(cand.ref_idx)
+            });
+            self.recorder = Some(rec);
+            return Ok(());
         }
         // Motion compensation: wait for the reference rows the filters reach
         // (8-tap luma: 3 above / 4 below; 4-tap chroma: 1 / 2, in luma rows).
@@ -1556,6 +1596,10 @@ impl<'a, S: Sample> SliceDec<'a, S> {
         // copy of this TU's luma residual.
         let ccp = self.pps.cross_component_prediction && cbf_luma;
         self.luma_res_valid = false;
+        #[cfg(feature = "gpu")]
+        if let Some(rec) = &mut self.recorder {
+            rec.begin_transform_unit();
+        }
         if cbf_luma {
             let mode = if cu.intra {
                 self.info.intra_mode[self.info.idx4(x0 as usize, y0 as usize)] as u32
@@ -1624,6 +1668,11 @@ impl<'a, S: Sample> SliceDec<'a, S> {
                         if cbf_c[c][t] {
                             self.residual_block(cu, xc, yct, log2c, 1 + c, mode, false, res_scale)?;
                         } else if res_scale != 0 {
+                            #[cfg(feature = "gpu")]
+                            if let Some(rec) = &mut self.recorder {
+                                rec.luma_share(1 + c, xc, yct, log2c, cu.intra, res_scale);
+                                continue;
+                            }
                             self.add_scaled_luma_residual(xc, yct, log2c, 1 + c, res_scale);
                         }
                     }
@@ -1816,6 +1865,33 @@ impl<'a, S: Sample> SliceDec<'a, S> {
         sc.avail.corner = corner;
         side(true, &mut sc.avail.left);
         side(false, &mut sc.avail.top);
+        #[cfg(feature = "gpu")]
+        if let Some(rec) = &mut self.recorder {
+            use crate::gpu::hevc::kernels::{BOUNDARY, CORNER, SMOOTH, STRONG};
+            // One bit per 4 luma samples along the side.
+            let units = |side: &[bool; 64], scale: usize| -> u32 {
+                side[..2 * n]
+                    .iter()
+                    .step_by(4 / scale)
+                    .enumerate()
+                    .map(|(i, &on)| (on as u32) << i)
+                    .sum()
+            };
+            let mut flags = 0;
+            for (on, flag) in [
+                (corner, CORNER),
+                (filter, SMOOTH),
+                (boundary_filter, BOUNDARY),
+                (strong && c_idx == 0, STRONG),
+            ] {
+                if on {
+                    flags |= flag;
+                }
+            }
+            let (left, top) = (units(&sc.avail.left, sh), units(&sc.avail.top, sw));
+            rec.intra(c_idx, x, y, n, mode, left, top, flags);
+            return;
+        }
         let plane = match c_idx {
             0 => &mut self.frame.y,
             1 => &mut self.frame.cb,
@@ -2005,14 +2081,6 @@ impl<'a, S: Sample> SliceDec<'a, S> {
         let ts = ri.transform_skip;
         // 4x4 intra transform-skipped / bypassed blocks may be coded rotated.
         let rotate = self.sps.ts_rotation() && log2 == 2 && cu.intra && (ts || cu.bypass);
-        if cu.bypass {
-            if rotate {
-                rotate_residual4(&mut coeffs);
-            }
-            if let Some(vertical) = ri.rdpcm {
-                rdpcm_residual(&mut coeffs, log2, vertical);
-            }
-        }
         if !cu.bypass {
             let scaling = match &self.scaling {
                 None => ScalingSource::Flat,
@@ -2029,6 +2097,42 @@ impl<'a, S: Sample> SliceDec<'a, S> {
                 }
             };
             scale_coefficients(&mut coeffs, log2, qp, bd, scaling, ts, ri.max_x, ri.max_y);
+        }
+        #[cfg(feature = "gpu")]
+        if let Some(rec) = &mut self.recorder {
+            use crate::gpu::hevc::{Coefficients, kernels as k};
+            let c = Coefficients {
+                values: &coeffs[..n * n],
+                cols: ri.max_x + 1,
+                rows: ri.max_y + 1,
+                kind: if cu.bypass {
+                    k::BYPASS
+                } else if ts {
+                    k::SKIP
+                } else if cu.intra && log2 == 2 && c_idx == 0 {
+                    k::DST
+                } else {
+                    k::DCT
+                },
+                flags: if rotate { k::ROTATE } else { 0 }
+                    | match ri.rdpcm {
+                        Some(true) => k::RDPCM_V,
+                        Some(false) => k::RDPCM_H,
+                        None => 0,
+                    },
+            };
+            rec.residual(c_idx, x, y, log2, c, cu.intra, keep_luma, res_scale);
+            self.coeffs = coeffs;
+            return Ok(());
+        }
+        if cu.bypass {
+            if rotate {
+                rotate_residual4(&mut coeffs);
+            }
+            if let Some(vertical) = ri.rdpcm {
+                rdpcm_residual(&mut coeffs, log2, vertical);
+            }
+        } else {
             let bd_shift = 20 - bd as i32;
             if ts {
                 if rotate {
@@ -4326,6 +4430,8 @@ mod write_round_trip {
             warnings: 0,
             trace: TraceCfg::default(),
             scc: Default::default(),
+            #[cfg(feature = "gpu")]
+            recorder: None,
         };
         for ctb in 0..wc * hc {
             dec.decode_ctu(ctb, ctb).unwrap_or_else(|e| {
@@ -4645,6 +4751,8 @@ mod write_round_trip {
             warnings: 0,
             trace: TraceCfg::default(),
             scc: Default::default(),
+            #[cfg(feature = "gpu")]
+            recorder: None,
         };
         for ctb in 0..wc * hc {
             dec.decode_ctu(ctb, ctb)
@@ -5085,6 +5193,8 @@ mod write_round_trip {
             warnings: 0,
             trace: TraceCfg::default(),
             scc: Default::default(),
+            #[cfg(feature = "gpu")]
+            recorder: None,
         };
         for ctb in 0..wc * hc {
             dec.decode_ctu(ctb, ctb)

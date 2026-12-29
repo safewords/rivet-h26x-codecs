@@ -62,7 +62,39 @@ impl Dec {
     }
 }
 
+/// `H26XDEC_HOST_DEVICE=n` (feature `gpu`): the reconstruction as kernels on
+/// the CPU posing as a device with `n` threads. The device, and the threads to
+/// parse on.
+#[cfg(feature = "gpu")]
+fn host_device() -> Option<(usize, Box<dyn h26x::gpu::device::Device>)> {
+    let n = std::env::var("H26XDEC_HOST_DEVICE").ok()?;
+    let threads = std::env::var("H26X_THREADS").ok();
+    let threads = threads.and_then(|v| v.parse().ok()).unwrap_or(4);
+    let device = h26x::gpu::device::HostDevice::new(n.parse().unwrap_or(4));
+    Some((threads, Box::new(device)))
+}
+
+fn hevc_decoder() -> h26x::hevc::HevcDecoder {
+    #[cfg(feature = "gpu")]
+    if let Some((threads, device)) = host_device() {
+        return h26x::hevc::HevcDecoder::with_device(threads, device);
+    }
+    h26x::hevc::HevcDecoder::new()
+}
+
+fn h264_decoder() -> h26x::h264::H264Decoder {
+    #[cfg(feature = "gpu")]
+    if let Some((threads, device)) = host_device() {
+        return h26x::h264::H264Decoder::with_device(threads, device);
+    }
+    h26x::h264::H264Decoder::new()
+}
+
 fn main() {
+    if cfg!(not(feature = "gpu")) && std::env::var_os("H26XDEC_HOST_DEVICE").is_some() {
+        eprintln!("H26XDEC_HOST_DEVICE needs a build with --features gpu");
+        std::process::exit(2);
+    }
     let args: Vec<String> = std::env::args().collect();
     if args.len() == 2 && args[1] == "--rung" {
         println!("{}", h26x::dsp::Cpu::detect_honouring_env().rung());
@@ -83,9 +115,9 @@ fn main() {
     let lower = path.to_ascii_lowercase();
     let hevc = lower.ends_with(".265") || lower.ends_with(".hevc") || lower.ends_with(".h265");
     let mut dec = if hevc {
-        Dec::Hevc(h26x::hevc::HevcDecoder::new())
+        Dec::Hevc(hevc_decoder())
     } else {
-        Dec::H264(h26x::h264::H264Decoder::new())
+        Dec::H264(h264_decoder())
     };
     let mut n = 0usize;
     // H26XDEC_NOMD5=1 skips hashing (and packing) to time the decoder alone.
@@ -156,6 +188,12 @@ fn main() {
     }
     while let Some(pic) = dec.next_picture() {
         emit(pic, &mut out);
+    }
+    #[cfg(feature = "gpu")]
+    if let Dec::Hevc(d) = &dec
+        && let Some(s) = d.device_stats()
+    {
+        eprintln!("{s:?}");
     }
     eprintln!("{n} frames, {} warnings", dec.warnings());
 }

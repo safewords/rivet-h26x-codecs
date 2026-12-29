@@ -61,7 +61,7 @@ fn motion_bs(a: &MotionInfo, b: &MotionInfo) -> u8 {
 /// Compute the boundary strengths of the vertical (`ver`) and horizontal
 /// (`hor`) edges at 4x4 granularity (index = 4x4 block whose left / top
 /// side the edge is; only the 8x8 luma grid gets nonzero values).
-fn boundary_strengths<S: Sample>(
+pub(crate) fn boundary_strengths<S: Sample>(
     frame: &Frame<S>,
     info: &PicInfo,
     pps: &Pps,

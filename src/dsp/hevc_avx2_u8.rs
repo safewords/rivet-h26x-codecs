@@ -1283,8 +1283,8 @@ unsafe fn add_residual_impl(dst: &mut [u8], stride: usize, res: &[i16], n: usize
                         let r1 =
                             _mm256_loadu_si256(res.as_ptr().add(y * n + x + 16) as *const __m256i);
                         let lo =
-                            _mm256_add_epi16(_mm256_cvtepu8_epi16(_mm256_castsi256_si128(p)), r0);
-                        let hi = _mm256_add_epi16(
+                            _mm256_adds_epi16(_mm256_cvtepu8_epi16(_mm256_castsi256_si128(p)), r0);
+                        let hi = _mm256_adds_epi16(
                             _mm256_cvtepu8_epi16(_mm256_extracti128_si256(p, 1)),
                             r1,
                         );
@@ -1300,7 +1300,7 @@ unsafe fn add_residual_impl(dst: &mut [u8], stride: usize, res: &[i16], n: usize
                     let d = dst.as_mut_ptr().add(y * stride);
                     let p = _mm256_cvtepu8_epi16(_mm_loadu_si128(d as *const __m128i));
                     let r = _mm256_loadu_si256(res.as_ptr().add(y * 16) as *const __m256i);
-                    _mm_storeu_si128(d as *mut __m128i, pack16(_mm256_add_epi16(p, r)));
+                    _mm_storeu_si128(d as *mut __m128i, pack16(_mm256_adds_epi16(p, r)));
                 }
             }
             8 => {
@@ -1313,7 +1313,7 @@ unsafe fn add_residual_impl(dst: &mut [u8], stride: usize, res: &[i16], n: usize
                         _mm_loadl_epi64(d1 as *const __m128i),
                     ));
                     let r = _mm256_loadu_si256(res.as_ptr().add(y * 8) as *const __m256i);
-                    let v = pack16(_mm256_add_epi16(p, r));
+                    let v = pack16(_mm256_adds_epi16(p, r));
                     _mm_storel_epi64(d0 as *mut __m128i, v);
                     _mm_storel_epi64(d1 as *mut __m128i, _mm_unpackhi_epi64(v, v));
                 }
@@ -1325,7 +1325,7 @@ unsafe fn add_residual_impl(dst: &mut [u8], stride: usize, res: &[i16], n: usize
                     |k: usize| std::ptr::read_unaligned(d.add(k * stride) as *const u32) as i32;
                 let p = _mm256_cvtepu8_epi16(_mm_setr_epi32(rd(0), rd(1), rd(2), rd(3)));
                 let r = _mm256_loadu_si256(res.as_ptr() as *const __m256i);
-                let v = pack16(_mm256_add_epi16(p, r));
+                let v = pack16(_mm256_adds_epi16(p, r));
                 let mut t = [0u32; 4];
                 _mm_storeu_si128(t.as_mut_ptr() as *mut __m128i, v);
                 for k in 0..4 {
@@ -2486,7 +2486,12 @@ mod tests {
                 }
             }
             let res: Vec<i16> = (0..w * w)
-                .map(|_| (lcg(&mut seed) % 700) as i16 - 350)
+                .map(|i| match i % 9 {
+                    // Residuals saturate at 16 bits: the sum must too.
+                    3 => i16::MAX - (i % 5) as i16,
+                    7 => i16::MIN,
+                    _ => (lcg(&mut seed) % 700) as i16 - 350,
+                })
                 .collect();
             if w == h && w >= 4 && w.is_power_of_two() {
                 let stride = w + 5;

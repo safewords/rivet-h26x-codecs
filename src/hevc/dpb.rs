@@ -151,6 +151,23 @@ pub struct PendingOutput<S: Sample = u16> {
 }
 
 impl<S: Sample> PendingOutput<S> {
+    /// [`Self::into_picture`] for a frame whose samples are on a device;
+    /// `None` when the device has failed.
+    #[cfg(feature = "gpu")]
+    pub(crate) fn into_device_picture(
+        self,
+        pool: &crate::picture::OutputPool,
+    ) -> Option<(Picture, bool)> {
+        let hash = self.frame.hash.lock().unwrap().take();
+        let (poc, index) = (self.frame.poc, self.decode_index);
+        let device = self.frame.device.as_ref()?;
+        let (pic, matches) = device.read(self.crop, poc, index, pool, hash).ok()?;
+        if let Err(msg) = &matches {
+            eprintln!("h26x: picture poc={poc} decode_index={index}: {msg}");
+        }
+        Some((pic, matches.is_ok()))
+    }
+
     /// Wait for the picture to finish and copy it out. The flag is false when
     /// the picture carried a hash SEI that does not match (verification on).
     pub fn into_picture(self, pool: &crate::picture::OutputPool) -> (Picture, bool) {

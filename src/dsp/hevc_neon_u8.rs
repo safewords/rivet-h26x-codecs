@@ -1090,7 +1090,7 @@ fn add_residual_neon(dst: &mut [u8], stride: usize, res: &[i16], n: usize, max: 
                 let r = vcombine_s16(vld1_s16(res.as_ptr().add(y * 4)), vdup_n_s16(0));
                 std::ptr::write_unaligned(
                     d as *mut u32,
-                    vget_lane_u32::<0>(vreinterpret_u32_u8(vqmovun_s16(vaddq_s16(p, r)))),
+                    vget_lane_u32::<0>(vreinterpret_u32_u8(vqmovun_s16(vqaddq_s16(p, r)))),
                 );
             }
             return;
@@ -1101,7 +1101,7 @@ fn add_residual_neon(dst: &mut [u8], stride: usize, res: &[i16], n: usize, max: 
                 let d = dst.as_mut_ptr().add(y * stride + x);
                 let p = vreinterpretq_s16_u16(vmovl_u8(vld1_u8(d)));
                 let r = vld1q_s16(res.as_ptr().add(y * n + x));
-                vst1_u8(d, vqmovun_s16(vaddq_s16(p, r)));
+                vst1_u8(d, vqmovun_s16(vqaddq_s16(p, r)));
                 x += 8;
             }
         }
@@ -2237,7 +2237,12 @@ mod tests {
                 }
             }
             let res: Vec<i16> = (0..w * w)
-                .map(|_| (lcg(&mut seed) % 700) as i16 - 350)
+                .map(|i| match i % 9 {
+                    // Residuals saturate at 16 bits: the sum must too.
+                    3 => i16::MAX - (i % 5) as i16,
+                    7 => i16::MIN,
+                    _ => (lcg(&mut seed) % 700) as i16 - 350,
+                })
                 .collect();
             if w == h && w >= 4 && w.is_power_of_two() && w <= 32 {
                 let stride = w + 5;

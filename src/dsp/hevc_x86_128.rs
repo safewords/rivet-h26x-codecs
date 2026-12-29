@@ -3478,7 +3478,7 @@ macro_rules! kernels_u8 {
                         };
                         let p = zx8(_mm_setr_epi32(rd(y), rd(y + 1), 0, 0));
                         let r = _mm_loadu_si128(res.as_ptr().add(y * 4) as *const __m128i);
-                        let v = _mm_packus_epi16(_mm_add_epi16(p, r), _mm_setzero_si128());
+                        let v = _mm_packus_epi16(_mm_adds_epi16(p, r), _mm_setzero_si128());
                         let mut t = [0u32; 4];
                         _mm_storeu_si128(t.as_mut_ptr() as *mut __m128i, v);
                         std::ptr::write_unaligned(d.add(y * stride) as *mut u32, t[0]);
@@ -3494,7 +3494,7 @@ macro_rules! kernels_u8 {
                         let r = _mm_loadu_si128(res.as_ptr().add(y * n + x) as *const __m128i);
                         _mm_storel_epi64(
                             d as *mut __m128i,
-                            _mm_packus_epi16(_mm_add_epi16(p, r), _mm_setzero_si128()),
+                            _mm_packus_epi16(_mm_adds_epi16(p, r), _mm_setzero_si128()),
                         );
                         x += 8;
                     }
@@ -4704,7 +4704,12 @@ mod tests {
                 let stride = n + 7;
                 let base: Vec<u8> = (0..stride * n).map(|_| lcg(&mut seed) as u8).collect();
                 let res: Vec<i16> = (0..n * n)
-                    .map(|_| (lcg(&mut seed) % 512) as i16 - 256)
+                    .map(|i| match i % 9 {
+                        // Residuals saturate at 16 bits: the sum must too.
+                        3 => i16::MAX - (i % 5) as i16,
+                        7 => i16::MIN,
+                        _ => (lcg(&mut seed) % 512) as i16 - 256,
+                    })
                     .collect();
                 let mut a = base.clone();
                 let mut b = base.clone();

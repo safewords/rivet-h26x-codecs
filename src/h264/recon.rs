@@ -139,7 +139,7 @@ impl<'a, S: Sample> SliceRefs<'a, S> {
     /// (`field_mb` / `mb_parity`: an MBAFF field macroblock, whose indices
     /// name fields — explicit weights come from entry `r >> 1`, implicit
     /// ones from field POC distances).
-    fn weighting(&self, r0: i8, r1: i8, field_mb: bool, mb_parity: u8) -> Weighting {
+    pub(crate) fn weighting(&self, r0: i8, r1: i8, field_mb: bool, mb_parity: u8) -> Weighting {
         if let Some(t) = self.explicit {
             return explicit_weighting_depths(
                 t,
@@ -300,7 +300,7 @@ use super::mb::chroma_qp;
 
 /// Whether the macroblock at `addr` may supply intra prediction samples
 /// (available, and intra when constrained_intra_pred is on).
-fn intra_ok(info: &PicInfo, ctx: &SliceCtx, addr: Option<usize>) -> bool {
+pub(crate) fn intra_ok(info: &PicInfo, ctx: &SliceCtx, addr: Option<usize>) -> bool {
     match addr {
         Some(a) => !ctx.constrained_intra_pred || info.mbs[a].kind.is_intra(),
         None => false,
@@ -310,7 +310,7 @@ fn intra_ok(info: &PicInfo, ctx: &SliceCtx, addr: Option<usize>) -> bool {
 /// Where a macroblock's samples go. A field macroblock of an MBAFF frame
 /// (storage row `2 * pair_row + parity`) covers every other line of its
 /// pair's 32 rows and works in field coordinates for motion compensation.
-fn mb_geom<S: Sample>(
+pub(crate) fn mb_geom<S: Sample>(
     ctx: &SliceCtx,
     cur: &Frame<S>,
     info: &PicInfo,
@@ -934,7 +934,7 @@ pub fn reconstruct<S: Sample>(
 }
 
 /// Availability for Intra_4x4 block `(bx, by)` (raster) of the current MB.
-fn intra_avail_4x4(
+pub(crate) fn intra_avail_4x4(
     info: &PicInfo,
     ctx: &SliceCtx,
     nb: &MbNeighbours,
@@ -978,7 +978,12 @@ fn intra_avail_4x4(
 }
 
 /// Availability for Intra_8x8 block `blk8`.
-fn intra_avail_8x8(info: &PicInfo, ctx: &SliceCtx, nb: &MbNeighbours, blk8: usize) -> IntraAvail {
+pub(crate) fn intra_avail_8x8(
+    info: &PicInfo,
+    ctx: &SliceCtx,
+    nb: &MbNeighbours,
+    blk8: usize,
+) -> IntraAvail {
     let (bx, by) = ((blk8 as i32 & 1) * 2, (blk8 as i32 >> 1) * 2);
     let ok = |b: Option<(usize, usize)>| b.is_some_and(|(a, _)| intra_ok(info, ctx, Some(a)));
     let left = if bx > 0 {
@@ -1013,7 +1018,13 @@ fn intra_avail_8x8(info: &PicInfo, ctx: &SliceCtx, nb: &MbNeighbours, blk8: usiz
 /// macroblock may supply intra prediction samples: every macroblock it
 /// borders (two in an MBAFF frame when the left pair is of the other kind)
 /// is available and intra-ok.
-fn intra_left_ok(info: &PicInfo, ctx: &SliceCtx, nb: &MbNeighbours, y0: i32, y1: i32) -> bool {
+pub(crate) fn intra_left_ok(
+    info: &PicInfo,
+    ctx: &SliceCtx,
+    nb: &MbNeighbours,
+    y0: i32,
+    y1: i32,
+) -> bool {
     let (a, b) = nb.left_mbs(y0, y1);
     intra_ok(info, ctx, a) && intra_ok(info, ctx, b)
 }
@@ -1958,7 +1969,7 @@ fn plane_mut<S: Sample>(cur: &mut Frame<S>, p: usize) -> &mut super::frame::Padd
 /// horizontal (`Some(true)`) — the modes whose transform-bypass residual is
 /// accumulated (8.5.15).
 #[inline(always)]
-fn hv_mode(mode: u8) -> Option<bool> {
+pub(crate) fn hv_mode(mode: u8) -> Option<bool> {
     match mode {
         0 => Some(false),
         1 => Some(true),
@@ -1992,6 +2003,19 @@ fn add_bypass_rect<S: Sample>(
     hor: Option<bool>,
     max: i32,
 ) {
+    accumulate_bypass(r, w, h, hor);
+    for i in 0..h {
+        for j in 0..w {
+            let d = &mut dst[i * stride + j];
+            *d = S::from_i32((d.to_i32() + r[i * w + j]).clamp(0, max));
+        }
+    }
+}
+
+/// The DPCM of 8.5.15 over a `w x h` raster: sums along the rows
+/// (`Some(true)`), down the columns (`Some(false)`), or nothing.
+#[inline(always)]
+pub(crate) fn accumulate_bypass(r: &mut [i32], w: usize, h: usize, hor: Option<bool>) {
     match hor {
         Some(false) => {
             for i in 1..h {
@@ -2008,12 +2032,6 @@ fn add_bypass_rect<S: Sample>(
             }
         }
         None => {}
-    }
-    for i in 0..h {
-        for j in 0..w {
-            let d = &mut dst[i * stride + j];
-            *d = S::from_i32((d.to_i32() + r[i * w + j]).clamp(0, max));
-        }
     }
 }
 
