@@ -2,9 +2,11 @@
 //! says to do to the samples is recorded and run as kernels on a
 //! [`device::Device`].
 
-pub mod device;
 pub mod h264;
 pub mod hevc;
+
+/// The device: `rivet-gpu`'s, at the path it had when each codec had its own.
+pub use ::gpu::device;
 
 /// Pictures a decoder keeps for a caller that takes only those it need not
 /// wait for. With more, it waits: they are the device's memory.
