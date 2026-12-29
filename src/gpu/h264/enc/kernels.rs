@@ -3,7 +3,7 @@
 //! strengths, and packing what the entropy coder needs.
 //!
 //! `core` only, as the decode kernels are, whose helpers and commands this
-//! file uses through `super::h264_dec`: rivet's `cuda-kernels` crate includes
+//! file uses through `super::h264_dec`: `rivet-kernels` includes
 //! both files by path. A kernel is one work item's body; the items of a
 //! launch are independent. Where a launch covers several stages (pyramid
 //! levels, lists, passes), its first item says which: items of stage `s`

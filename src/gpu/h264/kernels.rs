@@ -1,7 +1,7 @@
 //! The H.264 reconstruction kernels: inter prediction, intra prediction and
 //! residuals, deblocking, and the copies around them.
 //!
-//! `core` only and self-contained: rivet's `cuda-kernels` crate includes this
+//! `core` only and self-contained: `rivet-kernels` includes this
 //! file by path and compiles it to PTX, so nothing here may name another
 //! part of this crate. A kernel is one work item's body; the items of a
 //! launch are independent, and what orders them is the launches (see the

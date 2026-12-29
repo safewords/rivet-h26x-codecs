@@ -17,6 +17,8 @@ exclude = [".github/", "docs/", "tools/"]
 name = "h26x"
 
 [dependencies]
+# The `Device` that the `gpu` feature runs on: no dependencies of its own.
+gpu = { version = "0.1.0", package = "rivet-gpu", git = "https://github.com/safewords/rivet-gpu", branch = "develop", default-features = false, optional = true }
 thiserror = "2"
 
 [dev-dependencies]
@@ -27,7 +29,7 @@ default = []
 # `gpu`: record a stream's reconstruction (prediction, residuals, filters) as
 # commands and run them as kernels on a device (`src/gpu`), an NVIDIA card's
 # CUDA cores in rivet. The syntax is still decoded here, on the CPU.
-gpu = []
+gpu = ["dep:gpu"]
 
 # Built as a cdylib so `tools/wasm.sh` can instantiate it: wasm32 has no test
 # harness, so this is the only way to check that the decoder decodes there
