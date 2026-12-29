@@ -45,6 +45,9 @@ jobs:
         run: cargo build --release --examples
       - name: Tests
         run: cargo test --release
+      # The kernels a graphics card runs, on the CPU: no runner needs a card.
+      - name: Tests of the GPU decoders and encoders
+        run: cargo test --release --features gpu
       - name: Tests on the scalar reference
         # The kernel tests compare every rung with the scalar reference
         # explicitly; this runs the decoders and encoders themselves with
