@@ -113,7 +113,7 @@ Layers above the base layer are ignored, as in the software decoder.
 ## How it was checked
 
 On NVIDIA cards (GTX 1080, RTX 2060 SUPER, RTX 5060), through rivet's
-`cuda_decode`, `cuda_many` and `cuda_quality` tests: every picture of random
+`card_decode`, `card_many` and `card_quality` tests: every picture of random
 streams of this crate's encoder, of film, and of the streams of noise below
 (kept with `H26X_KEEP=dir`) equals the software decoder's.
 

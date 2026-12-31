@@ -14,7 +14,7 @@ pub use ::gpu::device;
 pub(crate) const BACKLOG: usize = 16;
 
 /// With `H26X_KEEP=dir`, writes a test's stream there as `name`, each NAL unit
-/// after its length in four bytes, little endian. rivet's `cuda_many` test
+/// after its length in four bytes, little endian. rivet's `card_many` test
 /// decodes such files on a card.
 #[cfg(test)]
 fn keep(name: &str, nals: &[Vec<u8>]) {

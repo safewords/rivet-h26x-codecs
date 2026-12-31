@@ -149,7 +149,7 @@ pictures in it.
 ### On a card
 
 *Big Buck Bunny*, 1280x720 and 1920x1080, 8 bits, the default settings, a
-constant QP, `tests/cuda_quality.rs` of `rivet-codec`; pictures per second of
+constant QP, `tests/card_quality.rs` of `rivet-codec`; pictures per second of
 the whole encoder, nothing else using the card.
 
 | | 1280x720, QP 27, 121 pictures | 1920x1080, QP 27, 60 pictures |
@@ -279,8 +279,8 @@ The largest frames in the PTX: `predict_luma` and `predict_chroma` 1780 bytes
   uploaded.
 
 On both cards, with `rivet-codec`'s tests: the card's bytes are the host
-device's (`cuda_encode`, 322x182 at 8 bits and 176x144 at 10), and every buffer
-is the same after every launch (`cuda_trace`: 96x80, 176x144 and 322x182, 2 to
+device's (`card_encode`, 322x182 at 8 bits and 176x144 at 10), and every buffer
+is the same after every launch (`card_trace`: 96x80, 176x144 and 322x182, 2 to
 9 pictures; 10 bits at 176x144).
 
 `h26xenc` takes `H26XENC_HOST_DEVICE=n` (feature `gpu`) to encode H.265 on a

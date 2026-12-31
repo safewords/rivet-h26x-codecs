@@ -257,10 +257,10 @@ that machine, and 0.13 to 0.25 on the other. Splitting the copy between four
 threads did not help.
 ## How it was checked
 
-On a GeForce GTX 1080 and an RTX 5060, through rivet's tests: `cuda_encode`
+On a GeForce GTX 1080 and an RTX 5060, through rivet's tests: `card_encode`
 (the card's packets are those of the kernels on the CPU, 8 and 10 bits),
-`cuda_trace` (every buffer is the same after every one of 803 launches, and at
-10 bits), and 40 random configurations in `cuda_many`.
+`card_trace` (every buffer is the same after every one of 803 launches, and at
+10 bits), and 40 random configurations in `card_many`.
 
 Everything else ran on `HostDevice`, CPU threads that take a launch's items in
 a scrambled order.
