@@ -122,12 +122,14 @@ pub struct PpsScc {
 
 impl Pps {
     /// `pps_curr_pic_ref_enabled_flag` (false without the SCC extension).
+    #[must_use]
     pub fn curr_pic_ref(&self) -> bool {
         self.scc.as_ref().is_some_and(|s| s.curr_pic_ref)
     }
 
     /// `residual_adaptive_colour_transform_enabled_flag` (false without the
     /// SCC extension).
+    #[must_use]
     pub fn act(&self) -> bool {
         self.scc.as_ref().is_some_and(|s| s.act)
     }
@@ -135,6 +137,7 @@ impl Pps {
     /// `TwoVersionsOfCurrDecPicFlag` (7-40): the current picture is a
     /// reference of its own slices and the in-loop filters may change it,
     /// so prediction from it reads the samples before filtering.
+    #[must_use]
     pub fn two_versions_of_curr_dec_pic(&self, sps: &super::sps::Sps) -> bool {
         self.curr_pic_ref()
             && (sps.sao_enabled || !self.deblocking_disabled || self.deblocking_override_enabled)
@@ -143,6 +146,10 @@ impl Pps {
 
 impl Pps {
     /// Parse a PPS RBSP.
+    ///
+    /// # Errors
+    ///
+    /// If it is not one, or asks for what this decoder does not have.
     pub fn parse(rbsp: &[u8]) -> Result<Pps> {
         let mut r = BitReader::new(rbsp);
         let id = r.ue();
@@ -344,6 +351,10 @@ impl Pps {
     }
 
     /// Resolve the tile boundaries against an SPS (6.5.1): `colBd`, `rowBd`.
+    ///
+    /// # Errors
+    ///
+    /// If the tiles are not within the picture.
     pub fn resolve_tiles(&mut self, sps: &Sps) -> Result<()> {
         let wc = sps.pic_width_in_ctbs();
         let hc = sps.pic_height_in_ctbs();

@@ -56,4 +56,4 @@ pub(crate) mod transform;
 pub use decoder::H264Decoder;
 pub use pps::Pps;
 pub use slice::{SliceHeader, SliceType};
-pub use sps::Sps;
+pub use sps::{ScalingLists, Sps};

@@ -38,7 +38,7 @@ use super::transform::Dequant;
 use crate::sample::Sample;
 
 #[cfg(feature = "gpu")]
-use crate::gpu::h264 as gpu;
+use crate::gpu::{fixed, h264 as gpu};
 
 /// One slice handed to the picture's decoder, with its references resolved.
 struct SliceJob<S: Sample> {
@@ -954,6 +954,18 @@ struct Current<S: Sample> {
     planes_started: u8,
     tx: Option<Sender<SliceJob<S>>>,
     inline: Option<PictureDecoder<S>>,
+    /// What a card's own decoder will be given, instead of those two.
+    #[cfg(feature = "gpu")]
+    fixed: Option<ForCard>,
+}
+
+/// A picture for a card's own decoder, while its slices come.
+#[cfg(feature = "gpu")]
+struct ForCard {
+    pps: Arc<Pps>,
+    intra: bool,
+    references: Vec<fixed::H264Reference>,
+    slices: fixed::Slices,
 }
 
 /// The decoder for one sample type (see [`H264Decoder`], which picks it).
@@ -991,6 +1003,9 @@ pub(crate) struct H264DecoderImpl<S: Sample> {
     /// The device that makes the samples, if one does.
     #[cfg(feature = "gpu")]
     gpu: Option<Arc<gpu::Driver>>,
+    /// The card's own decoder that decodes the slices, if one does.
+    #[cfg(feature = "gpu")]
+    fixed: Option<Arc<fixed::Fixed>>,
 }
 
 impl<S: Sample> H264DecoderImpl<S> {
@@ -1026,6 +1041,8 @@ impl<S: Sample> H264DecoderImpl<S> {
             partitions: None,
             #[cfg(feature = "gpu")]
             gpu: None,
+            #[cfg(feature = "gpu")]
+            fixed: None,
         }
     }
 
@@ -1043,6 +1060,12 @@ impl<S: Sample> H264DecoderImpl<S> {
             return g
                 .output(slot, &out, p.poc, p.decode_index, &self.output_pool)
                 .ok();
+        }
+        #[cfg(feature = "gpu")]
+        if let Some(f) = &self.fixed {
+            p.frame.wait_and_get();
+            // Likewise.
+            f.check().ok()?;
         }
         Some(p.into_picture(&self.output_pool))
     }
@@ -1146,7 +1169,7 @@ impl<S: Sample> H264DecoderImpl<S> {
         match hdr.unit_type {
             1 | 5 => {
                 let rbsp = unescape_rbsp(nal);
-                self.decode_slice(hdr, rbsp, None)
+                self.decode_slice(hdr, nal, rbsp, None)
             }
             7 => {
                 let rbsp = unescape_rbsp(&nal[1..]);
@@ -1168,6 +1191,10 @@ impl<S: Sample> H264DecoderImpl<S> {
                 let rbsp = unescape_rbsp(&nal[1..]);
                 let sps_tab = &self.sps;
                 let pps = Pps::parse(&rbsp, &|id| sps_tab.get(id as usize).cloned().flatten())?;
+                #[cfg(feature = "gpu")]
+                if self.fixed.is_some() && pps.num_slice_groups > 1 {
+                    return Err(Error::unsupported("slice groups on a card's own decoder"));
+                }
                 let id = pps.id as usize;
                 if let Some(old) = &self.pps[id]
                     && **old != pps
@@ -1261,7 +1288,7 @@ impl<S: Sample> H264DecoderImpl<S> {
         let Some(p) = self.partitions.take() else {
             return Ok(());
         };
-        self.decode_slice(p.nal, p.a, Some(p.bc))
+        self.decode_slice(p.nal, &[], p.a, Some(p.bc))
     }
 
     /// End of stream: finish the open picture and drain the reorder buffer.
@@ -1280,6 +1307,13 @@ impl<S: Sample> H264DecoderImpl<S> {
                 p.wait_idle();
             }
             g.finish()?;
+        }
+        #[cfg(feature = "gpu")]
+        if let Some(f) = &self.fixed {
+            if let Some(p) = &self.pool {
+                p.wait_idle();
+            }
+            f.check()?;
         }
         Ok(())
     }
@@ -1434,6 +1468,7 @@ impl<S: Sample> H264DecoderImpl<S> {
     fn decode_slice(
         &mut self,
         nal: H264NalHeader,
+        #[cfg_attr(not(feature = "gpu"), allow(unused_variables))] coded: &[u8],
         rbsp: Vec<u8>,
         bc: Option<[Option<Vec<u8>>; 2]>,
     ) -> Result<()> {
@@ -1542,6 +1577,19 @@ impl<S: Sample> H264DecoderImpl<S> {
             return Err(Error::bitstream(
                 "slices of one picture reference different SPSs",
             ));
+        }
+
+        #[cfg(feature = "gpu")]
+        if let Some(cur) = &mut self.cur
+            && let Some(card) = &mut cur.fixed
+        {
+            cur.had_mmco5 |= hdr.marking.ops.contains(&Mmco::UnmarkAll);
+            if hdr.first_mb_in_slice == 0 {
+                cur.planes_started |= 1;
+            }
+            card.intra &= hdr.slice_type.is_intra();
+            card.slices.push(coded);
+            return Ok(());
         }
 
         // Dequantisation tables for this PPS/SPS pair.
@@ -1811,6 +1859,48 @@ impl<S: Sample> H264DecoderImpl<S> {
             }
             _ => None,
         };
+        #[cfg(feature = "gpu")]
+        if self.fixed.is_some() {
+            let known = |p: &&DecodedPic<S>| p.is_ref() && !p.non_existing;
+            let references = self.dpb.pics.iter().filter(known);
+            let references = references.map(|p| fixed::H264Reference {
+                id: p.frame.id,
+                frame_num: if p.any_long() {
+                    p.long_term_frame_idx
+                } else {
+                    p.frame_num
+                },
+                long_term: p.any_long(),
+                poc: p.field_poc,
+            });
+            let card = ForCard {
+                pps: self.pps[hdr.pps_id as usize]
+                    .clone()
+                    .ok_or_else(|| Error::bitstream("slice without its PPS"))?,
+                intra: true,
+                references: if hdr.is_idr() {
+                    Vec::new()
+                } else {
+                    references.collect()
+                },
+                slices: fixed::Slices::default(),
+            };
+            self.cur = Some(Current {
+                hdr: hdr.clone(),
+                sps: sps.clone(),
+                poc,
+                had_mmco5: false,
+                decode_index,
+                frame: shared,
+                parity,
+                planes_started: 0,
+                tx: None,
+                inline: None,
+                fixed: Some(card),
+            });
+            self.decode_index += 1;
+            return Ok(());
+        }
         let pic_mbh = if field_pic { mbh / 2 } else { mbh };
         let mbaff = hdr.mbaff(sps);
         let pd = PictureDecoder {
@@ -1878,6 +1968,8 @@ impl<S: Sample> H264DecoderImpl<S> {
             planes_started: 0,
             tx,
             inline,
+            #[cfg(feature = "gpu")]
+            fixed: None,
         });
         if second.is_none() {
             self.decode_index += 1;
@@ -1893,6 +1985,10 @@ impl<S: Sample> H264DecoderImpl<S> {
         drop(cur.tx);
         if let Some(pd) = cur.inline {
             pd.finish();
+        }
+        #[cfg(feature = "gpu")]
+        if let Some(card) = &cur.fixed {
+            self.give_card(&cur.frame, &cur.sps, &cur.hdr, card);
         }
         let sps = cur.sps;
         let hdr = cur.hdr;
@@ -1961,6 +2057,58 @@ impl<S: Sample> H264DecoderImpl<S> {
     }
 }
 
+#[cfg(feature = "gpu")]
+impl<S: Sample> H264DecoderImpl<S> {
+    /// Gives a picture to the card's own decoder. Its samples are fetched by a
+    /// worker.
+    fn give_card(&self, frame: &Arc<SharedFrame<S>>, sps: &Sps, hdr: &SliceHeader, of: &ForCard) {
+        let Some(fixed) = self.fixed.clone() else {
+            return;
+        };
+        let scaling = of.pps.scaling_lists.as_ref();
+        let decoding = fixed.card.h264(&fixed::H264Picture {
+            id: frame.id,
+            sps,
+            pps: &of.pps,
+            header: hdr,
+            intra: of.intra,
+            // SAFETY: written before the frame was shared.
+            poc: unsafe { frame.get() }.field_poc,
+            references: &of.references,
+            scaling: scaling.or(sps.scaling_lists.as_ref()),
+            slices: &of.slices,
+        });
+        let (frame, warnings) = (frame.clone(), self.warnings.clone());
+        let fetch = move || {
+            // SAFETY: nobody else writes it, or reads it before it is finished.
+            let f: &mut Frame<S> = unsafe { frame.get_mut() };
+            let shift = 16 - f.bit_depth;
+            let damaged = fixed.finish(decoding, |s| {
+                for (plane, from, turns) in [
+                    (&mut f.y, s.luma, (0, 1)),
+                    (&mut f.cb, s.chroma, (0, 2)),
+                    (&mut f.cr, s.chroma, (1, 2)),
+                ] {
+                    let size = (plane.width, plane.height);
+                    let (origin, across) = (plane.origin(), plane.stride);
+                    let to = &mut plane.data;
+                    fixed::copy_rows(from, s.stride, turns, to, size, shift, |y| {
+                        origin + y * across
+                    });
+                }
+            });
+            if damaged == Some(true) {
+                warnings.fetch_add(1, Ordering::Relaxed);
+            }
+            frame.finish(PARITY_FRAME);
+        };
+        match &self.pool {
+            Some(pool) => pool.submit(Box::new(fetch)),
+            None => fetch(),
+        }
+    }
+}
+
 impl<S: Sample> Drop for H264DecoderImpl<S> {
     fn drop(&mut self) {
         let _ = self.finish_picture();
@@ -1994,6 +2142,9 @@ pub struct H264Decoder {
     /// The device that makes the samples, if one does.
     #[cfg(feature = "gpu")]
     gpu: Option<Arc<gpu::Driver>>,
+    /// The card's own decoder that decodes the slices, if one does.
+    #[cfg(feature = "gpu")]
+    fixed: Option<Arc<fixed::Fixed>>,
 }
 
 enum Inner {
@@ -2038,6 +2189,8 @@ impl H264Decoder {
             warnings_before: 0,
             #[cfg(feature = "gpu")]
             gpu: None,
+            #[cfg(feature = "gpu")]
+            fixed: None,
         }
     }
 
@@ -2054,6 +2207,18 @@ impl H264Decoder {
     pub fn with_device(threads: usize, device: Box<dyn crate::gpu::device::Device>) -> Self {
         let mut d = Self::with_threads(threads);
         d.gpu = Some(gpu::Driver::new(device));
+        d
+    }
+
+    /// A decoder whose slices `card` decodes: the same pictures as
+    /// [`Self::with_threads`]'s, from the same calls. A stream that the card
+    /// refuses gives [`Error::Unsupported`] at its SPS. Failures are told as
+    /// [`Self::with_device`]'s are.
+    #[cfg(feature = "gpu")]
+    #[must_use]
+    pub fn with_fixed_function(card: Box<dyn fixed::FixedFunction>) -> Self {
+        let mut d = Self::with_threads(fixed::AHEAD);
+        d.fixed = Some(fixed::Fixed::new(card));
         d
     }
 
@@ -2098,9 +2263,19 @@ impl H264Decoder {
         if let Some(g) = &self.gpu {
             g.check()?;
         }
+        #[cfg(feature = "gpu")]
+        if let Some(f) = &self.fixed {
+            f.check()?;
+        }
         if hdr.unit_type == 7 {
             let rbsp = unescape_rbsp(&nal[1..]);
             let sps = Sps::parse(&rbsp)?;
+            #[cfg(feature = "gpu")]
+            if let Some(f) = &self.fixed
+                && let Some(why) = f.card.refuses_h264(&sps)
+            {
+                return Err(Error::unsupported(why));
+            }
             let want_u8 = sps.bit_depth_luma == 8 && sps.chroma_bit_depth() == 8;
             let matches = match &self.inner {
                 None => false,
@@ -2123,7 +2298,10 @@ impl H264Decoder {
                     Inner::U16(H264DecoderImpl::with_threads(self.threads))
                 };
                 #[cfg(feature = "gpu")]
-                with_inner!(&mut inner, d => d.gpu.clone_from(&self.gpu));
+                with_inner!(&mut inner, d => {
+                    d.gpu.clone_from(&self.gpu);
+                    d.fixed.clone_from(&self.fixed);
+                });
                 for p in std::mem::take(&mut self.pending) {
                     let _ = with_inner!(&mut inner, d => d.push_nal(&p));
                 }

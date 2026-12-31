@@ -2178,6 +2178,13 @@ With the feature `gpu`, `H264Decoder::with_device` and
 leave only the syntax to the CPU: see [`docs/gpu-h264.md`](docs/gpu-h264.md)
 and [`docs/gpu-hevc.md`](docs/gpu-hevc.md).
 
+`H264Decoder::with_fixed_function` and `HevcDecoder::with_fixed_function` go in
+front of a card's own decoder: it gets each picture's slices as they are, and what
+is left here is the headers, the reference pictures and the order of the output.
+The interface is `gpu::fixed`;
+[rivet-vulkan-video](https://github.com/safewords/rivet-vulkan-video) is one, and
+has run on an AMD RX 550.
+
 `H264Encoder::with_device` and `H265Encoder::with_device` do the same for
 encoding: motion search, decisions, transforms, reconstruction and the loop
 filters on the device, rate control and entropy coding on the CPU. See
