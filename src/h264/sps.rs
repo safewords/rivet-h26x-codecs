@@ -19,6 +19,7 @@ pub struct ScalingLists {
 
 impl ScalingLists {
     /// `Flat_4x4_16` / `Flat_8x8_16` everywhere.
+    #[must_use]
     pub fn flat() -> Self {
         Self {
             list4x4: [[16; 16]; 6],
@@ -26,7 +27,18 @@ impl ScalingLists {
         }
     }
 
+    /// The lists in the order they are coded in, which is what a card's own
+    /// decoder is given: the 4x4 ones, and the 8x8 ones.
+    #[must_use]
+    pub fn coded(&self) -> ([[u8; 16]; 6], [[u8; 64]; 6]) {
+        (
+            self.list4x4.map(|l| ZIGZAG4X4.map(|at| l[at as usize])),
+            self.list8x8.map(|l| ZIGZAG8X8.map(|at| l[at as usize])),
+        )
+    }
+
     /// The default lists (Tables 7-3 and 7-4).
+    #[must_use]
     pub fn default_lists() -> Self {
         let mut s = Self::flat();
         for i in 0..6 {

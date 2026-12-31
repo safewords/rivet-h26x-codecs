@@ -5,7 +5,7 @@ use crate::nal::HevcNalHeader;
 use crate::{Error, Result};
 
 use super::pps::Pps;
-use super::sps::{Sps, StRps, parse_st_rps};
+use super::sps::{Sps, StRps, parse_st_rps_from};
 
 /// NAL unit types the decoder distinguishes.
 #[allow(dead_code)]
@@ -168,6 +168,8 @@ pub struct SliceHeader {
     /// Number of bits the coded `st_ref_pic_set` took (for the entry-point-less
     /// path nothing needs it; kept for completeness).
     pub st_rps_bits: u32,
+    /// `NumDeltaPocs` of the set that one was predicted from, or 0.
+    pub st_rps_from: u32,
     /// Long-term entries.
     pub lt: Vec<LtEntry>,
     /// `slice_temporal_mvp_enabled_flag`.
@@ -315,6 +317,7 @@ impl SliceHeader {
         let mut poc_lsb = 0;
         let mut st_rps = StRps::default();
         let mut st_rps_bits = 0;
+        let mut st_rps_from = 0;
         let mut lt = Vec::new();
         let mut temporal_mvp_enabled = false;
         if !nal_type::is_idr(nal.unit_type) {
@@ -339,7 +342,8 @@ impl SliceHeader {
                 st_rps = sps.st_rps[idx].clone();
             } else {
                 let before = r.position();
-                st_rps = parse_st_rps(&mut r, num_sets, num_sets, &sps.st_rps)?;
+                let (set, from) = parse_st_rps_from(&mut r, num_sets, num_sets, &sps.st_rps)?;
+                (st_rps, st_rps_from) = (set, from as u32);
                 st_rps_bits = (r.position() - before) as u32;
             }
             if sps.long_term_ref_pics_present {
@@ -600,6 +604,7 @@ impl SliceHeader {
                 poc_lsb,
                 st_rps,
                 st_rps_bits,
+                st_rps_from,
                 lt,
                 temporal_mvp_enabled,
                 sao_luma,

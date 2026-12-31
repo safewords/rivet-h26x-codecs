@@ -2,6 +2,7 @@
 //! says to do to the samples is recorded and run as kernels on a
 //! [`device::Device`].
 
+pub mod fixed;
 pub mod h264;
 pub mod hevc;
 

@@ -118,7 +118,24 @@ pub struct ScalingList {
 }
 
 impl ScalingList {
+    /// The list of `size` and `matrix` in the order it is coded in, which is
+    /// what a card's own decoder is given. A 4x4 one has 16 values.
+    ///
+    /// # Panics
+    ///
+    /// If `size` is over 3 or `matrix` over 5.
+    #[must_use]
+    pub fn coded(&self, size: usize, matrix: usize) -> [u8; 64] {
+        let list = &self.lists[size][matrix];
+        std::array::from_fn(|i| match size {
+            0 if i < 16 => list[DIAG_SCAN4X4_Y[i] as usize * 4 + DIAG_SCAN4X4_X[i] as usize],
+            0 => 0,
+            _ => list[DIAG_SCAN8X8_Y[i] as usize * 8 + DIAG_SCAN8X8_X[i] as usize],
+        })
+    }
+
     /// The default lists (Tables 7-5/7-6).
+    #[must_use]
     pub fn default_lists() -> Self {
         let mut s = ScalingList {
             lists: [[[16; 64]; 6]; 4],
@@ -226,6 +243,7 @@ pub struct StRps {
 
 impl StRps {
     /// `NumDeltaPocs`.
+    #[must_use]
     pub fn num_delta_pocs(&self) -> usize {
         self.neg.len() + self.pos.len()
     }
@@ -240,6 +258,17 @@ pub fn parse_st_rps(
     num_sets: usize,
     sets: &[StRps],
 ) -> Result<StRps> {
+    parse_st_rps_from(r, idx, num_sets, sets).map(|(set, _)| set)
+}
+
+/// [`parse_st_rps`], and `NumDeltaPocs` of the set it was predicted from (0 if
+/// it was not).
+pub fn parse_st_rps_from(
+    r: &mut BitReader,
+    idx: usize,
+    num_sets: usize,
+    sets: &[StRps],
+) -> Result<(StRps, usize)> {
     let mut inter_rps = false;
     if idx != 0 {
         inter_rps = r.flag();
@@ -320,7 +349,7 @@ pub fn parse_st_rps(
         if neg.len() + pos.len() > 16 {
             return Err(Error::bitstream("reference picture set too large"));
         }
-        Ok(StRps { neg, pos })
+        Ok((StRps { neg, pos }, n))
     } else {
         let num_neg = r.ue() as usize;
         let num_pos = r.ue() as usize;
@@ -343,7 +372,7 @@ pub fn parse_st_rps(
             let used = r.flag();
             pos.push((poc, used));
         }
-        Ok(StRps { neg, pos })
+        Ok((StRps { neg, pos }, 0))
     }
 }
 

@@ -32,6 +32,9 @@ use crate::picture::Picture;
 use crate::threading::{Pool, default_threads, prof};
 use crate::{Error, Result};
 
+#[cfg(feature = "gpu")]
+use crate::gpu::fixed;
+
 use super::ctu::{SliceDec, TraceCfg};
 use super::ctx::Contexts;
 use super::deblock::{DeblockScratch, deblock_rows};
@@ -1186,6 +1189,20 @@ struct Current<S: Sample> {
     slice_count: u16,
     /// Buffers taken (first slice seen).
     buffers_ready: bool,
+    /// What a card's own decoder will be given, instead of the segments.
+    #[cfg(feature = "gpu")]
+    fixed: Option<ForCard>,
+}
+
+/// A picture for a card's own decoder, while its slices come.
+#[cfg(feature = "gpu")]
+struct ForCard {
+    nal_type: u8,
+    set_bits: u32,
+    set_from: u32,
+    references: Vec<fixed::HevcReference>,
+    sets: [Vec<u64>; 3],
+    slices: fixed::Slices,
 }
 
 /// `H26X_TRACE_PS=1`: print every parsed SPS / PPS.
@@ -1256,6 +1273,9 @@ pub(crate) struct HevcDecoderImpl<S: Sample> {
     /// Where the samples are made, if not here.
     #[cfg(feature = "gpu")]
     device: Option<Arc<crate::gpu::hevc::Engine>>,
+    /// The card's own decoder that decodes the slices, if one does.
+    #[cfg(feature = "gpu")]
+    fixed: Option<Arc<fixed::Fixed>>,
     /// Test-only: created on a thread with `hang_hook::ARMED` set.
     #[cfg(test)]
     hang_hooks: bool,
@@ -1323,6 +1343,8 @@ impl<S: Sample> HevcDecoderImpl<S> {
             awaiting_plane: false,
             #[cfg(feature = "gpu")]
             device: None,
+            #[cfg(feature = "gpu")]
+            fixed: None,
             #[cfg(test)]
             hang_hooks: hang_hook::ARMED.with(|a| a.get()),
         }
@@ -1449,6 +1471,13 @@ impl<S: Sample> HevcDecoderImpl<S> {
             }
             d.finish()?;
         }
+        #[cfg(feature = "gpu")]
+        if let Some(d) = &self.fixed {
+            for f in self.in_flight.drain(..) {
+                f.progress.wait_complete();
+            }
+            d.check()?;
+        }
         Ok(())
     }
 
@@ -1481,6 +1510,11 @@ impl<S: Sample> HevcDecoderImpl<S> {
             return Some((pic, false));
         }
         let plane = out.frame.wait_and_get().colour_plane;
+        #[cfg(feature = "gpu")]
+        if let Some(d) = &self.fixed {
+            // As for a device.
+            d.check().ok()?;
+        }
         let (pic, ok) = out.into_picture(&self.output_pool);
         if !ok {
             self.warnings.fetch_add(1, Ordering::Relaxed);
@@ -1557,6 +1591,11 @@ impl<S: Sample> HevcDecoderImpl<S> {
         let Some(cur) = self.cur.as_mut() else {
             return Ok(());
         };
+        #[cfg(feature = "gpu")]
+        if let Some(card) = &mut cur.fixed {
+            card.slices.push(nal);
+            return Ok(());
+        }
         let pic = &cur.shared;
         // First slice: take the buffers (allocation happens here, on the
         // caller's thread, only when the pool has no spare frame).
@@ -1792,6 +1831,29 @@ impl<S: Sample> HevcDecoderImpl<S> {
             self.decode_index,
             crop,
         );
+        #[cfg(feature = "gpu")]
+        let fixed = self.fixed.is_some().then(|| {
+            let known = |p: &&DpbPic<S>| p.is_ref && !p.generated;
+            let ids = |of: &[super::dpb::RefEntry<S>]| of.iter().map(|e| e.frame.id).collect();
+            ForCard {
+                nal_type: t,
+                set_bits: hdr.st_rps_bits,
+                set_from: hdr.st_rps_from,
+                references: (self.dpb.pics.iter().filter(known))
+                    .map(|p| fixed::HevcReference {
+                        id: p.frame.id,
+                        poc: p.poc,
+                        long_term: p.long_term,
+                    })
+                    .collect(),
+                sets: [
+                    ids(&sets.st_curr_before),
+                    ids(&sets.st_curr_after),
+                    ids(&sets.lt_curr),
+                ],
+                slices: fixed::Slices::default(),
+            }
+        });
         let two_versions = pps.two_versions_of_curr_dec_pic(&sps);
         if irap && self.no_rasl_output && !first_pic {
             let no_output = if t == nal_type::CRA {
@@ -1945,12 +2007,20 @@ impl<S: Sample> HevcDecoderImpl<S> {
             independent: None,
             slice_count: 0,
             buffers_ready: false,
+            #[cfg(feature = "gpu")]
+            fixed,
         });
         self.decode_index += 1;
     }
 
     fn finish_picture(&mut self) {
         let Some(cur) = self.cur.take() else { return };
+        #[cfg(feature = "gpu")]
+        if let Some(card) = &cur.fixed {
+            self.give_card(&cur.shared, card);
+            self.dpb.finish_current(cur.id, cur.pic_output);
+            return;
+        }
         {
             let _g = cur.shared.lock.lock().unwrap();
             cur.shared.closed.store(true, Ordering::Release);
@@ -1968,6 +2038,70 @@ impl<S: Sample> HevcDecoderImpl<S> {
             }
         }
         self.dpb.finish_current(cur.id, cur.pic_output);
+    }
+}
+
+#[cfg(feature = "gpu")]
+impl<S: Sample> HevcDecoderImpl<S> {
+    /// Gives a picture to the card's own decoder. Its samples are fetched by a
+    /// worker.
+    fn give_card(&self, pic: &Arc<PicShared<S>>, of: &ForCard) {
+        let Some(fixed) = self.fixed.clone() else {
+            return;
+        };
+        let [before, after, long_term] = &of.sets;
+        let decoding = fixed.card.hevc(&fixed::HevcPicture {
+            id: pic.frame.id,
+            sps: &pic.sps,
+            pps: &pic.pps,
+            scaling: pic.scaling.as_ref(),
+            irap: nal_type::is_irap(of.nal_type),
+            idr: nal_type::is_idr(of.nal_type),
+            reference: !nal_type::is_sub_layer_non_ref(of.nal_type),
+            set_bits: of.set_bits,
+            set_from: of.set_from,
+            poc: pic.poc,
+            references: &of.references,
+            sets: [before, after, long_term],
+            slices: &of.slices,
+        });
+        let pic = pic.clone();
+        let fetch = move || {
+            let sps = &pic.sps;
+            let mut f = pic.frames.take(
+                sps.width as usize,
+                sps.height as usize,
+                sps.chroma_format(),
+                sps.bit_depth_luma,
+                sps.bit_depth_chroma,
+            );
+            f.poc = pic.poc;
+            let shift = 16 - sps.bit_depth_luma;
+            let damaged = fixed.finish(decoding, |s| {
+                for (plane, from, turns) in [
+                    (&mut f.y, s.luma, (0, 1)),
+                    (&mut f.cb, s.chroma, (0, 2)),
+                    (&mut f.cr, s.chroma, (1, 2)),
+                ] {
+                    let size = (plane.width, plane.height);
+                    let (origin, across) = (plane.offset(0, 0), plane.stride);
+                    let to = &mut plane.data;
+                    fixed::copy_rows(from, s.stride, turns, to, size, shift, |y| {
+                        origin + y * across
+                    });
+                }
+            });
+            if damaged == Some(true) {
+                pic.warnings.fetch_add(1, Ordering::Relaxed);
+            }
+            // SAFETY: nobody reads it before it is finished, or writes it.
+            unsafe { *pic.frame_mut() = f };
+            pic.frame.progress.finish();
+        };
+        match &self.tasks {
+            Some(pool) => pool.submit(Box::new(fetch)),
+            None => fetch(),
+        }
     }
 }
 
@@ -2012,6 +2146,9 @@ pub struct HevcDecoder {
     /// Where the samples are made, if not here.
     #[cfg(feature = "gpu")]
     device: Option<Arc<crate::gpu::hevc::Engine>>,
+    /// The card's own decoder that decodes the slices, if one does.
+    #[cfg(feature = "gpu")]
+    fixed: Option<Arc<fixed::Fixed>>,
     inner: Option<Inner>,
     /// The decoders of colour planes 1 and 2, once an SPS with
     /// `separate_colour_plane_flag` has been seen (`inner` decodes plane 0).
@@ -2090,6 +2227,8 @@ impl HevcDecoder {
             threads,
             #[cfg(feature = "gpu")]
             device: None,
+            #[cfg(feature = "gpu")]
+            fixed: None,
             inner: None,
             planes: None,
             held: None,
@@ -2116,6 +2255,18 @@ impl HevcDecoder {
     pub fn with_device(threads: usize, device: Box<dyn crate::gpu::device::Device>) -> Self {
         let mut d = Self::with_threads(threads);
         d.device = Some(crate::gpu::hevc::Engine::new(device));
+        d
+    }
+
+    /// A decoder whose slices `card` decodes: the same pictures as
+    /// [`Self::with_threads`], from the same calls. A stream that the card
+    /// refuses gives [`Error::Unsupported`] at its SPS. Failures are told as
+    /// [`Self::with_device`]'s are.
+    #[cfg(feature = "gpu")]
+    #[must_use]
+    pub fn with_fixed_function(card: Box<dyn fixed::FixedFunction>) -> Self {
+        let mut d = Self::with_threads(fixed::AHEAD);
+        d.fixed = Some(fixed::Fixed::new(card));
         d
     }
 
@@ -2155,6 +2306,10 @@ impl HevcDecoder {
         if let Some(e) = self.device.as_ref().and_then(|d| d.error()) {
             return Err(e.into());
         }
+        #[cfg(feature = "gpu")]
+        if let Some(d) = &self.fixed {
+            d.check()?;
+        }
         Ok(())
     }
 
@@ -2162,7 +2317,10 @@ impl HevcDecoder {
         #[cfg_attr(not(feature = "gpu"), allow(unused_mut))]
         let mut inner = Inner::new(u8, self.threads, plane);
         #[cfg(feature = "gpu")]
-        with_inner!(&mut inner, d => d.device.clone_from(&self.device));
+        with_inner!(&mut inner, d => {
+            d.device.clone_from(&self.device);
+            d.fixed.clone_from(&self.fixed);
+        });
         inner
     }
 
@@ -2230,6 +2388,12 @@ impl HevcDecoder {
                 && let Some(what) = crate::gpu::hevc::unsupported_sps(&sps)
             {
                 return Err(Error::unsupported(what));
+            }
+            #[cfg(feature = "gpu")]
+            if let Some(d) = &self.fixed
+                && let Some(why) = d.card.refuses_hevc(&sps)
+            {
+                return Err(Error::unsupported(why));
             }
             separate = sps.separate_colour_plane;
             let want_u8 = sps.bit_depth_luma == 8 && sps.bit_depth_chroma == 8;
