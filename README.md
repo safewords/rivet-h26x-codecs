@@ -2119,6 +2119,20 @@ needs for the same BD-rate (round 12A; every preset past x264's frontier), the g
 candidate pricing, residual coding and sub-sample SATD rather than in how
 much it searches.
 
+## Committing
+
+Formatting, clippy (with its pedantic lints) and the tests are checked before
+a commit, so that what is pushed has passed them. Turn the hook on once in
+each clone:
+
+```sh
+git config core.hooksPath .githooks
+```
+
+It runs the commands in [`.githooks/checks`](.githooks/checks) when a commit
+stages something they could judge, and refuses the commit at the first that
+fails.
+
 ## Provenance and licensing
 
 This is not a translation of libavcodec's C, which is LGPL and could not be
